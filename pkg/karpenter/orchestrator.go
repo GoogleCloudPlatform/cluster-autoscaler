@@ -19,6 +19,8 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/cluster-autoscaler/pkg/clusterstate"
 	cactx "sigs.k8s.io/cluster-autoscaler/pkg/context"
@@ -36,12 +38,20 @@ import (
 // and routing to Karpenter-based scale-up simulation when enabled.
 type Orchestrator struct {
 	wrappedOrchestrator scaleup.Orchestrator
+	autoscalingContext  *cactx.AutoscalingContext
+	processors          *processors.AutoscalingProcessors
+	computeClassLister  lister.Lister
+	computeClassMatcher computeclass.Matcher
 }
 
-// NewOrchestrator returns a new Karpenter wrapper scale-up orchestrator.
-func NewOrchestrator(wrappedOrchestrator scaleup.Orchestrator) *Orchestrator {
+// NewOrchestrator returns a new Karpenter wrapper scale-up orchestrator. It gets
+// the ComputeClass priorities of node groups from computeClassLister and
+// computeClassMatcher.
+func NewOrchestrator(wrappedOrchestrator scaleup.Orchestrator, computeClassLister lister.Lister, computeClassMatcher computeclass.Matcher) *Orchestrator {
 	return &Orchestrator{
 		wrappedOrchestrator: wrappedOrchestrator,
+		computeClassLister:  computeClassLister,
+		computeClassMatcher: computeClassMatcher,
 	}
 }
 
@@ -55,6 +65,8 @@ func (o *Orchestrator) Initialize(
 	quotasTrackerFactory *resourcequotas.TrackerFactory,
 ) {
 	o.wrappedOrchestrator.Initialize(autoscalingContext, processors, clusterStateRegistry, estimatorBuilder, taintConfig, quotasTrackerFactory)
+	o.autoscalingContext = autoscalingContext
+	o.processors = processors
 }
 
 // ScaleUp tries to scale the cluster up.
@@ -66,10 +78,35 @@ func (o *Orchestrator) ScaleUp(
 	nodeInfos map[string]*framework.NodeInfo,
 	allOrNothing bool,
 ) (*status.ScaleUpStatus, errors.AutoscalerError) {
-	klog.V(1).Info("Karpenter is enabled")
-	// TODO: Implement Karpenter-based scale-up logic here.
+	nodeGroups := o.autoscalingContext.CloudProvider.NodeGroups(ctx)
+	var err error
+	if o.processors != nil && o.processors.NodeGroupListProcessor != nil {
+		nodeGroups, nodeInfos, err = o.processors.NodeGroupListProcessor.Process(ctx, o.autoscalingContext, nodeGroups, nodeInfos, unschedulablePods)
+		if err != nil {
+			return status.UpdateScaleUpError(
+				&status.ScaleUpStatus{PodsRemainUnschedulable: noScaleUpInfos(unschedulablePods)},
+				errors.ToAutoscalerError(errors.InternalError, err),
+			)
+		}
+	}
+	nodeGroupBucketer := NewNodeGroupBucketer(o.computeClassLister, o.computeClassMatcher)
+	prospectiveNodePools := nodeGroupBucketer.BucketNodeGroups(nodeGroups, nodeInfos)
+	klog.V(1).Infof("Karpenter prospective node pools: %v", prospectiveNodePools)
 
-	return o.wrappedOrchestrator.ScaleUp(ctx, unschedulablePods, nodes, daemonSets, nodeInfos, allOrNothing)
+	return &status.ScaleUpStatus{
+		Result:                  status.ScaleUpNotTried,
+		PodsRemainUnschedulable: noScaleUpInfos(unschedulablePods),
+	}, nil
+}
+
+// noScaleUpInfos reports each pod as remaining unschedulable, without
+// attributing any node group rejections to them.
+func noScaleUpInfos(pods []*apiv1.Pod) []status.NoScaleUpInfo {
+	infos := make([]status.NoScaleUpInfo, 0, len(pods))
+	for _, pod := range pods {
+		infos = append(infos, status.NoScaleUpInfo{Pod: pod})
+	}
+	return infos
 }
 
 // ScaleUpToNodeGroupMinSize delegates to the wrapped orchestrator's ScaleUpToNodeGroupMinSize.
