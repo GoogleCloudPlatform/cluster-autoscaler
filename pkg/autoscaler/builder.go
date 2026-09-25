@@ -1139,7 +1139,7 @@ func (b *Builder) Build(
 		experimentsManager,
 	)
 	if autoscalingOptions.KarpenterEnabled {
-		scaleUpOrchestrator = karpenter.NewOrchestrator(scaleUpOrchestrator)
+		scaleUpOrchestrator = karpenter.NewOrchestrator(scaleUpOrchestrator, b.npcCrdLister, computeclass.NewMatcher(b.npcCrdLister, cloudProvider))
 	}
 
 	opts := coreoptions.AutoscalerOptions{
