@@ -46,6 +46,9 @@ func (b BlockedMigsSource) BlockedMigs() scaleblocking.BlockedMigs {
 		NoScaleDownMigs: map[string]scaleblocking.BlockedMigReasonSet{},
 	}
 	for _, mig := range b.cloudProvider.GetGkeMigs() {
+		if !isEdpSupportedMig(b.cloudProvider, mig) {
+			continue
+		}
 		shouldBlockScaleUp := shouldBlockScalingUp(mig, b.cloudProvider.GetClusterVersion(), b.cloudProvider.GetEmulatedClusterVersion(), b.cloudProvider.GetTargetNodeVersion())
 		if shouldBlockScaleUp {
 			result.NoScaleUpMigs[mig.Id()] = scaleblocking.BlockedMigReasonSet{BlockedMigEDPUpgrade: true}

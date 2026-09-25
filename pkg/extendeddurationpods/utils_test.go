@@ -104,11 +104,49 @@ func TestEdpSelector(t *testing.T) {
 			pod:             podWithNodeAffinity([]string{}),
 			wantEdpSelector: "",
 		},
+		"Nil pod": {
+			pod:             nil,
+			wantEdpSelector: "",
+		},
 	} {
 		t.Run(tn, func(t *testing.T) {
 			assert.Equal(t, EdpSelector(tc.pod), tc.wantEdpSelector)
 		})
 	}
+
+	t.Run("zero allocations when pod has no EDP selector or EDP affinity", func(t *testing.T) {
+		regularPod := test.BuildTestPod("regular-pod", 1000, 0)
+		regularPod.Spec.NodeSelector = map[string]string{gkelabels.ComputeClassLabel: "cc"}
+		unrelatedAffinityPod := test.BuildTestPod("unrelated-affinity-pod", 1000, 0)
+		unrelatedAffinityPod.Spec.Affinity = &apiv1.Affinity{
+			NodeAffinity: &apiv1.NodeAffinity{
+				RequiredDuringSchedulingIgnoredDuringExecution: &apiv1.NodeSelector{
+					NodeSelectorTerms: []apiv1.NodeSelectorTerm{
+						{
+							MatchExpressions: []apiv1.NodeSelectorRequirement{
+								{
+									Key:      gkelabels.ComputeClassLabel,
+									Operator: apiv1.NodeSelectorOpIn,
+									Values:   []string{"cc"},
+								},
+								{
+									Key:      apiv1.LabelTopologyZone,
+									Operator: apiv1.NodeSelectorOpIn,
+									Values:   []string{"us-central1-a"},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		allocs := testing.AllocsPerRun(100, func() {
+			_ = EdpSelector(regularPod)
+			_ = EdpSelector(unrelatedAffinityPod)
+			_ = EdpSelector(nil)
+		})
+		assert.Zero(t, allocs)
+	})
 }
 
 func TestEdpOnePodPerNode(t *testing.T) {

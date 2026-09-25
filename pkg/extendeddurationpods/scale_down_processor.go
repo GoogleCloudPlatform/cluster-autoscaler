@@ -19,6 +19,7 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag/observability"
+	"k8s.io/klog/v2"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
@@ -53,15 +54,37 @@ func (d *ScaleDownProcessor) GetPodDestinationCandidates(context *ca_context.Aut
 	return filteredNodes, nil
 }
 
-// GetScaleDownCandidates filters out nodes where pods with the EDP node selector are scheduled. These could either be pods with safe-to-evict=false,
-// or pods with terminationGracePeriodSeconds>600 - we want to block scale-down for both kinds. We'd get the blocking for free with safe-to-evict=false,
-// but it's easiest to just look at the node selector and cut both kinds from the candidates here. More details: go/extended-duration-pod-design.
+// GetScaleDownCandidates filters out nodes where pods with the EDP node
+// selector are scheduled. These could either be pods with safe-to-evict=false,
+// or pods with terminationGracePeriodSeconds>600 - we want to block scale-down
+// for both kinds. We'd get the blocking for free with safe-to-evict=false, but
+// it's easiest to just look at the node selector and cut both kinds from the
+// candidates here. More details: go/extended-duration-pod-design.
+// In Standard clusters only nodes from Autopilot-managed node pools are
+// filtered out, see isEdpSupportedNode.
 func (d *ScaleDownProcessor) GetScaleDownCandidates(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, nodes []*apiv1.Node) ([]*apiv1.Node, errors.AutoscalerError) {
 	var possibleCandidates = make([]*apiv1.Node, 0, len(nodes))
+	// If the cloud provider is unknown, fall back to the conservative
+	// behaviour of filtering out every node hosting EDP pods.
+	provider, hasProvider := autoscalingCtx.CloudProvider.(CloudProvider)
 
 	for _, node := range nodes {
 		if nodeInfo, err := autoscalingCtx.ClusterSnapshot.GetNodeInfo(node.Name); err == nil && nodeInfo != nil {
+			// Check hasEdpScheduled before checkEdpSupportedNode so
+			// GkeMigForNode is skipped when no EDP pods run here.
 			if !hasEdpScheduled(nodeInfo) {
+				possibleCandidates = append(possibleCandidates, node)
+				continue
+			}
+			if !hasProvider {
+				continue
+			}
+			supported, err := checkEdpSupportedNode(provider, node)
+			if err != nil {
+				klog.V(4).Infof("Unable to resolve MIG for node %s with EDP pods, excluding from scale-down: %v", node.Name, err)
+				continue
+			}
+			if !supported {
 				possibleCandidates = append(possibleCandidates, node)
 			}
 		}

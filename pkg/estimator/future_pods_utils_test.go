@@ -18,9 +18,13 @@ import (
 	"testing"
 
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/expander/gkeprice"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/units"
@@ -423,6 +427,61 @@ func TestFuturePodsWithDefault(t *testing.T) {
 			futurePods := getFuturePodsWithDefaultResources(*nodeInfo, tc.approximateResource)
 			if futurePods != tc.wantFuturePods {
 				t.Errorf("Unexepected getFuturesPods(), got: %d, want: %d", futurePods, tc.wantFuturePods)
+			}
+		})
+	}
+}
+
+func TestShouldFuturePodsBeCalculated_EdpNodeGroup(t *testing.T) {
+	mcp := machinetypes.NewMachineConfigProvider(nil)
+	unmanagedMig := gke.NewTestGkeMigBuilder().SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: false}).Build()
+	managedMig := gke.NewTestGkeMigBuilder().SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: true}).Build()
+
+	buildEdpNodeInfo := func(machineType string) *framework.NodeInfo {
+		node := test.BuildTestNode("edp-node", 2000, 8*units.GiB)
+		node.Labels = map[string]string{
+			labels.ExtendedDurationPodsLabel: "100m",
+			apiv1.LabelInstanceTypeStable:    machineType,
+		}
+		return framework.NewTestNodeInfo(node)
+	}
+
+	for desc, tc := range map[string]struct {
+		autopilotCluster bool
+		nodeGroup        cloudprovider.NodeGroup
+		machineType      string
+		wantCalculate    bool
+	}{
+		"Autopilot non-resizable EDP node skips future pods": {
+			autopilotCluster: true,
+			nodeGroup:        nil,
+			machineType:      "e2-standard-2",
+			wantCalculate:    false,
+		},
+		"Standard unmanaged nodeGroup does not trigger EdpOnePodPerNode": {
+			autopilotCluster: false,
+			nodeGroup:        unmanagedMig,
+			machineType:      "e2-standard-2",
+			wantCalculate:    true,
+		},
+		"Standard AutopilotManaged non-resizable EDP node skips future pods": {
+			autopilotCluster: false,
+			nodeGroup:        managedMig,
+			machineType:      "e2-standard-2",
+			wantCalculate:    false,
+		},
+		"Standard AutopilotManaged resizable EDP node calculates future pods": {
+			autopilotCluster: false,
+			nodeGroup:        managedMig,
+			machineType:      "ek-standard-2",
+			wantCalculate:    true,
+		},
+	} {
+		t.Run(desc, func(t *testing.T) {
+			nodeInfo := buildEdpNodeInfo(tc.machineType)
+			got := shouldFuturePodsBeCalculated(nodeInfo, mcp, tc.autopilotCluster, tc.nodeGroup)
+			if got != tc.wantCalculate {
+				t.Errorf("shouldFuturePodsBeCalculated() = %v, want %v", got, tc.wantCalculate)
 			}
 		})
 	}

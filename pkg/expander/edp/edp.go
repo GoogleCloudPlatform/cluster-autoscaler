@@ -29,6 +29,7 @@ import (
 
 type edpCloudProvider interface {
 	MachineConfigProvider() *machinetypes.MachineConfigProvider
+	IsAutopilotEnabled() bool
 }
 
 type EdpFilter struct {
@@ -42,7 +43,7 @@ func NewEdpFilter(provider edpCloudProvider) *EdpFilter {
 }
 
 func (edp *EdpFilter) BestOptions(ctx context.Context, options []expander.Option, nodeInfos map[string]*framework.NodeInfo) []expander.Option {
-	edpOptions, regularOptions := splitEdpOptions(options, nodeInfos)
+	edpOptions, regularOptions := splitEdpOptions(options, nodeInfos, edp.provider.IsAutopilotEnabled())
 	edpOptionsWithEdps := filterOutOptsWithoutEdps(edpOptions)
 	edpOptionsByEdpNodeSelector := groupOptsByLabelValue(edpOptionsWithEdps, nodeInfos, gkelabels.ExtendedDurationPodsLabel)
 	smallestEdpOptions := []expander.Option{}
@@ -57,7 +58,11 @@ func (edp *EdpFilter) BestOptions(ctx context.Context, options []expander.Option
 	return append(regularOptions, smallestEdpOptions...)
 }
 
-func splitEdpOptions(options []expander.Option, nodeInfos map[string]*framework.NodeInfo) (edpOptions []expander.Option, regularOptions []expander.Option) {
+// splitEdpOptions separates options on EDP node groups from regular ones. In
+// Standard clusters only Autopilot-managed node groups are EDP node groups; a
+// node pool whose owner set the EDP label by hand stays a regular option, see
+// extendeddurationpods.IsSupportedNodeGroup.
+func splitEdpOptions(options []expander.Option, nodeInfos map[string]*framework.NodeInfo, autopilotCluster bool) (edpOptions []expander.Option, regularOptions []expander.Option) {
 	for _, option := range options {
 		nodeInfo, found := nodeInfos[option.NodeGroup.Id()]
 		if !found {
@@ -65,7 +70,7 @@ func splitEdpOptions(options []expander.Option, nodeInfos map[string]*framework.
 			continue
 		}
 
-		if _, isLabeled := nodeInfo.Node().Labels[gkelabels.ExtendedDurationPodsLabel]; isLabeled {
+		if _, isLabeled := nodeInfo.Node().Labels[gkelabels.ExtendedDurationPodsLabel]; isLabeled && extendeddurationpods.IsSupportedNodeGroup(autopilotCluster, option.NodeGroup) {
 			edpOptions = append(edpOptions, option)
 		} else {
 			regularOptions = append(regularOptions, option)

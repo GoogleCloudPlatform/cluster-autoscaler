@@ -434,6 +434,8 @@ func napPodErrToReasons(pod *vistypes.Pod, napErr caerrors.AutoscalerError) []*v
 			return []*vistypes.Message{vistypes.NewNoScaleUpNapExtendedDurationPodCPUReqInvalid(autoprovisioningErr.ExtendedDurationCPUReq)}
 		case autoprovisioning.ExtendedDurationPodNonAutopilotError:
 			return []*vistypes.Message{vistypes.NewNoScaleUpNapExtendedDurationPodNonAutopilotError()}
+		case autoprovisioning.ExtendedDurationPodPinnedNodeVersionError:
+			return []*vistypes.Message{vistypes.NewNoScaleUpNapExtendedDurationPodPinnedNodeVersionError(autoprovisioningErr.ComputeClassName, autoprovisioningErr.ComputeClassNodeVersion)}
 		case autoprovisioning.ComputeClassFetchingError:
 			return []*vistypes.Message{vistypes.NewNoScaleUpNapCccFetchingErr(autoprovisioningErr.ComputeClassName)}
 		case autoprovisioning.ComputeClassNotFoundError:

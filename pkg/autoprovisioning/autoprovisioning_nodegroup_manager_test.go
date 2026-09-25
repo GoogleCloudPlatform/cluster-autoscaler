@@ -31,6 +31,7 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	kube_record "k8s.io/client-go/tools/record"
@@ -60,8 +61,10 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/placement"
+	gke_version "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	computeclass "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	computeclass_lister "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
+	crd_rules "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
@@ -1755,4 +1758,360 @@ func createCSNPod(name string, cpu int64, mem int64, options ...func(*apiv1.Pod)
 	p := test.BuildTestPod(name, cpu, mem, options...)
 	csn.MakePodCSN(p, "ns/buffer")
 	return p
+}
+
+type edpTestGkeManager struct {
+	*gke.GkeManagerMock
+	mcp *machinetypes.MachineConfigProvider
+}
+
+func (m *edpTestGkeManager) GetMachineType(mtName, _ string) (gce_cloudprovider.MachineType, error) {
+	mt, err := m.mcp.ToMachineType(mtName)
+	if err != nil {
+		return gce_cloudprovider.MachineType{Name: mtName, CPU: 4, Memory: 16 * 1024 * 1024 * 1024}, nil
+	}
+	return mt.MachineType, nil
+}
+
+func (m *edpTestGkeManager) GetMigTemplateNodeInfo(mig *gke.GkeMig) (*framework.NodeInfo, error) {
+	mt, err := m.mcp.ToMachineType(mig.Spec().MachineType)
+	cpuMillis := int64(4000)
+	memBytes := int64(16 * 1024 * 1024 * 1024)
+	if err == nil && mt.CPU > 0 {
+		cpuMillis = mt.CPU * 1000
+		memBytes = mt.Memory
+	}
+	n := BuildTestNode(mig.GceRef().Name+"-template", cpuMillis, memBytes)
+	n.Labels = map[string]string{}
+	for k, v := range mig.Spec().Labels {
+		n.Labels[k] = v
+	}
+	n.Spec.Taints = append([]apiv1.Taint(nil), mig.Spec().Taints...)
+	return framework.NewTestNodeInfo(n), nil
+}
+
+func TestExtendedDurationPodStandardManagedComputeClass(t *testing.T) {
+	const (
+		zone          = "us-central1-c"
+		caVersionStr  = "1.37.1-gke.1000"
+		minEnabledVer = "1.37.0-gke.0"
+	)
+	caVer, err := gke_version.FromString(caVersionStr)
+	assert.NoError(t, err)
+
+	ekFamily := "ek"
+	n2Family := "n2"
+	managedNodeTaint := apiv1.Taint{
+		Key:    labels.ManagedNodeLabel,
+		Value:  "true",
+		Effect: apiv1.TaintEffectNoSchedule,
+	}
+
+	buildEdpPod := func(ccName string) *apiv1.Pod {
+		p := BuildTestPod("edp-pod", 200, 256*1024*1024)
+		p.Spec.NodeSelector = map[string]string{
+			labels.ComputeClassLabel: ccName,
+		}
+		p.Spec.Tolerations = []apiv1.Toleration{
+			{
+				Key:      labels.ManagedNodeLabel,
+				Operator: apiv1.TolerationOpEqual,
+				Value:    "true",
+				Effect:   apiv1.TaintEffectNoSchedule,
+			},
+		}
+		p.Spec.Affinity = &apiv1.Affinity{
+			NodeAffinity: &apiv1.NodeAffinity{
+				RequiredDuringSchedulingIgnoredDuringExecution: &apiv1.NodeSelector{
+					NodeSelectorTerms: []apiv1.NodeSelectorTerm{
+						{
+							MatchExpressions: []apiv1.NodeSelectorRequirement{
+								{
+									Key:      labels.ExtendedDurationPodsLabel,
+									Operator: apiv1.NodeSelectorOpIn,
+									Values:   []string{"200m", "X"},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		return p
+	}
+
+	testCases := []struct {
+		name                 string
+		cc                   computeclass.CRD
+		flagEnabled          bool
+		targetNodeVersion    string
+		wantNodeGroupsInject bool
+		wantEdpSpecValue     string
+	}{
+		{
+			name: "managed resizable ComputeClass with flag enabled provisions X EDP managed pool",
+			cc: computeclass.NewTestCrd(
+				computeclass.WithLabel(labels.ComputeClassLabel),
+				computeclass.WithName("managed-ek"),
+				computeclass.WithAutoprovisioningEnabled(),
+				computeclass.WithAutopilotManaged(),
+				computeclass.WithRules([]crd_rules.Rule{
+					crd_rules.NewRule(
+						crd_rules.WithMachineFamilyRule(&ekFamily),
+						crd_rules.WithAutopilotModeRule(),
+					),
+				}),
+			),
+			flagEnabled:          true,
+			wantNodeGroupsInject: true,
+			wantEdpSpecValue:     "X",
+		},
+		{
+			name: "managed non-resizable ComputeClass with flag enabled provisions numeric EDP managed pool",
+			cc: computeclass.NewTestCrd(
+				computeclass.WithLabel(labels.ComputeClassLabel),
+				computeclass.WithName("managed-n2"),
+				computeclass.WithAutoprovisioningEnabled(),
+				computeclass.WithAutopilotManaged(),
+				computeclass.WithRules([]crd_rules.Rule{
+					crd_rules.NewRule(
+						crd_rules.WithMachineFamilyRule(&n2Family),
+						crd_rules.WithAutopilotModeRule(),
+					),
+				}),
+			),
+			flagEnabled:          true,
+			wantNodeGroupsInject: true,
+			wantEdpSpecValue:     "200m",
+		},
+		{
+			name: "managed ComputeClass with flag disabled does not inject EDP node groups",
+			cc: computeclass.NewTestCrd(
+				computeclass.WithLabel(labels.ComputeClassLabel),
+				computeclass.WithName("managed-flag-off"),
+				computeclass.WithAutoprovisioningEnabled(),
+				computeclass.WithAutopilotManaged(),
+				computeclass.WithRules([]crd_rules.Rule{
+					crd_rules.NewRule(
+						crd_rules.WithMachineFamilyRule(&n2Family),
+						crd_rules.WithAutopilotModeRule(),
+					),
+				}),
+			),
+			flagEnabled:          false,
+			wantNodeGroupsInject: false,
+		},
+		{
+			name: "managed ComputeClass with pinned nodeVersion does not inject EDP node groups",
+			cc: computeclass.NewTestCrd(
+				computeclass.WithLabel(labels.ComputeClassLabel),
+				computeclass.WithName("managed-pinned-ver"),
+				computeclass.WithAutoprovisioningEnabled(),
+				computeclass.WithAutopilotManaged(),
+				computeclass.WithNodeVersion("1.36.6-gke.1000"),
+				computeclass.WithRules([]crd_rules.Rule{
+					crd_rules.NewRule(
+						crd_rules.WithMachineFamilyRule(&n2Family),
+						crd_rules.WithAutopilotModeRule(),
+					),
+				}),
+			),
+			flagEnabled:          true,
+			wantNodeGroupsInject: false,
+		},
+		{
+			name: "managed ComputeClass with cluster targetNodeVersion set still injects EDP node groups",
+			cc: computeclass.NewTestCrd(
+				computeclass.WithLabel(labels.ComputeClassLabel),
+				computeclass.WithName("managed-cluster-target-ver"),
+				computeclass.WithAutoprovisioningEnabled(),
+				computeclass.WithAutopilotManaged(),
+				computeclass.WithRules([]crd_rules.Rule{
+					crd_rules.NewRule(
+						crd_rules.WithMachineFamilyRule(&n2Family),
+						crd_rules.WithAutopilotModeRule(),
+					),
+				}),
+			),
+			flagEnabled:          true,
+			targetNodeVersion:    "1.36.5-gke.1000",
+			wantNodeGroupsInject: true,
+			wantEdpSpecValue:     "200m",
+		},
+		{
+			name: "unmanaged ComputeClass with flag enabled does not inject EDP node groups",
+			cc: computeclass.NewTestCrd(
+				computeclass.WithLabel(labels.ComputeClassLabel),
+				computeclass.WithName("unmanaged-n2"),
+				computeclass.WithAutoprovisioningEnabled(),
+				computeclass.WithRules([]crd_rules.Rule{
+					crd_rules.NewRule(crd_rules.WithMachineFamilyRule(&n2Family)),
+				}),
+			),
+			flagEnabled:          true,
+			wantNodeGroupsInject: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mcp := machinetypes.NewMachineConfigProvider(nil)
+			resourceLimiter := cloudprovider.NewResourceLimiter(
+				map[string]int64{},
+				map[string]int64{
+					cloudprovider.ResourceNameCores:  10000,
+					cloudprovider.ResourceNameMemory: 10000 * 1024 * 1024 * 1024,
+				},
+			)
+			gkeManagerMock := &gke.GkeManagerMock{}
+			gkeManagerMock.On("GetResourceLimiter", mock.Anything).Return(resourceLimiter, nil).Maybe()
+			gkeManagerMock.On("GetProjectId").Return("test-project").Maybe()
+			gkeManagerMock.On("GetLocation").Return(zone).Maybe()
+			gkeManagerMock.On("GetClusterName").Return("test-cluster").Maybe()
+			gkeManagerMock.On("IsNodeAutoprovisioningEnabled").Return(true).Maybe()
+			gkeManagerMock.On("UseAutoprovisioningFeaturesForPodRequirements", mock.Anything).Return(true).Maybe()
+			gkeManagerMock.On("UseAutoprovisioningFeaturesForNodeGroup", mock.Anything).Return(true).Maybe()
+			gkeManagerMock.On("GetGkeMigsBlockedByNotFoundError").Return([]*gke.GkeMig{}).Maybe()
+			gkeManagerMock.On("GetGkeMigsBlockedByServerError").Return([]*gke.GkeMig{}).Maybe()
+			gkeManagerMock.On("AreConfidentialNodesEnabled").Return(false).Maybe()
+			gkeManagerMock.On("GetConfidentialInstanceType").Return("").Maybe()
+			gkeManagerMock.On("GetDefaultNodePoolMinCpuPlatform").Return("").Maybe()
+			gkeManagerMock.On("IsClusterUsingPSCInfrastructure").Return(false).Maybe()
+			gkeManagerMock.On("IsMachineSerenityLabelsEnabled").Return(false).Maybe()
+			gkeManagerMock.On("IsDefaultCCCEnabled").Return(false).Maybe()
+			gkeManagerMock.On("GetDefaultEnablePrivateNodes").Return(false).Maybe()
+			gkeManagerMock.On("GetAllNodePoolNames").Return(sets.New[string]()).Maybe()
+			gkeManagerMock.On("IsArmMachineFallbacksEnabled").Return(false).Maybe()
+			gkeManagerMock.On("GetAutoprovisioningLocations").Return([]string{zone}).Maybe()
+			gkeManagerMock.On("GetAllZones").Return([]string{zone}, nil).Maybe()
+			gkeManagerMock.On("GetStandardZones").Return([]string{zone}, nil).Maybe()
+			gkeManagerMock.On("GetAIZones").Return([]string{}, nil).Maybe()
+			gkeManagerMock.On("TrimLocationsForMachineConfig", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]string{zone}).Maybe()
+			gkeManagerMock.On("ValidateLocationForDiskType", mock.Anything, mock.Anything).Return(true, "", nil).Maybe()
+			gkeManagerMock.On("GetDefaultNodePoolDiskSizeGB").Return(int64(100)).Maybe()
+			gkeManagerMock.On("GetDefaultNodePoolDiskType").Return("pd-balanced").Maybe()
+			gkeManagerMock.On("GetAutoprovisioningDefaultFamily").Return(machinetypes.E2).Maybe()
+			gkeManagerMock.On("GetGeneralPurposeMachineFamilies").Return([]string{"e2", "n2", "ek"}).Maybe()
+			gkeManagerMock.On("ResizingEnabled", mock.Anything).Return(true).Maybe()
+			gkeManagerMock.On("IsResizableVmEnabledInAutopilot", mock.Anything).Return(true).Maybe()
+			gkeManagerMock.On("IsE4StatefulEnabledInAutopilot").Return(false).Maybe()
+			gkeManagerMock.On("IsE4PrioritizationEnabledInAutopilot").Return(false).Maybe()
+			gkeManagerMock.On("IsResizableVmWithinPodFamilyEnabled", mock.Anything).Return(true).Maybe()
+			gkeManagerMock.On("IsExtendedFallbacksEnabled").Return(false).Maybe()
+			gkeManagerMock.On("GetDeploymentType", mock.Anything, mock.Anything).Return(gke.DeploymentTypeNone).Maybe()
+			gkeManagerMock.On("GetImageTypeForNap", mock.Anything).Return("COS_CONTAINERD").Maybe()
+			gkeManagerMock.On("GetOsDistributionForNap", mock.Anything).Return(gce_cloudprovider.OperatingSystemDistributionCOS).Maybe()
+			gkeManagerMock.On("GetNumberOfSurgeNodesInMig", mock.Anything).Return(0).Maybe()
+			gkeManagerMock.On("GetGkeMigs").Return([]*gke.GkeMig{}).Maybe()
+			gkeManagerMock.On("GetTargetNodeVersion").Return(tc.targetNodeVersion).Maybe()
+			gkeManager := &edpTestGkeManager{GkeManagerMock: gkeManagerMock, mcp: mcp}
+
+			stringFlags := map[string]string{
+				experiments.EnableResizableVmEdpMinGKEVersionFlag: "1.29.0-gke.100",
+			}
+			if tc.flagEnabled {
+				stringFlags[experiments.ExtendedDurationPodsOnManagedNodesMinCAVersionFlag] = minEnabledVer
+			}
+			em := experiments.NewMockManagerWithOptions(caVer, nil, stringFlags)
+
+			debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(true)
+			provider, err := gke.BuildGkeCloudProvider(
+				gkeManager,
+				nil,
+				nil,
+				false, // Standard cluster (autopilotEnabled = false)
+				zone,
+				debuggingSnapshotter,
+				false,
+				false,
+				nil,
+				"",
+				em,
+				mcp,
+				nil,
+				1000,
+			)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.flagEnabled, provider.IsEdpOnManagedNodesEnabled())
+
+			lister := computeclass_lister.NewMockCrdListerWithLabel([]computeclass.CRD{tc.cc}, labels.ComputeClassLabel)
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider, DebuggingSnapshotter: debuggingSnapshotter})
+
+			manager := NewAutoprovisioningNodeGroupManager(AutoprovisioningNodeGroupManagerOptions{
+				CloudProvider:                    provider,
+				Backoff:                          gke_backoff.NewGkeBackoff(gke_backoff.Config{CustomResourceProcessor: processor, NpcLister: lister}),
+				MaxAutoprovisionedNodeGroupCount: 10,
+				Lister:                           lister,
+				ExperimentsManager:               em,
+				ResizableMachineTypesProvider:    config.NewSimpleStringSetProvider([]string{"ek-standard-2", "ek-standard-4", "ek-standard-8"}),
+				OptionsTracker:                   tracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{ClusterVersion: caVersionStr}, em),
+				ResourcePolicyPuller:             &placement.FakeResourcePolicyPullerProvider{},
+			})
+
+			dsLister, err := kube_util.NewTestDaemonSetLister([]*appsv1.DaemonSet{})
+			assert.NoError(t, err)
+			fakeClient := fake.NewSimpleClientset()
+			fakeRecorder := kube_util.CreateEventRecorder(t.Context(), fakeClient, false)
+			fakeLogRecorder, err := utils.NewStatusMapRecorder(fakeClient, "kube-system", fakeRecorder, false, "test-configmap")
+			assert.NoError(t, err)
+
+			autoscalingCtx := &ca_context.AutoscalingContext{
+				CloudProvider:      provider,
+				ProcessorCallbacks: callbacks.NewTestProcessorCallbacks(),
+				ClusterSnapshot:    testsnapshot.NewTestSnapshotOrDie(t),
+				AutoscalingKubeClients: ca_context.AutoscalingKubeClients{
+					LogRecorder:    fakeLogRecorder,
+					ListerRegistry: kube_util.NewListerRegistry(nil, nil, nil, nil, dsLister, nil, nil, nil, nil),
+				},
+				DebuggingSnapshotter: debuggingSnapshotter,
+			}
+
+			pod := buildEdpPod(tc.cc.Name())
+			nodeGroups, nodeInfos, err := manager.Process(t.Context(), autoscalingCtx, []cloudprovider.NodeGroup{}, map[string]*framework.NodeInfo{}, []*apiv1.Pod{pod})
+			assert.NoError(t, err)
+
+			if !tc.wantNodeGroupsInject {
+				assert.Empty(t, nodeGroups)
+				assert.Empty(t, nodeInfos)
+				return
+			}
+
+			if assert.NotEmpty(t, nodeGroups) {
+				edpMigCount := 0
+				nonEdpMigCount := 0
+				for _, ng := range nodeGroups {
+					mig, ok := ng.(*gke.GkeMig)
+					if !assert.True(t, ok, "expected *gke.GkeMig, got %T", ng) {
+						continue
+					}
+					assert.True(t, mig.AutopilotManaged())
+					assert.True(t, mig.Spec().AutopilotManaged)
+					assert.Equal(t, "true", mig.Spec().Labels[labels.ManagedNodeLabel])
+					assert.Contains(t, mig.Spec().Taints, managedNodeTaint)
+
+					ni := nodeInfos[mig.Id()]
+					if assert.NotNil(t, ni) {
+						assert.Equal(t, "true", ni.Node().Labels[labels.ManagedNodeLabel])
+						assert.Contains(t, ni.Node().Spec.Taints, managedNodeTaint)
+					}
+
+					if mig.Spec().ExtendedDurationPods == "" {
+						nonEdpMigCount++
+						assert.NotContains(t, mig.Spec().Labels, labels.ExtendedDurationPodsLabel)
+						continue
+					}
+
+					edpMigCount++
+					assert.Equal(t, tc.wantEdpSpecValue, mig.Spec().ExtendedDurationPods)
+					assert.Equal(t, tc.wantEdpSpecValue, mig.Spec().Labels[labels.ExtendedDurationPodsLabel])
+					if ni != nil {
+						assert.Equal(t, tc.wantEdpSpecValue, ni.Node().Labels[labels.ExtendedDurationPodsLabel])
+					}
+				}
+				assert.Greater(t, edpMigCount, 0, "expected EDP node groups to be injected")
+				assert.Equal(t, nonEdpMigCount, edpMigCount, "ExtendedDurationGenerator pairs each regular option with an EDP option")
+			}
+		})
+	}
 }

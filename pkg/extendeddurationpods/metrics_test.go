@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	testCloudProvider "sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider/test"
 	"sigs.k8s.io/cluster-autoscaler/pkg/context"
@@ -303,6 +305,33 @@ func TestMetricsGeneration(t *testing.T) {
 				assert.Contains(t, actual, tr)
 			}
 		})
+	}
+}
+
+func TestMetricsStandardClusterCountsOnlyManagedNodes(t *testing.T) {
+	edpNode := func(name string) *framework.NodeInfo {
+		n := test.BuildTestNode(name, 1000, 1000)
+		n.Labels = map[string]string{
+			labels.ExtendedDurationPodsLabel: "1",
+			v1.LabelInstanceTypeStable:       "machine-1",
+		}
+		return framework.NewTestNodeInfo(n, test.BuildTestPod(name+"-pod", 470, 470))
+	}
+	managedMig := gke.NewTestGkeMigBuilder().SetGceRefName("managed").SetExist(true).SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: true}).Build()
+	unmanagedMig := gke.NewTestGkeMigBuilder().SetGceRefName("unmanaged").SetExist(true).Build()
+	ctx := &context.AutoscalingContext{
+		CloudProvider: &mockCloudProvider{migForNode: map[string]*gke.GkeMig{
+			"managed-node":      managedMig,
+			"user-labeled-node": unmanagedMig,
+		}},
+	}
+
+	if got := getContributingTuples(ctx, edpNode("managed-node")); len(got) != 2 {
+		t.Errorf("getContributingTuples(managed EDP node) returned %d tuples, want 2 (cpu and memory)", len(got))
+	}
+	// A Standard node whose owner set the EDP label by hand is not an EDP node.
+	if got := getContributingTuples(ctx, edpNode("user-labeled-node")); len(got) != 0 {
+		t.Errorf("getContributingTuples(hand-labeled unmanaged node) = %v, want no tuples", got)
 	}
 }
 

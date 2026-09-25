@@ -26,13 +26,17 @@ import (
 // If no EDPs exists, then the Orderer falls back to being a DecreasingPodOrderer
 type ExtendedDurationPodsFirstDecreasingPodOrderer struct {
 	*estimator.DecreasingPodOrderer
+	autopilotCluster bool
 }
 
-// NewExtendedDurationPodsFirstDecreasingPodOrderer returns a new object for ExtendedDurationPodsFirstDecreasingPodOrderer which is implementing
-// estimator.EstimationPodOrderer
-func NewExtendedDurationPodsFirstDecreasingPodOrderer() *ExtendedDurationPodsFirstDecreasingPodOrderer {
+// NewExtendedDurationPodsFirstDecreasingPodOrderer returns a new
+// ExtendedDurationPodsFirstDecreasingPodOrderer implementing
+// estimator.EstimationPodOrderer.
+func NewExtendedDurationPodsFirstDecreasingPodOrderer(autopilotCluster bool) *ExtendedDurationPodsFirstDecreasingPodOrderer {
 	return &ExtendedDurationPodsFirstDecreasingPodOrderer{
-		DecreasingPodOrderer: estimator.NewDecreasingPodOrderer()}
+		DecreasingPodOrderer: estimator.NewDecreasingPodOrderer(),
+		autopilotCluster:     autopilotCluster,
+	}
 }
 
 func (g *ExtendedDurationPodsFirstDecreasingPodOrderer) Order(podGroups []estimator.PodEquivalenceGroup, nodeTemplate *framework.NodeInfo, nodeGroup cloudprovider.NodeGroup) []estimator.PodEquivalenceGroup {
@@ -40,6 +44,9 @@ func (g *ExtendedDurationPodsFirstDecreasingPodOrderer) Order(podGroups []estima
 		return g.DecreasingPodOrderer.Order(podGroups, nodeTemplate, nodeGroup)
 	}
 	if _, f := nodeTemplate.Node().Labels[labels.ExtendedDurationPodsLabel]; !f {
+		return g.DecreasingPodOrderer.Order(podGroups, nodeTemplate, nodeGroup)
+	}
+	if !IsSupportedNodeGroup(g.autopilotCluster, nodeGroup) {
 		return g.DecreasingPodOrderer.Order(podGroups, nodeTemplate, nodeGroup)
 	}
 

@@ -15,13 +15,16 @@
 package extendeddurationpods
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/processors/scaleblocking"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 )
 
 func TestShouldBlockScaling(t *testing.T) {
@@ -100,11 +103,20 @@ func TestShouldBlockScaling(t *testing.T) {
 	}
 }
 
+// mockCloudProvider implements the EDP CloudProvider interface. It embeds a nil
+// cloudprovider.CloudProvider only so it can be set as
+// AutoscalingContext.CloudProvider in tests; the embedded methods must not be
+// called.
 type mockCloudProvider struct {
+	cloudprovider.CloudProvider
 	migs                   []*gke.GkeMig
 	clusterVersion         string
 	emulatedClusterVersion string
 	targetNodeVersion      string
+	autopilotEnabled       bool
+	migForNode             map[string]*gke.GkeMig
+	migForNodeErr          map[string]error
+	migForNodeCalls        int
 }
 
 func (p *mockCloudProvider) GetGkeMigs() []*gke.GkeMig {
@@ -123,6 +135,22 @@ func (p *mockCloudProvider) GetTargetNodeVersion() string {
 	return p.targetNodeVersion
 }
 
+func (p *mockCloudProvider) IsAutopilotEnabled() bool {
+	return p.autopilotEnabled
+}
+
+func (p *mockCloudProvider) GkeMigForNode(node *apiv1.Node) (*gke.GkeMig, error) {
+	p.migForNodeCalls++
+	if err := p.migForNodeErr[node.Name]; err != nil {
+		return nil, err
+	}
+	return p.migForNode[node.Name], nil
+}
+
+func (p *mockCloudProvider) GetNodeGpuConfig(context.Context, *apiv1.Node) *cloudprovider.GpuConfig {
+	return nil
+}
+
 func TestBlockedMigs(t *testing.T) {
 	var (
 		version1 = "1.24.0-gke.1000"
@@ -139,12 +167,15 @@ func TestBlockedMigs(t *testing.T) {
 		emulatedMinorLowerPatchEDPMig = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-34-low").SetNodeConfig(&gke.NodeConfig{Version: "1.34.8-gke.1000000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
 		belowEmulatedEDPMig           = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-33").SetNodeConfig(&gke.NodeConfig{Version: "1.33.9-gke.1000000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
 		aboveTargetEDPMig             = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-35").SetNodeConfig(&gke.NodeConfig{Version: "1.35.6-gke.1250000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		lowVersionManagedEDPMig       = gke.NewTestGkeMigBuilder().SetGceRefName("mig-managed").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "X", AutopilotManaged: true}).SetExist(true).Build()
+		olderManagedEDPMig            = gke.NewTestGkeMigBuilder().SetGceRefName("mig-managed-old").SetNodeConfig(&gke.NodeConfig{Version: "1.23.9-gke.1000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "X", AutopilotManaged: true}).SetExist(true).Build()
 	)
 	for tn, tc := range map[string]struct {
 		migs                   []*gke.GkeMig
 		clusterVersion         string
 		emulatedClusterVersion string
 		targetNodeVersion      string
+		standardCluster        bool
 		wantBlockedMigs        scaleblocking.BlockedMigs
 	}{
 		"no MIGs -> no blocked MIGs": {
@@ -274,6 +305,33 @@ func TestBlockedMigs(t *testing.T) {
 				},
 			},
 		},
+		"standard cluster: only Autopilot-managed edp migs lower than cluster version are blocked": {
+			migs:            []*gke.GkeMig{lowVersionEDPMig1, lowVersionManagedEDPMig, highVersionEDPMig1, nonEdpMig},
+			clusterVersion:  version2,
+			standardCluster: true,
+			wantBlockedMigs: scaleblocking.BlockedMigs{
+				NoScaleUpMigs: map[string]scaleblocking.BlockedMigReasonSet{
+					lowVersionManagedEDPMig.Id(): {BlockedMigEDPUpgrade: true},
+				},
+			},
+		},
+		"standard cluster: unmanaged edp migs are never blocked": {
+			migs:            []*gke.GkeMig{lowVersionEDPMig1, lowVersionEDPMig2},
+			clusterVersion:  version2,
+			standardCluster: true,
+			wantBlockedMigs: scaleblocking.BlockedMigs{},
+		},
+		"standard cluster with targetNodeVersion below CP: mig at targetNodeVersion is not blocked, older mig is blocked": {
+			migs:              []*gke.GkeMig{lowVersionManagedEDPMig, olderManagedEDPMig},
+			clusterVersion:    version2,
+			targetNodeVersion: version1,
+			standardCluster:   true,
+			wantBlockedMigs: scaleblocking.BlockedMigs{
+				NoScaleUpMigs: map[string]scaleblocking.BlockedMigReasonSet{
+					olderManagedEDPMig.Id(): {BlockedMigEDPUpgrade: true},
+				},
+			},
+		},
 	} {
 		t.Run(tn, func(t *testing.T) {
 			provider := &mockCloudProvider{
@@ -281,6 +339,7 @@ func TestBlockedMigs(t *testing.T) {
 				clusterVersion:         tc.clusterVersion,
 				emulatedClusterVersion: tc.emulatedClusterVersion,
 				targetNodeVersion:      tc.targetNodeVersion,
+				autopilotEnabled:       !tc.standardCluster,
 			}
 			source := NewBlockedMigsSource(provider)
 			gotBlockedMigs := source.BlockedMigs()

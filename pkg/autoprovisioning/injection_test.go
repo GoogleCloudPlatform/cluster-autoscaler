@@ -6148,6 +6148,9 @@ func TestReservationGenerator_UpdateNodePoolSpec(t *testing.T) {
 func TestExtendedDurationPodGenerator(t *testing.T) {
 	for name, tc := range map[string]struct {
 		autopilotEnabled         bool
+		autopilotManagedCC       bool
+		nodeVersion              string
+		managedNodePoolsFlag     bool
 		resizableVmEdpEnabled    bool
 		machineType              string
 		cpuReq                   []string
@@ -6325,6 +6328,64 @@ func TestExtendedDurationPodGenerator(t *testing.T) {
 				MachineType:          "ek-standard-4",
 			},
 		},
+		"standard cluster, managed compute class, flag disabled": {
+			autopilotManagedCC:    true,
+			resizableVmEdpEnabled: true,
+			machineType:           "ek-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedErr:           NewExtendedDurationPodNonAutopilotError(),
+		},
+		"standard cluster, unmanaged compute class, flag enabled": {
+			managedNodePoolsFlag:  true,
+			resizableVmEdpEnabled: true,
+			machineType:           "ek-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedErr:           NewExtendedDurationPodNonAutopilotError(),
+		},
+		"standard cluster, managed compute class with pinned nodeVersion, flag enabled": {
+			autopilotManagedCC:    true,
+			nodeVersion:           "1.36.6-gke.1000",
+			managedNodePoolsFlag:  true,
+			resizableVmEdpEnabled: true,
+			machineType:           "ek-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedErr:           NewExtendedDurationPodPinnedNodeVersionError("managed-cc", "1.36.6-gke.1000"),
+		},
+		"standard cluster, managed compute class, flag enabled - X is used for EK machine type": {
+			autopilotManagedCC:    true,
+			managedNodePoolsFlag:  true,
+			resizableVmEdpEnabled: true,
+			machineType:           "ek-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedSpec: &gkeclient.NodePoolSpec{
+				Labels:               map[string]string{gkelabels.ExtendedDurationPodsLabel: "X"},
+				ExtendedDurationPods: "X",
+				MachineType:          "ek-standard-4",
+			},
+		},
+		"standard cluster, managed compute class, flag enabled - numeric is used for non-resizable machine type": {
+			autopilotManagedCC:    true,
+			managedNodePoolsFlag:  true,
+			resizableVmEdpEnabled: true,
+			machineType:           "n2-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedSpec: &gkeclient.NodePoolSpec{
+				Labels:               map[string]string{gkelabels.ExtendedDurationPodsLabel: "200m"},
+				ExtendedDurationPods: "200m",
+				MachineType:          "n2-standard-4",
+			},
+		},
+		"standard cluster, managed compute class, flag enabled - numeric is used when resizable VM EDP is disabled": {
+			autopilotManagedCC:   true,
+			managedNodePoolsFlag: true,
+			machineType:          "ek-standard-4",
+			cpuReq:               []string{"X", "200m"},
+			expectedSpec: &gkeclient.NodePoolSpec{
+				Labels:               map[string]string{gkelabels.ExtendedDurationPodsLabel: "200m"},
+				ExtendedDurationPods: "200m",
+				MachineType:          "ek-standard-4",
+			},
+		},
 		"resizable vm edp disabled - no options for EK machine type when only X pod requirement is present": {
 			autopilotEnabled:         true,
 			resizableVmEdpEnabled:    false,
@@ -6332,10 +6393,62 @@ func TestExtendedDurationPodGenerator(t *testing.T) {
 			cpuReq:                   []string{"X"},
 			expectNoNodeGroupOptions: true,
 		},
+		"autopilot cluster, flag enabled - numeric is still used for non-resizable machine type": {
+			autopilotEnabled:      true,
+			autopilotManagedCC:    true,
+			managedNodePoolsFlag:  true,
+			resizableVmEdpEnabled: true,
+			machineType:           "c2-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedSpec: &gkeclient.NodePoolSpec{
+				Labels:               map[string]string{gkelabels.ExtendedDurationPodsLabel: "200m"},
+				ExtendedDurationPods: "200m",
+				MachineType:          "c2-standard-4",
+			},
+		},
+		"standard cluster, managed compute class, flag enabled - X is used for E4A machine type (resizable)": {
+			autopilotManagedCC:    true,
+			managedNodePoolsFlag:  true,
+			resizableVmEdpEnabled: true,
+			machineType:           "e4a-standard-8",
+			cpuReq:                []string{"X", "200m"},
+			expectedSpec: &gkeclient.NodePoolSpec{
+				Labels:               map[string]string{gkelabels.ExtendedDurationPodsLabel: "X"},
+				ExtendedDurationPods: "X",
+				MachineType:          "e4a-standard-8",
+			},
+		},
+		// E4 parity pair: managed compute classes get whatever pure Autopilot
+		// produces for E4. This change does not alter E4 placement on either
+		// cluster shape.
+		"autopilot cluster - E4 machine type": {
+			autopilotEnabled:      true,
+			resizableVmEdpEnabled: true,
+			machineType:           "e4-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedSpec: &gkeclient.NodePoolSpec{
+				Labels:               map[string]string{gkelabels.ExtendedDurationPodsLabel: "X"},
+				ExtendedDurationPods: "X",
+				MachineType:          "e4-standard-4",
+			},
+		},
+		"standard cluster, managed compute class, flag enabled - E4 machine type": {
+			autopilotManagedCC:    true,
+			managedNodePoolsFlag:  true,
+			resizableVmEdpEnabled: true,
+			machineType:           "e4-standard-4",
+			cpuReq:                []string{"X", "200m"},
+			expectedSpec: &gkeclient.NodePoolSpec{
+				Labels:               map[string]string{gkelabels.ExtendedDurationPodsLabel: "X"},
+				ExtendedDurationPods: "X",
+				MachineType:          "e4-standard-4",
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
 				WithAutopilotEnabled(tc.autopilotEnabled).
+				WithEdpOnManagedNodesEnabled(tc.managedNodePoolsFlag).
 				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 				Build()
 			optionsTracker := testOptionsTracker(func(io *internalopts.InternalOptions) {
@@ -6348,6 +6461,18 @@ func TestExtendedDurationPodGenerator(t *testing.T) {
 				}),
 			}
 			ngReq := nodeGroupRequirements{}
+			if tc.autopilotManagedCC {
+				opts := []computeclass.TestCrdOption{
+					computeclass.WithName("managed-cc"),
+					computeclass.WithAutopilotManaged(),
+				}
+				if tc.nodeVersion != "" {
+					opts = append(opts, computeclass.WithNodeVersion(tc.nodeVersion))
+				}
+				ngReq.computeClass = computeclass.NewTestCrd(opts...)
+			} else if tc.managedNodePoolsFlag {
+				ngReq.computeClass = computeclass.NewTestCrd()
+			}
 			err := edpg.UpdateRequirements(&ngReq, podReq, machinetypes.GpuRequest{}, TpuRequest{})
 			if tc.expectedErr != nil {
 				assert.Equal(t, tc.expectedErr, err)

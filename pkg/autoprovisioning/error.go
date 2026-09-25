@@ -42,6 +42,10 @@ const (
 	InvalidExtendedDurationPodCPUReqError errors.AutoscalerErrorType = "invalidExtendedDurationPodCPUReqError"
 	// ExtendedDurationPodNonAutopilotError means that an extended duration pod was created in non Autopilot cluster.
 	ExtendedDurationPodNonAutopilotError errors.AutoscalerErrorType = "extendedDurationPodNonAutopilotError"
+	// ExtendedDurationPodPinnedNodeVersionError means that an extended duration
+	// pod targeted an Autopilot-managed ComputeClass with a pinned
+	// nodePoolConfig.nodeVersion.
+	ExtendedDurationPodPinnedNodeVersionError errors.AutoscalerErrorType = "extendedDurationPodPinnedNodeVersionError"
 
 	// ComputeClassNotFoundError means that pod requested non-existing ComputeClass.
 	ComputeClassNotFoundError errors.AutoscalerErrorType = "ComputeClassNotFoundError"
@@ -102,6 +106,7 @@ type Error struct {
 	ExtendedDurationCPUReq                            string
 	ComputeClassName                                  string
 	ComputeClassType                                  string
+	ComputeClassNodeVersion                           string
 	ComputeClassNotFoundReason                        string
 	IsolatedPodCPUReq                                 string
 	IsolatedPodCapacity                               string
@@ -150,6 +155,8 @@ func (e *Error) Error() string {
 		msg = fmt.Sprintf("incorrect extended duration pod cpu request value - should be kubernetes quantity, got: %s", e.ExtendedDurationCPUReq)
 	case ExtendedDurationPodNonAutopilotError:
 		msg = "extended duration pods are only available in autopilot clusters"
+	case ExtendedDurationPodPinnedNodeVersionError:
+		msg = fmt.Sprintf("extended duration pods are not supported on ComputeClass %s with pinned node version %q", e.ComputeClassName, e.ComputeClassNodeVersion)
 	case ComputeClassNotFoundError:
 		msg = fmt.Sprintf("ComputeClass %s of type %s not found", e.ComputeClassName, e.ComputeClassType)
 	case ComputeClassFetchingError:
@@ -243,6 +250,17 @@ func NewInvalidExtendedDurationPodCPUReq(cpuReq string) errors.AutoscalerError {
 // caused by extended duration pod being created in non autopilot cluster.
 func NewExtendedDurationPodNonAutopilotError() errors.AutoscalerError {
 	return &Error{ErrType: ExtendedDurationPodNonAutopilotError}
+}
+
+// NewExtendedDurationPodPinnedNodeVersionError creates an AutoscalerError when
+// an extended duration pod targets a ComputeClass with a pinned
+// nodePoolConfig.nodeVersion.
+func NewExtendedDurationPodPinnedNodeVersionError(ccName, nodeVersion string) errors.AutoscalerError {
+	return &Error{
+		ErrType:                 ExtendedDurationPodPinnedNodeVersionError,
+		ComputeClassName:        ccName,
+		ComputeClassNodeVersion: nodeVersion,
+	}
 }
 
 // NewComputeClassNotFoundError is an instance of AutoscalerError with ComputeClassNotFoundError
