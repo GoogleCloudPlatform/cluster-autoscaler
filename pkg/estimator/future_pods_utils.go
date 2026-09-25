@@ -23,6 +23,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/expander/gkeprice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/extendeddurationpods"
 	schedulerframework "k8s.io/kube-scheduler/framework"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/gpu"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/units"
@@ -41,20 +42,20 @@ var (
 
 // we don't want to calculate future pods for certain classes of nodes, as we
 // want them to have 1 user pod per node. This so far includes nodes with GPU and TPU.
-func shouldFuturePodsBeCalculated(info *framework.NodeInfo, provider *machinetypes.MachineConfigProvider) bool {
-	return !isOnePodPerNode(info.Node(), provider)
+func shouldFuturePodsBeCalculated(info *framework.NodeInfo, provider *machinetypes.MachineConfigProvider, autopilotCluster bool, nodeGroup cloudprovider.NodeGroup) bool {
+	return !isOnePodPerNode(info.Node(), provider, autopilotCluster, nodeGroup)
 }
 
 // TODO: move to global, autopilot specific util
 // context: http://gkecl/905326/comment/8343ec4c_22146288/
-func isOnePodPerNode(node *apiv1.Node, provider *machinetypes.MachineConfigProvider) bool {
+func isOnePodPerNode(node *apiv1.Node, provider *machinetypes.MachineConfigProvider, autopilotCluster bool, nodeGroup cloudprovider.NodeGroup) bool {
 	// Performance ComputeClass uses slice of hardware model, which as of today is limited to ~one pod per node
 	computeClass, found := node.Labels[labels.ComputeClassLabel]
 	if found && computeClass == "Performance" {
 		return true
 	}
 
-	return tpu.NodeHasTpu(node) || extendeddurationpods.EdpOnePodPerNode(node, provider)
+	return tpu.NodeHasTpu(node) || (extendeddurationpods.IsSupportedNodeGroup(autopilotCluster, nodeGroup) && extendeddurationpods.EdpOnePodPerNode(node, provider))
 }
 
 // getFuturePods calculated how many more pods could fit based on the approximate resources.

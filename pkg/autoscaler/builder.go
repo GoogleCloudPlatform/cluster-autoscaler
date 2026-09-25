@@ -944,7 +944,7 @@ func (b *Builder) Build(
 	estimatorBuilder, err := estimator.NewEstimatorBuilder(
 		autoscalingOptions.EstimatorName,
 		estimationLimiter,
-		edps.NewExtendedDurationPodsFirstDecreasingPodOrderer(),
+		edps.NewExtendedDurationPodsFirstDecreasingPodOrderer(autoscalingOptions.AutopilotEnabled),
 		napResourceAnalyzerFunc,
 		autoscalingOptions.AutoscalingOptions.FastpathBinpackingEnabled,
 	)

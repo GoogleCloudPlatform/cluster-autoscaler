@@ -616,6 +616,16 @@ func (p *gkeCloudProviderImpl) ValidateLocationForDiskType(location string, requ
 	return p.gkeManager.ValidateLocationForDiskType(location, requestedDiskType)
 }
 
+// IsEdpOnManagedNodesEnabled returns true if Extended Duration Pods are enabled
+// on Autopilot-managed node pools in Standard clusters.
+// See go/edp-on-gke-managed-nodes.
+func (p *gkeCloudProviderImpl) IsEdpOnManagedNodesEnabled() bool {
+	if p == nil || p.experimentsManager == nil {
+		return false
+	}
+	return p.experimentsManager.EvaluateMinimumVersionFlagOrFailsafe(experiments.ExtendedDurationPodsOnManagedNodesMinCAVersionFlag, false)
+}
+
 // GenerateRandomId create random [0-9a-z]{length} identifier
 func GenerateRandomId(length int) string {
 	var number string
@@ -2181,6 +2191,13 @@ func NewGkeMigOsInfo(m gce.MigOsInfo, nodeVersion string, confidentialNode bool)
 // QueuedProvisioning returns the value of the `QueuedProvisioning` flag.
 func (mig *GkeMig) QueuedProvisioning() bool {
 	return mig.queuedProvisioning
+}
+
+// AutopilotManaged returns whether the node pool is managed by Autopilot in a
+// Standard cluster (NodePool.AutopilotConfig.Enabled in the GKE API). It is
+// always false in Autopilot clusters.
+func (mig *GkeMig) AutopilotManaged() bool {
+	return mig.spec != nil && mig.spec.AutopilotManaged
 }
 
 // FlexStart returns true if mig is flex

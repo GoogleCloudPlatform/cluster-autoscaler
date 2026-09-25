@@ -30,7 +30,14 @@ import (
 // If only "X" is found, "X" is returned.
 // If the label is not present or has no usable values, it returns an empty string.
 func GetExtendedDurationValueFromReq(req *podrequirements.Requirements) string {
-	values, found := req.LabelReq.GetValues(labels.ExtendedDurationPodsLabel)
+	if req == nil {
+		return ""
+	}
+	return getExtendedDurationValueFromLabelReq(req.LabelReq)
+}
+
+func getExtendedDurationValueFromLabelReq(labelReq podrequirements.LabelRequirements) string {
+	values, found := labelReq.GetValues(labels.ExtendedDurationPodsLabel)
 	if !found {
 		return ""
 	}
@@ -52,10 +59,37 @@ func GetExtendedDurationValueFromReq(req *podrequirements.Requirements) string {
 	return ""
 }
 
-// EdpSelector returns the string value specified in node selector/ node affinity of the given pod
+// EdpSelector returns the string value specified in node selector or required
+// node affinity of the given pod.
 func EdpSelector(pod *apiv1.Pod) string {
-	req := podrequirements.GetRequirements(pod)
-	return GetExtendedDurationValueFromReq(req)
+	if pod == nil {
+		return ""
+	}
+	// Fast path: skip GetLabelRequirementsForKey, which allocates, for pods
+	// without an EDP selector or required affinity.
+	_, hasNodeSelector := pod.Spec.NodeSelector[labels.ExtendedDurationPodsLabel]
+	if !hasNodeSelector && !hasRequiredEdpAffinity(pod) {
+		return ""
+	}
+	return getExtendedDurationValueFromLabelReq(
+		podrequirements.GetLabelRequirementsForKey(pod, labels.ExtendedDurationPodsLabel),
+	)
+}
+
+func hasRequiredEdpAffinity(pod *apiv1.Pod) bool {
+	if pod.Spec.Affinity == nil ||
+		pod.Spec.Affinity.NodeAffinity == nil ||
+		pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		return false
+	}
+	for _, term := range pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+		for _, expr := range term.MatchExpressions {
+			if expr.Key == labels.ExtendedDurationPodsLabel {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func EdpOnePodPerNode(node *apiv1.Node, provider *machinetypes.MachineConfigProvider) bool {

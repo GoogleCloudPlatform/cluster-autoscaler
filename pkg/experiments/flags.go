@@ -195,6 +195,13 @@ const E4AOnManagedNodesEnabledFlag = "E4AOnManagedNodes::Enabled"
 const AutopilotArmMachineFallbacksMinCAVersionFlag = "AutopilotArmPodFamilyMachineFallbacks::MinCAVersion"
 const AutopilotArmMachineFallbacksEnabledFlag = "AutopilotArmPodFamilyMachineFallbacks::Enabled"
 
+// ExtendedDurationPodsOnManagedNodesMinCAVersionFlag enables Extended Duration
+// Pods on Autopilot-managed ComputeClasses in GKE Standard clusters for CA
+// versions at or above its value. gke-common-webhooks reads the sibling
+// ExtendedDurationPodsOnManagedNodes::EnabledMinGCWVersion flag.
+// See go/edp-on-gke-managed-nodes.
+const ExtendedDurationPodsOnManagedNodesMinCAVersionFlag = "ExtendedDurationPodsOnManagedNodes::EnabledMinCAVersion"
+
 const ZoneTypesEnabledFlag = "ZoneTypes::Enabled"
 const ZoneTypesMinCAVersionFlag = "ZoneTypes::MinCAVersion"
 

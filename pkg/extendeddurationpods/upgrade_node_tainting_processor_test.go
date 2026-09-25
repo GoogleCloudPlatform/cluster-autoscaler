@@ -20,12 +20,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kube_client "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/testsnapshot"
@@ -79,8 +81,9 @@ func TestNewUpgradeNodeTaintingProcessor(t *testing.T) {
 func TestUpgradeNodeTaintingProcessor_Process(t *testing.T) {
 	n1 := setVersion(setLabel(test.BuildTestNode("node1", 100, 0), labels.ExtendedDurationPodsLabel), "1.24.0")
 	n2 := setVersion(setLabel(test.BuildTestNode("node2", 100, 0), labels.ExtendedDurationPodsLabel), "1.24.1")
+	nStandardLowerVersion := setVersion(test.BuildTestNode("node-standard-lower-version", 100, 0), "1.24.0")
 
-	fakeClient := buildFakeClient(t, n2, n1)
+	fakeClient := buildFakeClient(t, n2, n1, nStandardLowerVersion)
 
 	snapshot := testsnapshot.NewTestSnapshotOrDie(t)
 	cp := &gke.GkeCloudProviderMock{}
@@ -92,18 +95,87 @@ func TestUpgradeNodeTaintingProcessor_Process(t *testing.T) {
 		},
 	}
 
-	assert.NoError(t, snapshot.SetClusterState(context.TODO(), []*v1.Node{n1, n2}, nil, drasnapshot.NewEmptySnapshot(), csisnapshot.NewEmptySnapshot()))
+	assert.NoError(t, snapshot.SetClusterState(t.Context(), []*v1.Node{n1, n2, nStandardLowerVersion}, nil, drasnapshot.NewEmptySnapshot(), csisnapshot.NewEmptySnapshot()))
 	cp.On("GetClusterVersion").Return("1.24.1")
 	cp.On("GetEmulatedClusterVersion").Return("")
 	cp.On("GetTargetNodeVersion").Return("")
+	cp.On("IsAutopilotEnabled").Return(true)
 	edpProcessor := NewUpgradeNodeTaintingProcessor(10)
-	err := edpProcessor.Process(context.TODO(), ctx, nil, time.Now())
+	err := edpProcessor.Process(t.Context(), ctx, nil, time.Now())
 	assert.NoError(t, err)
 
 	assert.Equal(t, 1, len(getNode(t, fakeClient, "node1").Spec.Taints))
 	assert.Equal(t, *notTargetGkeVersionTaint, getNode(t, fakeClient, "node1").Spec.Taints[0])
 	assert.Equal(t, 0, len(getNode(t, fakeClient, "node2").Spec.Taints))
+	assert.Equal(t, 0, len(getNode(t, fakeClient, "node-standard-lower-version").Spec.Taints))
+}
 
+func TestUpgradeNodeTaintingProcessor_ProcessStandardCluster(t *testing.T) {
+	// Both nodes carry the EDP label and are on a lower version, but only
+	// nManaged belongs to an Autopilot-managed node pool.
+	nManaged := setVersion(setLabel(test.BuildTestNode("node-managed", 100, 0), labels.ExtendedDurationPodsLabel), "1.24.0")
+	nUnmanaged := setVersion(setLabel(test.BuildTestNode("node-unmanaged", 100, 0), labels.ExtendedDurationPodsLabel), "1.24.0")
+	managedMig := gke.NewTestGkeMigBuilder().SetGceRefName("managed").SetExist(true).SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: true}).Build()
+	unmanagedMig := gke.NewTestGkeMigBuilder().SetGceRefName("unmanaged").SetExist(true).Build()
+
+	fakeClient := buildFakeClient(t, nManaged, nUnmanaged)
+
+	snapshot := testsnapshot.NewTestSnapshotOrDie(t)
+	cp := &gke.GkeCloudProviderMock{}
+	ctx := &ca_context.AutoscalingContext{
+		ClusterSnapshot: snapshot,
+		CloudProvider:   cp,
+		AutoscalingKubeClients: ca_context.AutoscalingKubeClients{
+			ClientSet: fakeClient,
+		},
+	}
+
+	assert.NoError(t, snapshot.SetClusterState(t.Context(), []*v1.Node{nManaged, nUnmanaged}, nil, drasnapshot.NewEmptySnapshot(), csisnapshot.NewEmptySnapshot()))
+	cp.On("GetClusterVersion").Return("1.24.1")
+	cp.On("GetEmulatedClusterVersion").Return("")
+	cp.On("GetTargetNodeVersion").Return("")
+	cp.On("IsAutopilotEnabled").Return(false)
+	cp.On("GkeMigForNode", mock.MatchedBy(func(n *v1.Node) bool { return n.Name == nManaged.Name })).Return(managedMig, nil)
+	cp.On("GkeMigForNode", mock.MatchedBy(func(n *v1.Node) bool { return n.Name == nUnmanaged.Name })).Return(unmanagedMig, nil)
+	edpProcessor := NewUpgradeNodeTaintingProcessor(10)
+	err := edpProcessor.Process(t.Context(), ctx, nil, time.Now())
+	assert.NoError(t, err)
+
+	assert.Equal(t, 1, len(getNode(t, fakeClient, "node-managed").Spec.Taints))
+	assert.Equal(t, *notTargetGkeVersionTaint, getNode(t, fakeClient, "node-managed").Spec.Taints[0])
+	assert.Equal(t, 0, len(getNode(t, fakeClient, "node-unmanaged").Spec.Taints))
+}
+
+func TestUpgradeNodeTaintingProcessor_TargetNodeVersion(t *testing.T) {
+	nAtTarget := setVersion(setLabel(test.BuildTestNode("node-at-target", 100, 0), labels.ExtendedDurationPodsLabel), "1.24.0")
+	nBelowTarget := setVersion(setLabel(test.BuildTestNode("node-below-target", 100, 0), labels.ExtendedDurationPodsLabel), "1.23.9")
+	managedMig := gke.NewTestGkeMigBuilder().SetGceRefName("managed").SetExist(true).SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: true}).Build()
+
+	fakeClient := buildFakeClient(t, nAtTarget, nBelowTarget)
+
+	snapshot := testsnapshot.NewTestSnapshotOrDie(t)
+	cp := &gke.GkeCloudProviderMock{}
+	ctx := &ca_context.AutoscalingContext{
+		ClusterSnapshot: snapshot,
+		CloudProvider:   cp,
+		AutoscalingKubeClients: ca_context.AutoscalingKubeClients{
+			ClientSet: fakeClient,
+		},
+	}
+
+	assert.NoError(t, snapshot.SetClusterState(t.Context(), []*v1.Node{nAtTarget, nBelowTarget}, nil, drasnapshot.NewEmptySnapshot(), csisnapshot.NewEmptySnapshot()))
+	cp.On("GetClusterVersion").Return("1.24.1")
+	cp.On("GetEmulatedClusterVersion").Return("")
+	cp.On("GetTargetNodeVersion").Return("1.24.0")
+	cp.On("IsAutopilotEnabled").Return(false)
+	cp.On("GkeMigForNode", mock.MatchedBy(func(n *v1.Node) bool { return n.Name == nBelowTarget.Name })).Return(managedMig, nil)
+
+	edpProcessor := NewUpgradeNodeTaintingProcessor(10)
+	err := edpProcessor.Process(t.Context(), ctx, nil, time.Now())
+	assert.NoError(t, err)
+
+	assert.Empty(t, getNode(t, fakeClient, "node-at-target").Spec.Taints)
+	assert.Equal(t, []v1.Taint{*notTargetGkeVersionTaint}, getNode(t, fakeClient, "node-below-target").Spec.Taints)
 }
 
 func setTaint(node *v1.Node, taint *v1.Taint) *v1.Node {

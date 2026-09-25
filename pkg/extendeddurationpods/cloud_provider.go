@@ -15,6 +15,7 @@
 package extendeddurationpods
 
 import (
+	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 )
@@ -26,6 +27,11 @@ type CloudProvider interface {
 	GetEmulatedClusterVersion() string
 	GetTargetNodeVersion() string
 	GetGkeMigs() []*gke.GkeMig
+	// IsAutopilotEnabled returns whether the cluster is an Autopilot cluster.
+	IsAutopilotEnabled() bool
+	// GkeMigForNode returns the MIG a given node belongs to, or nil if the
+	// MIG is not autoscaled.
+	GkeMigForNode(node *apiv1.Node) (*gke.GkeMig, error)
 }
 
 // needsVersionChange returns whether a node or MIG running nodeVersion needs a

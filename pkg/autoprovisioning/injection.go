@@ -2467,7 +2467,17 @@ func (edpg ExtendedDurationGenerator) UpdateRequirements(ngReq *nodeGroupRequire
 	}
 
 	if !edpg.cloudProvider.IsAutopilotEnabled() {
-		return NewExtendedDurationPodNonAutopilotError()
+		// In GKE Standard clusters, Extended Duration Pods are only
+		// supported on Autopilot-managed ComputeClasses without a
+		// pinned nodePoolConfig.nodeVersion when the managed-nodes EDP
+		// flag is enabled. See go/edp-on-gke-managed-nodes.
+		cc := ngReq.computeClass
+		if cc == nil || !cc.AutopilotManaged() || !edpg.cloudProvider.IsEdpOnManagedNodesEnabled() {
+			return NewExtendedDurationPodNonAutopilotError()
+		}
+		if cc.NodeVersion() != "" {
+			return NewExtendedDurationPodPinnedNodeVersionError(cc.Name(), cc.NodeVersion())
+		}
 	}
 	if edpValue != ekvmtypes.ExtendedDurationLabelX {
 		if _, err := resource.ParseQuantity(edpValue); err != nil {

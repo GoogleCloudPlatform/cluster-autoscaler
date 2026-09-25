@@ -93,6 +93,7 @@ func TestEdpExpander(t *testing.T) {
 
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
 		WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
+		WithAutopilotEnabled(true).
 		Build()
 	testMig1 := gke.NewTestGkeMigBuilder().SetGceRefName("ng1").SetSpec(&gkeclient.NodePoolSpec{MachineType: "n1-standard-4"}).Build()
 	testMig2 := gke.NewTestGkeMigBuilder().SetGceRefName("ng2").SetSpec(&gkeclient.NodePoolSpec{MachineType: "e2-medium"}).Build()
@@ -383,4 +384,39 @@ func TestEdpExpander(t *testing.T) {
 			assert.ElementsMatch(t, NewEdpFilter(provider).BestOptions(context.TODO(), tc.inputOptions, nodeInfosForGroups), wantOptions)
 		})
 	}
+}
+
+// TestEdpExpanderStandardCluster checks that on a Standard cluster only
+// Autopilot-managed node groups are treated as EDP node groups: a node pool
+// whose owner set the EDP label by hand stays a regular option, so regular pods
+// can still scale it up.
+func TestEdpExpanderStandardCluster(t *testing.T) {
+	managedNode := BuildTestNode("managed", 4000, 1000)
+	managedNode.Labels = map[string]string{gkelabels.ExtendedDurationPodsLabel: "1000m"}
+	userLabeledNode := BuildTestNode("userLabeled", 4000, 1000)
+	userLabeledNode.Labels = map[string]string{gkelabels.ExtendedDurationPodsLabel: "1000m"}
+
+	regularPod := BuildTestPod("regularPod", 1000, 0)
+	edpPod := BuildTestPod("edpPod", 1000, 0)
+	edpPod.Spec.NodeSelector = map[string]string{gkelabels.ExtendedDurationPodsLabel: "1000m"}
+
+	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+		WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
+		Build()
+	managedMig := gke.NewTestGkeMigBuilder().SetGceRefName("managed").SetSpec(&gkeclient.NodePoolSpec{MachineType: "e2-standard-4", AutopilotManaged: true}).Build()
+	userLabeledMig := gke.NewTestGkeMigBuilder().SetGceRefName("userLabeled").SetSpec(&gkeclient.NodePoolSpec{MachineType: "e2-standard-4"}).Build()
+	nodeInfos := map[string]*framework.NodeInfo{
+		managedMig.Id():     framework.NewTestNodeInfo(managedNode),
+		userLabeledMig.Id(): framework.NewTestNodeInfo(userLabeledNode),
+	}
+
+	options := []expander.Option{
+		{NodeGroup: managedMig, Pods: []*apiv1.Pod{edpPod}},
+		{NodeGroup: managedMig, Pods: []*apiv1.Pod{regularPod}},
+		{NodeGroup: userLabeledMig, Pods: []*apiv1.Pod{regularPod}},
+	}
+	// The managed EDP node group is kept only for the EDP pod; the
+	// hand-labeled node group is a regular option.
+	want := []expander.Option{options[0], options[2]}
+	assert.ElementsMatch(t, want, NewEdpFilter(provider).BestOptions(t.Context(), options, nodeInfos))
 }

@@ -582,6 +582,10 @@ func TestNapPodErrToReasons(t *testing.T) {
 			napErr:          autoprovisioning.NewExtendedDurationPodNonAutopilotError(),
 			expectedReasons: []*vistypes.Message{vistypes.NewNoScaleUpNapExtendedDurationPodNonAutopilotError()},
 		},
+		"Extended duration pod with pinned nodeVersion error": {
+			napErr:          autoprovisioning.NewExtendedDurationPodPinnedNodeVersionError("managed-cc", "1.36.6-gke.1000"),
+			expectedReasons: []*vistypes.Message{vistypes.NewNoScaleUpNapExtendedDurationPodPinnedNodeVersionError("managed-cc", "1.36.6-gke.1000")},
+		},
 		"Incorrect isolated pod cpu req error": {
 			napErr:          autoprovisioning.NewInvalidIsolatedPodCPUReq("ab"),
 			expectedReasons: []*vistypes.Message{vistypes.NewNoScaleUpNapIsolatedPodCPUReqInvalid("ab")},

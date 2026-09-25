@@ -19,7 +19,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/estimator"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
@@ -43,7 +46,12 @@ func TestExtendedDurationPodsPriority(t *testing.T) {
 	nodeWithExtendedDuration.Labels = map[string]string{labels.ExtendedDurationPodsLabel: "2"}
 	nodeInfo2 := framework.NewTestNodeInfo(nodeWithExtendedDuration)
 
+	unmanagedMig := gke.NewTestGkeMigBuilder().SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: false}).Build()
+	managedMig := gke.NewTestGkeMigBuilder().SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: true}).Build()
+
 	testCases := map[string]struct {
+		standardCluster   bool
+		nodeGroup         cloudprovider.NodeGroup
 		inputPodGroups    []estimator.PodEquivalenceGroup
 		expectedPodGroups []estimator.PodEquivalenceGroup
 		inputNodeTemplate *framework.NodeInfo
@@ -78,12 +86,26 @@ func TestExtendedDurationPodsPriority(t *testing.T) {
 			expectedPodGroups: singlePodGroups([]*v1.Pod{p2Edp, p1Edp, p3, p2, p1}),
 			inputNodeTemplate: nodeInfo2,
 		},
+		"standard cluster hand-labeled unmanaged MIG keeps decreasing order": {
+			standardCluster:   true,
+			nodeGroup:         unmanagedMig,
+			inputPodGroups:    singlePodGroups([]*v1.Pod{p1, p2, p3, p1Edp, p2Edp}),
+			expectedPodGroups: singlePodGroups([]*v1.Pod{p2Edp, p3, p1Edp, p2, p1}),
+			inputNodeTemplate: nodeInfo2,
+		},
+		"standard cluster Autopilot-managed MIG prioritizes EDPs first": {
+			standardCluster:   true,
+			nodeGroup:         managedMig,
+			inputPodGroups:    singlePodGroups([]*v1.Pod{p1, p2, p3, p1Edp, p2Edp}),
+			expectedPodGroups: singlePodGroups([]*v1.Pod{p2Edp, p1Edp, p3, p2, p1}),
+			inputNodeTemplate: nodeInfo2,
+		},
 	}
 
 	for tn, tc := range testCases {
 		t.Run(tn, func(t *testing.T) {
-			orderer := NewExtendedDurationPodsFirstDecreasingPodOrderer()
-			actual := orderer.Order(tc.inputPodGroups, tc.inputNodeTemplate, nil)
+			orderer := NewExtendedDurationPodsFirstDecreasingPodOrderer(!tc.standardCluster)
+			actual := orderer.Order(tc.inputPodGroups, tc.inputNodeTemplate, tc.nodeGroup)
 			assert.Equal(t, tc.expectedPodGroups, actual)
 		})
 	}

@@ -23,6 +23,7 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/testsnapshot"
@@ -50,18 +51,26 @@ func TestEligibleNodes(t *testing.T) {
 		setLabel(test.BuildTestNode("node8", 100, 0), labels.ExtendedDurationPodsLabel),
 		"1.34.8-gke.1000000",
 	)
+	unmanagedEdpNode := setVersion(setLabel(test.BuildTestNode("unmanaged-edp-node", 100, 0), labels.ExtendedDurationPodsLabel), "1.24.0")
+	belowTargetNode := setVersion(setLabel(test.BuildTestNode("below-target-node", 100, 0), labels.ExtendedDurationPodsLabel), "1.23.9")
+
+	managedMig := gke.NewTestGkeMigBuilder().SetGceRefName("managed").SetExist(true).SetSpec(&gkeclient.NodePoolSpec{AutopilotManaged: true}).Build()
+	unmanagedMig := gke.NewTestGkeMigBuilder().SetGceRefName("unmanaged").SetExist(true).Build()
 
 	testCases := map[string]struct {
 		nodes                  []*v1.Node
 		cloudProviderNil       bool
+		standardCluster        bool
+		migForNode             map[string]*gke.GkeMig
 		clusterVersion         string
 		emulatedClusterVersion string
 		targetNodeVersion      string
 		expected               int
 	}{
 		"nil cloud provider": {
-			nodes:            nil,
+			nodes:            []*v1.Node{n1},
 			cloudProviderNil: true,
+			clusterVersion:   "1.24.1",
 			expected:         0,
 		},
 		"no nodes in the snapshot": {
@@ -134,25 +143,61 @@ func TestEligibleNodes(t *testing.T) {
 			emulatedClusterVersion: "1.34",
 			targetNodeVersion:      "1.34.9-gke.1655001",
 		},
+		"standard cluster: only nodes from Autopilot-managed pools are eligible": {
+			nodes:           []*v1.Node{n1, n2, n3, n4, unmanagedEdpNode},
+			standardCluster: true,
+			migForNode: map[string]*gke.GkeMig{
+				n1.Name:               managedMig,
+				n2.Name:               managedMig,
+				n3.Name:               managedMig,
+				unmanagedEdpNode.Name: unmanagedMig,
+			},
+			expected:       1,
+			clusterVersion: "1.24.1",
+		},
+		"standard cluster: labeled nodes on unmanaged pools are not eligible": {
+			nodes:           []*v1.Node{n1, unmanagedEdpNode},
+			standardCluster: true,
+			migForNode: map[string]*gke.GkeMig{
+				n1.Name:               unmanagedMig,
+				unmanagedEdpNode.Name: unmanagedMig,
+			},
+			expected:       0,
+			clusterVersion: "1.24.1",
+		},
+		"standard cluster: labeled nodes without a resolvable MIG are not eligible": {
+			nodes:           []*v1.Node{n1},
+			standardCluster: true,
+			expected:        0,
+			clusterVersion:  "1.24.1",
+		},
+		"standard cluster with targetNodeVersion below CP: node at target is not eligible, older node is eligible": {
+			nodes:           []*v1.Node{n1, belowTargetNode},
+			standardCluster: true,
+			migForNode: map[string]*gke.GkeMig{
+				n1.Name:              managedMig,
+				belowTargetNode.Name: managedMig,
+			},
+			clusterVersion:    "1.24.1",
+			targetNodeVersion: "1.24.0",
+			expected:          1,
+		},
 	}
 
 	for tn, tc := range testCases {
 		t.Run(tn, func(t *testing.T) {
-
-			var cp *gke.GkeCloudProviderMock
-			if !tc.cloudProviderNil {
-				cp = &gke.GkeCloudProviderMock{}
-			}
-
 			snapshot := testsnapshot.NewTestSnapshotOrDie(t)
 			ctx := &ca_context.AutoscalingContext{
 				ClusterSnapshot: snapshot,
-				CloudProvider:   cp,
 			}
 			if !tc.cloudProviderNil {
-				cp.On("GetClusterVersion").Return(tc.clusterVersion)
-				cp.On("GetEmulatedClusterVersion").Return(tc.emulatedClusterVersion)
-				cp.On("GetTargetNodeVersion").Return(tc.targetNodeVersion)
+				ctx.CloudProvider = &mockCloudProvider{
+					clusterVersion:         tc.clusterVersion,
+					emulatedClusterVersion: tc.emulatedClusterVersion,
+					targetNodeVersion:      tc.targetNodeVersion,
+					autopilotEnabled:       !tc.standardCluster,
+					migForNode:             tc.migForNode,
+				}
 			}
 			if tc.nodes != nil {
 				err := snapshot.SetClusterState(context.TODO(), tc.nodes, nil, drasnapshot.NewEmptySnapshot(), csisnapshot.NewEmptySnapshot())

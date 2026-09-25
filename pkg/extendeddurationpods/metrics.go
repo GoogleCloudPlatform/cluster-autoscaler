@@ -136,6 +136,11 @@ func getContributingTuples(ctx *ca_context.AutoscalingContext, nodeInfo *framewo
 	} else if edpLabel == labels.ExtendedDurationPackedPodsValue {
 		packed = true
 	}
+	// In Standard clusters only nodes of Autopilot-managed node pools are EDP
+	// nodes, see isEdpSupportedNode.
+	if provider, ok := ctx.CloudProvider.(CloudProvider); ok && !isEdpSupportedNode(provider, nodeInfo.Node()) {
+		return tuples
+	}
 	machineType := ""
 	if v, f := nodeInfo.Node().Labels[v1.LabelInstanceTypeStable]; f {
 		machineType = v

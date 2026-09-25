@@ -191,6 +191,10 @@ const (
 	NoScaleUpNapExtendedDurationPodCPUReqInvalid
 	// NoScaleUpNapExtendedDurationPodNonAutopilotError - NAP didn't provision any node group for the pod because of extended duration pods being created in non autopilot cluster.
 	NoScaleUpNapExtendedDurationPodNonAutopilotError
+	// NoScaleUpNapExtendedDurationPodPinnedNodeVersionError - NAP didn't
+	// provision any node group for the pod because extended duration pods
+	// aren't supported on ComputeClasses with a pinned nodeVersion.
+	NoScaleUpNapExtendedDurationPodPinnedNodeVersionError
 
 	// NoScaleUpNapNpcNotFound - NAP didn't provision any node group for the pod because of pod requesting non-existing NPC.
 	NoScaleUpNapNpcNotFound
@@ -359,8 +363,9 @@ var MessageIdToStringMap = map[MessageId]string{
 	NoScaleUpNapPodZonalUnexpectedError:     "no.scale.up.nap.pod.zonal.unexpected.error",
 	NoScaleUpNapPodZonalOtherError:          "no.scale.up.nap.pod.zonal.other.error",
 
-	NoScaleUpNapExtendedDurationPodCPUReqInvalid:     "no.scale.up.extended.duration.pod.cpu.req.invalid",
-	NoScaleUpNapExtendedDurationPodNonAutopilotError: "no.scale.up.extended.duration.pod.non.autopilot.error",
+	NoScaleUpNapExtendedDurationPodCPUReqInvalid:          "no.scale.up.extended.duration.pod.cpu.req.invalid",
+	NoScaleUpNapExtendedDurationPodNonAutopilotError:      "no.scale.up.extended.duration.pod.non.autopilot.error",
+	NoScaleUpNapExtendedDurationPodPinnedNodeVersionError: "no.scale.up.extended.duration.pod.pinned.node.version.error",
 
 	NoScaleUpNapNpcNotFound:                 "no.scale.up.nap.npc.not.found",
 	NoScaleUpNapCccNotFound:                 "no.scale.up.nap.ccc.not.found",
@@ -805,6 +810,17 @@ func NewNoScaleUpNapExtendedDurationPodCPUReqInvalid(cpuReq string) *Message {
 // NewNoScaleUpNapExtendedDurationPodNonAutopilotError creates and returns a "NAP didn't provision any node group for the pod because extended duration pods aren't supported outside of autopilot clusters" message.
 func NewNoScaleUpNapExtendedDurationPodNonAutopilotError() *Message {
 	return &Message{Id: NoScaleUpNapExtendedDurationPodNonAutopilotError}
+}
+
+// NewNoScaleUpNapExtendedDurationPodPinnedNodeVersionError creates and returns
+// a message indicating NAP didn't provision any node group for the pod because
+// extended duration pods aren't supported on ComputeClasses with a pinned
+// nodeVersion.
+func NewNoScaleUpNapExtendedDurationPodPinnedNodeVersionError(cccName, nodeVersion string) *Message {
+	return &Message{
+		Id:     NoScaleUpNapExtendedDurationPodPinnedNodeVersionError,
+		Params: []string{cccName, nodeVersion},
+	}
 }
 
 // NewNoScaleUpNapNpcFetchingErr creates and returns a "NAP didn't provision any node group for the pod because it failed to fetch NPC." message.

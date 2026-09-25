@@ -50,8 +50,15 @@ func NewUpgradeNodeTaintingProcessor(nodeProcessingLimitPerLoop int) *UpgradeNod
 	}
 }
 
-// Process adds taints to EDP nodes which are on a lower node version than the cluster version. This is block new pods to schedule on these nodes
-// as they're due to undergo the cluster upgrade process
+// Process adds taints to EDP nodes which are on a lower node version than the
+// target version. This blocks new pods from scheduling on these nodes as
+// they're due to undergo the cluster upgrade process.
+//
+// Tainting is intentionally add-only: if target_node_version later lowers the
+// reference version, already-tainted nodes keep the NoSchedule taint and drain
+// naturally once their running pods finish, while new nodes in the unblocked
+// MIG serve new pods. This avoids taint-removal API writes and churn if
+// target_node_version fluctuates.
 func (u *UpgradeNodeTaintingProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, _ *clusterstate.ClusterStateRegistry, _ time.Time) error {
 	eligibleNodes := UpgradeEligibleEdpNodes(autoscalingCtx)
 

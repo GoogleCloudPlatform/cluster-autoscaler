@@ -412,6 +412,7 @@ type TestAutoprovisioningCloudProvider struct {
 	autoprovisioningSecondaryFamily       *machinetypes.MachineFamily
 	autoprovisioningEligibility           AutoprovisioningEligibility
 	validMachineTypes                     map[gce.MachineTypeKey]bool
+	isEdpOnManagedNodesEnabled            bool
 	extendedFallbacksEnabled              bool
 	isArmMachineFallbacksEnabled          bool
 	isAutopilotNapDefaultFallbackEnabled  bool
@@ -554,6 +555,15 @@ func (b *TestAutoprovisioningCloudProviderBuilder) WithUsingPSCInfrastructure(en
 func (b *TestAutoprovisioningCloudProviderBuilder) WithAutopilotEnabled(enabled bool) *TestAutoprovisioningCloudProviderBuilder {
 	b.builders = append(b.builders, func(p *TestAutoprovisioningCloudProvider) {
 		p.isAutopilotEnabled = enabled
+	})
+	return b
+}
+
+// WithEdpOnManagedNodesEnabled enables Extended Duration Pods on
+// Autopilot-managed node pools in provider.
+func (b *TestAutoprovisioningCloudProviderBuilder) WithEdpOnManagedNodesEnabled(enabled bool) *TestAutoprovisioningCloudProviderBuilder {
+	b.builders = append(b.builders, func(p *TestAutoprovisioningCloudProvider) {
+		p.isEdpOnManagedNodesEnabled = enabled
 	})
 	return b
 }
@@ -819,6 +829,10 @@ func (cp *TestAutoprovisioningCloudProvider) IsE4StatefulEnabledInAutopilot() bo
 
 func (cp *TestAutoprovisioningCloudProvider) IsE4PrioritizationEnabledInAutopilot() bool {
 	return true
+}
+
+func (cp *TestAutoprovisioningCloudProvider) IsEdpOnManagedNodesEnabled() bool {
+	return cp.isEdpOnManagedNodesEnabled
 }
 
 func (cp *TestAutoprovisioningCloudProvider) IsResizableVmWithinPodFamilyEnabled(machineFamily string) bool {

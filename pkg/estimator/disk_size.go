@@ -66,7 +66,7 @@ func (nrt *NapResourceTrimmer) diskSizeAnalysisFunc(clusterSnapshot clustersnaps
 
 		// estimate storage required for future pods
 		debugFuturePodsCalculation := ""
-		if shouldFuturePodsBeCalculated(&nodeInfo, mig.MachineConfigProvider()) {
+		if shouldFuturePodsBeCalculated(&nodeInfo, mig.MachineConfigProvider(), nrt.autopilotEnabled, nodeGroup) {
 			futurePodsCount := int64(getFuturePodsWithDefaultResources(nodeInfo, resourceApprox))
 			estimatedFuturePodsSize := futurePodsCount * resourceApprox.EphemeralStorage
 			debugFuturePodsCalculation = fmt.Sprintf("futurePodsCount=%d, resourceApprox.EphemeralStorage=%v", futurePodsCount, resourceApprox.EphemeralStorage)

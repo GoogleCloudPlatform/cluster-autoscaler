@@ -151,6 +151,13 @@ import (
 	"k8s.io/utils/clock"
 )
 
+// Compile-time check that the GKE cloud provider satisfies edps.CloudProvider,
+// since edps cannot import gke's provider constructor without an import cycle.
+var _ = func(c ctx.Context, cfg gke.Config) edps.CloudProvider {
+	p, _ := gke.BuildGKE(c, cfg)
+	return p
+}
+
 // GkeCloudProvider is cloud provider interface extended for GKE use cases.
 type GkeCloudProvider interface {
 	napprovider.AutoprovisioningCloudProvider
@@ -540,10 +547,22 @@ func (b *Builder) setUpProcessors(
 		snowflakeBlockedMigsSource,
 	}
 
-	if options.AutopilotEnabled {
-		klog.Infof("Enabling Mig Blocking Source for Extended Duration Pods")
-		blockedMigsSources = append(blockedMigsSources, edps.NewBlockedMigsSource(provider))
-	}
+	// Extended Duration Pods processors are registered unconditionally at
+	// startup (not gated by options.AutopilotEnabled or
+	// ExtendedDurationPodsOnManagedNodesMinCAVersionFlag) because:
+	//   1. They are needed in both pure Autopilot clusters and Standard
+	//      clusters with Autopilot-managed node pools
+	//      (go/edp-on-gke-managed-nodes).
+	//   2. Experiment flags are refreshed dynamically at runtime from a
+	//      ConfigMap, while processor registration happens once at startup.
+	//   3. If the feature flag is rolled back while managed EDP node pools
+	//      still exist, keeping upgrade blocking, tainting, and scale-down
+	//      protection active ensures already-running EDP pods drain safely.
+	// Each processor checks the EDP marker and IsSupportedNodeGroup /
+	// isEdpSupportedNode at runtime, so it is a no-op on non-EDP and
+	// unmanaged Standard node pools.
+	klog.Infof("Enabling Mig Blocking Source for Extended Duration Pods")
+	blockedMigsSources = append(blockedMigsSources, edps.NewBlockedMigsSource(provider))
 
 	blockedMigsSources = append(blockedMigsSources, tpu.NewBlockedMigsSource(provider))
 
@@ -567,12 +586,13 @@ func (b *Builder) setUpProcessors(
 	}
 	scaleDownNodeProcessors = append(scaleDownNodeProcessors, internal_processors.NewSurgeUpgradeScaleDownNodeProcessor(fetcher))
 
-	if options.AutopilotEnabled {
-		klog.Info("Enabling extended duration pods scale down processor")
-		scaleDownNodeProcessors = append(scaleDownNodeProcessors, edps.NewScaleDownProcessor())
-		edpNodeTaintingProcessor = edps.NewUpgradeNodeTaintingProcessor(options.ExtendedDurationPodsUpgradeNodesTaintPerLoop)
-		edpMetrics = edps.NewEdpMetrics()
-	}
+	// Registered unconditionally on all clusters for the same reasons as
+	// the EDP BlockedMigsSource above (dynamic flag evaluation, pure
+	// Autopilot coverage, and rollback safety for existing managed pools).
+	klog.Info("Enabling extended duration pods scale down processor")
+	scaleDownNodeProcessors = append(scaleDownNodeProcessors, edps.NewScaleDownProcessor())
+	edpNodeTaintingProcessor = edps.NewUpgradeNodeTaintingProcessor(options.ExtendedDurationPodsUpgradeNodesTaintPerLoop)
+	edpMetrics = edps.NewEdpMetrics()
 	sdCandidatesSorting := previouscandidates.NewPreviousCandidates()
 	autoscalingProcessors.ScaleDownCandidatesNotifier.Register(sdCandidatesSorting)
 	scaleDownComparers := buildScaleDownComparers(scaleDownPriorityParser, provider, clusterSnapshot, ccLister, deleteOptions, drainabilityRules, sdCandidatesSorting)

@@ -23,11 +23,13 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 )
 
-// UpgradeEligibleEdpNodes returns a list of real EDP nodes which are not yet upgraded to the target node version
+// UpgradeEligibleEdpNodes returns a list of real EDP nodes which are not yet
+// upgraded to the target node version. In Standard clusters only nodes from
+// Autopilot-managed node pools are considered, see isEdpSupportedNode.
 func UpgradeEligibleEdpNodes(ctx *context.AutoscalingContext) []*framework.NodeInfo {
 	var nodeList []*framework.NodeInfo
 	allNodes, err := ctx.ClusterSnapshot.ListNodeInfos()
-	if err != nil {
+	if err != nil || len(allNodes) == 0 {
 		return nodeList
 	}
 	provider, ok := ctx.CloudProvider.(CloudProvider)
@@ -35,9 +37,15 @@ func UpgradeEligibleEdpNodes(ctx *context.AutoscalingContext) []*framework.NodeI
 		return nodeList
 	}
 	for _, node := range allNodes {
-		if IsNodeEligibleForUpgrade(node, provider.GetClusterVersion(), provider.GetEmulatedClusterVersion(), provider.GetTargetNodeVersion()) {
-			nodeList = append(nodeList, node)
+		// Label and version checks are cheap, so run them before resolving
+		// the node's MIG.
+		if !IsNodeEligibleForUpgrade(node, provider.GetClusterVersion(), provider.GetEmulatedClusterVersion(), provider.GetTargetNodeVersion()) {
+			continue
 		}
+		if !isEdpSupportedNode(provider, node.Node()) {
+			continue
+		}
+		nodeList = append(nodeList, node)
 	}
 	return nodeList
 }
