@@ -271,6 +271,7 @@ func TestNodeGroupForNode(t *testing.T) {
 		getBasenameForMigErr                        error
 		migBlocked                                  bool
 		expectedError                               bool
+		expectedUnmanaged                           bool
 	}{
 		{
 			testName:         "upcoming node",
@@ -280,10 +281,10 @@ func TestNodeGroupForNode(t *testing.T) {
 		},
 		// this shouldn't happen in production as nodes have gke-nodepool label set at registration time, but theoretically possible
 		{
-			testName:      "node without ProviderID, no upcoming annotation, no gke-nodepool label",
-			nodeName:      validNodeName,
-			upcoming:      false,
-			expectedError: true,
+			testName:          "node without ProviderID, no upcoming annotation, no gke-nodepool label",
+			nodeName:          validNodeName,
+			upcoming:          false,
+			expectedUnmanaged: true,
 		},
 		{
 			testName:      "invalid upcoming node name",
@@ -299,12 +300,13 @@ func TestNodeGroupForNode(t *testing.T) {
 			upcoming:         false,
 		},
 		{
-			testName:         "valid ProviderID but MIG is blocked",
-			nodeName:         validNodeName,
-			providerId:       fmt.Sprintf("gce://%s/%s/%s", migRef.Project, migRef.Zone, validNodeName),
-			cachedInstanceId: gce.GceRef{Project: migRef.Project, Zone: migRef.Zone, Name: validNodeName},
-			upcoming:         false,
-			migBlocked:       true,
+			testName:          "valid ProviderID but MIG is blocked",
+			nodeName:          validNodeName,
+			providerId:        fmt.Sprintf("gce://%s/%s/%s", migRef.Project, migRef.Zone, validNodeName),
+			cachedInstanceId:  gce.GceRef{Project: migRef.Project, Zone: migRef.Zone, Name: validNodeName},
+			upcoming:          false,
+			migBlocked:        true,
+			expectedUnmanaged: true,
 		},
 		{
 			testName:      "invalid ProviderID",
@@ -344,18 +346,24 @@ func TestNodeGroupForNode(t *testing.T) {
 			expectedError: true,
 		},
 		{
+			testName: "node without ProviderID or gke-nodepool label, resolving using nodepool disabled",
+			nodeName: validNodeName,
+			disableResolveInstanceRefUsingNodePoolLabel: true,
+			expectedUnmanaged: true,
+		},
+		{
 			testName:              "node without ProviderID with gke-nodepool label, no migs found for nodepool",
 			nodeName:              validNodeName,
 			gkeNodePoolLabel:      validNodePool,
 			cachedMigsForNodePool: nil,
-			expectedError:         true,
+			expectedUnmanaged:     true,
 		},
 		{
 			testName:              "node without ProviderID with gke-nodepool label, node name doesn't any match migs for nodepool",
 			nodeName:              validNodeName,
 			gkeNodePoolLabel:      validNodePool,
 			cachedMigsForNodePool: []*GkeMig{},
-			expectedError:         true,
+			expectedUnmanaged:     true,
 		},
 		{
 			testName:              "node without ProviderID with gke-nodepool label, errors when matching migs for nodepool",
@@ -364,6 +372,33 @@ func TestNodeGroupForNode(t *testing.T) {
 			cachedMigsForNodePool: []*GkeMig{mig, mig},
 			getBasenameForMigErr:  errors.New("cannot get basename"),
 			expectedError:         true,
+		},
+		{
+			testName:          "kwok node is unmanaged",
+			nodeName:          "kwok-node-0",
+			providerId:        "kwok://kwok-node-0",
+			expectedUnmanaged: true,
+		},
+		{
+			testName:          "virtual-kubelet node is unmanaged",
+			nodeName:          "vk-node",
+			providerId:        "vnode:vk-node",
+			expectedUnmanaged: true,
+		},
+		{
+			// Same shape as a GCE ProviderID (6-char scheme, three segments). Without the
+			// non-GCE check, GceRefFromProviderId rejects it and NodeGroupForNode errors.
+			testName:          "foreign ProviderID with three path segments is unmanaged",
+			nodeName:          validNodeName,
+			providerId:        "aws:///us-east-1a/i-0abc",
+			expectedUnmanaged: true,
+		},
+		{
+			// Has the gce:// prefix, so it's a malformed GCE node rather than a foreign one.
+			testName:      "ProviderID with empty zone still errors",
+			nodeName:      validNodeName,
+			providerId:    fmt.Sprintf("gce://%s//%s", migRef.Project, validNodeName),
+			expectedError: true,
 		},
 	}
 
@@ -408,12 +443,13 @@ func TestNodeGroupForNode(t *testing.T) {
 
 			nodeGroup, err := gke.NodeGroupForNode(context.TODO(), node)
 
-			if test.expectedError {
+			switch {
+			case test.expectedError:
 				assert.Error(t, err)
-			} else if test.migBlocked {
+			case test.expectedUnmanaged:
 				assert.NoError(t, err)
 				assert.Nil(t, nodeGroup)
-			} else {
+			default:
 				assert.NoError(t, err)
 				assert.Equal(t, mig, nodeGroup)
 			}
@@ -673,6 +709,13 @@ func TestMig(t *testing.T) {
 	assert.NoError(t, err)
 	assert.False(t, belongs)
 	mock.AssertExpectationsForObjects(t, gkeManagerMock)
+
+	// Test Belongs - non-GCE node.
+	kwokNode := BuildTestNode("kwok-node-0", 1000, 1000)
+	kwokNode.Spec.ProviderID = "kwok://kwok-node-0"
+	belongs, err = mig1.Belongs(kwokNode)
+	assert.NoError(t, err)
+	assert.False(t, belongs)
 
 	// Test DeleteNodes.
 	n1 := BuildTestNode("gke-cluster-1-default-pool-f7607aac-9j4g", 1000, 1000)
@@ -2959,6 +3002,9 @@ func TestHasInstance(t *testing.T) {
 	malformedNode := validNodeBeingDeleted.DeepCopy()
 	malformedNode.Spec.ProviderID = ""
 
+	nonGceNodeBeingDeleted := validNodeBeingDeleted.DeepCopy()
+	nonGceNodeBeingDeleted.Spec.ProviderID = "kwok://kwok-node-0"
+
 	testCases := []struct {
 		name          string
 		node          *apiv1.Node
@@ -2996,6 +3042,12 @@ func TestHasInstance(t *testing.T) {
 			node:    malformedNode,
 			want:    false,
 			wantErr: fmt.Errorf("wrong id: expected format gce://<project-id>/<zone>/<name>, got \"\""),
+		},
+		{
+			// Without the non-GCE check this fails to parse the ProviderID.
+			name: "non-GCE node being deleted",
+			node: nonGceNodeBeingDeleted,
+			want: true,
 		},
 	}
 

@@ -395,8 +395,22 @@ func (p *gkeCloudProviderImpl) FetchManagedInstances(migRef gce.GceRef, filter s
 	return p.gkeManager.FetchManagedInstances(migRef, filter)
 }
 
+// gceProviderIDPrefix mirrors the unexported upstream gce constant.
+const gceProviderIDPrefix = "gce://"
+
+// isNonGceNode reports whether the node has a non-GCE ProviderID (e.g. kwok or virtual-kubelet).
+// An empty ProviderID doesn't count: unlike upstream, such nodes are still looked up.
+// Therefore return value of true guarantees that a node is non-GCE, but false doesn't prove the opposite.
+func isNonGceNode(node *apiv1.Node) bool {
+	return node != nil && node.Spec.ProviderID != "" && !strings.HasPrefix(node.Spec.ProviderID, gceProviderIDPrefix)
+}
+
 // NodeGroupForNode returns the node group for the given node.
 func (p *gkeCloudProviderImpl) NodeGroupForNode(ctx context.Context, node *apiv1.Node) (cloudprovider.NodeGroup, error) {
+	if isNonGceNode(node) {
+		klog.V(6).Infof("Node %s has non-GCE providerID %q, treating as unmanaged", node.Name, node.Spec.ProviderID)
+		return nil, nil
+	}
 	// If the node's ComputeClass is not owned by this CA, return early to avoid
 	// fallback MIG scans in GetMigForInstance (and GCE calls when ProviderID is
 	// empty). MIG ownership is also based on the ComputeClass, so the node's
@@ -405,9 +419,18 @@ func (p *gkeCloudProviderImpl) NodeGroupForNode(ctx context.Context, node *apiv1
 	if p.gkeManager.IsMigOwnershipFilteringEnabled() && node != nil && !isFakeOrUnlabeledNode(node) && !p.gkeManager.IsNodeOwned(node) {
 		return nil, nil
 	}
-	ref, err := p.instanceRefForNode(node)
+	ref, found, err := p.instanceRefForNode(node)
 	if err != nil {
 		return nil, err
+	}
+	if !found {
+		// isNonGceNode only handles non-empty ProviderIDs. Empty ones can't be skipped
+		// up front because upcoming and fresh GKE nodes also start without a ProviderID.
+		// instanceRefForNode() returns found=false with a nil error when it could check
+		// them and no MIG matched, so the node isn't managed by us. One such case is
+		// nodes from non-autoscaled node pools.
+		klog.V(6).Infof("Node %s has no ProviderID and no matching MIG, treating as unmanaged", node.Name)
+		return nil, nil
 	}
 	mig, found, err := p.gkeManager.GetMigForInstance(ref)
 	if err != nil || !found {
@@ -444,27 +467,34 @@ func isFakeOrUnlabeledNode(node *apiv1.Node) bool {
 	return len(node.Labels) == 0
 }
 
-func (p *gkeCloudProviderImpl) instanceRefForNode(node *apiv1.Node) (gce.GceRef, error) {
+// instanceRefForNode returns the ref of the GCE instance backing the node and reports whether one was found.
+func (p *gkeCloudProviderImpl) instanceRefForNode(node *apiv1.Node) (gce.GceRef, bool, error) {
 	if node.Spec.ProviderID != "" {
-		return gce.GceRefFromProviderId(node.Spec.ProviderID)
+		ref, err := gce.GceRefFromProviderId(node.Spec.ProviderID)
+		return ref, err == nil, err
 	}
 
 	// Upcoming nodes belonging to node groups being asynchronously created don't have a ProviderID
 	// because they don't exist in GCE yet. Luckily GCE ref can be parsed from their node name.
 	if node.Annotations[annotations.NodeUpcomingAnnotation] == "true" {
-		return instanceRefFromUpcomingNodeName(node.Name)
+		ref, err := instanceRefFromUpcomingNodeName(node.Name)
+		return ref, err == nil, err
 	}
 
-	if p.resolveInstanceRefUsingNodePoolLabel {
-		// Newly created nodes may not have a ProviderID yet as it's reconciled by cloud-controller-manager.
-		// However they should have a node pool label set at registration which can be used to find
-		// the GCE ref. See go/gke-ca-nil-providerid-logs for details.
-		if nodepool := node.Labels[gkelabels.GkeNodePoolLabel]; nodepool != "" {
-			return p.instanceRefFromNodeNameAndNodePool(node.Name, nodepool)
-		}
+	nodepool := node.Labels[gkelabels.GkeNodePoolLabel]
+	if nodepool == "" {
+		// Kubelet sets the label at registration, so a Node with neither the label nor a ProviderID isn't a GKE Node.
+		klog.V(6).Infof("Node %s has neither a ProviderID nor the %s label", node.Name, gkelabels.GkeNodePoolLabel)
+		return gce.GceRef{}, false, nil
 	}
-
-	return gce.GceRef{}, fmt.Errorf("cannot resolve GCE instance for node %s with an empty ProviderID (note: new nodes may have empty ProviderID temporarily right after creation)", node.Name)
+	if !p.resolveInstanceRefUsingNodePoolLabel {
+		// This may be a GKE Node waiting for ProviderID, but without label lookup we can't resolve the instance yet.
+		return gce.GceRef{}, false, fmt.Errorf("cannot resolve GCE instance for node %s with an empty ProviderID (note: new nodes may have empty ProviderID temporarily right after creation)", node.Name)
+	}
+	// Newly created nodes may not have a ProviderID yet as it's reconciled by cloud-controller-manager.
+	// However they should have a node pool label set at registration which can be used to find
+	// the GCE ref. See go/gke-ca-nil-providerid-logs for details.
+	return p.instanceRefFromNodeNameAndNodePool(node.Name, nodepool)
 }
 
 func instanceRefFromUpcomingNodeName(nodeName string) (gce.GceRef, error) {
@@ -499,7 +529,7 @@ func instanceRefFromUpcomingNodeName(nodeName string) (gce.GceRef, error) {
 	}, nil
 }
 
-func (p *gkeCloudProviderImpl) instanceRefFromNodeNameAndNodePool(nodeName string, nodepool string) (gce.GceRef, error) {
+func (p *gkeCloudProviderImpl) instanceRefFromNodeNameAndNodePool(nodeName string, nodepool string) (gce.GceRef, bool, error) {
 	candidateMigs := p.gkeManager.ExistingMigsInNodePool(nodepool)
 	var basenamesTried []string
 	var basenameErrs []error
@@ -510,12 +540,17 @@ func (p *gkeCloudProviderImpl) instanceRefFromNodeNameAndNodePool(nodeName strin
 			continue
 		}
 		if strings.HasPrefix(nodeName, basename) {
-			return gce.GceRef{Project: candidateMig.gceRef.Project, Zone: candidateMig.gceRef.Zone, Name: nodeName}, nil
+			return gce.GceRef{Project: candidateMig.gceRef.Project, Zone: candidateMig.gceRef.Zone, Name: nodeName}, true, nil
 		}
 		basenamesTried = append(basenamesTried, basename)
 	}
 
-	return gce.GceRef{}, fmt.Errorf("no ProviderID for node %s and no match with MIGs for node pool %s; MIG basenames tried: %q, errors encountered: %q", nodeName, nodepool, basenamesTried, basenameErrs)
+	if len(basenameErrs) == 0 {
+		klog.V(6).Infof("No ProviderID for node %s and no match with MIGs for node pool %s; MIG basenames tried: %q", nodeName, nodepool, basenamesTried)
+		return gce.GceRef{}, false, nil
+	}
+	// Any of the MIGs we couldn't check might be the right one, so we can't promise it is unmanaged.
+	return gce.GceRef{}, false, fmt.Errorf("no ProviderID for node %s and no match with MIGs for node pool %s; MIG basenames tried: %q, errors encountered: %q", nodeName, nodepool, basenamesTried, basenameErrs)
 }
 
 // GkeMigForNode returns the MIG a given node belongs to. If the MIG is not autoscaled (and so shouldn't be processed by
@@ -1053,6 +1088,10 @@ func (p *gkeCloudProviderImpl) HasInstance(ctx context.Context, node *apiv1.Node
 	// For a being-deleted node we want to check underlying instance. If CA makes assumptions only based on taint,
 	// a being-deleted node can be assume to be an upcoming node. See b/364972236 for additional context.
 	if !taints.HasToBeDeletedTaint(node) {
+		return true, nil
+	}
+	if isNonGceNode(node) {
+		// Unmanaged nodes should return true (https://github.com/kubernetes/autoscaler/issues/9877).
 		return true, nil
 	}
 	ref, err := gce.GceRefFromProviderId(node.Spec.ProviderID)
@@ -1745,6 +1784,9 @@ func (mig *GkeMig) DecreaseTargetSize(ctx context.Context, delta int) error {
 
 // Belongs returns true if the given node belongs to the NodeGroup.
 func (mig *GkeMig) Belongs(node *apiv1.Node) (bool, error) {
+	if isNonGceNode(node) {
+		return false, nil
+	}
 	ref, err := gce.GceRefFromProviderId(node.Spec.ProviderID)
 	if err != nil {
 		return false, err
