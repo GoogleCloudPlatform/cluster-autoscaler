@@ -30,6 +30,7 @@ var (
 		labels.TpuV6ESliceValue,
 		labels.Tpu7xValue,
 		labels.Tpu7Value,
+		labels.Tpu8iValue,
 	}
 	napSupportedTpuTypes = map[string]struct{}{
 		labels.TpuV3DeviceValue:       {},
@@ -42,6 +43,7 @@ var (
 		labels.TpuV6ESliceValue:       {},
 		labels.Tpu7xValue:             {},
 		labels.Tpu7Value:              {},
+		labels.Tpu8iValue:             {},
 	}
 	fixedTpuCount = map[string]int64{
 		"ct3-hightpu-4t":    4,
@@ -63,6 +65,8 @@ var (
 		"tpu7x-ultranet-4t": 4,
 		"tpu7-standard-1t":  1,
 		"tpu7-standard-4t":  4,
+		// tpu8i is bare metal only: 1 node = 1 host with 2 chips, 2 nodes per board.
+		"tpu8i-standard-2t-metal": 2,
 	}
 	singleHostTopologyMap = map[string]string{
 		"ct3-hightpu-4t": "2x2",
@@ -84,6 +88,8 @@ var (
 		"tpu7x-ultranet-4t": "2x2x1",
 		"tpu7-standard-1t":  "1x1x1",
 		"tpu7-standard-4t":  "2x2x1",
+		// tpu8i-standard-2t-metal has no single-host topology: GCE has no 2x1x1 slice, so the
+		// smallest slice is 4x1x1 (one board, 2 nodes) and every tpu8i node pool is multi-host.
 	}
 	maxTpuCount = map[string]int64{
 		labels.TpuV3DeviceValue:       4,
@@ -96,6 +102,7 @@ var (
 		labels.TpuV6ESliceValue:       8,
 		labels.Tpu7xValue:             4,
 		labels.Tpu7Value:              4,
+		labels.Tpu8iValue:             2,
 	}
 	machineFamilyForTpuType = map[string]MachineFamily{
 		labels.TpuV3DeviceValue:       CT3,
@@ -108,5 +115,6 @@ var (
 		labels.TpuV6ESliceValue:       CT6E,
 		labels.Tpu7xValue:             TPU7X,
 		labels.Tpu7Value:              TPU7,
+		labels.Tpu8iValue:             TPU8I,
 	}
 )

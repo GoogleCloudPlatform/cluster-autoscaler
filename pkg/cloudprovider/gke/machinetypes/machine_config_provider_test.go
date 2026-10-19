@@ -176,6 +176,21 @@ func TestNumNodesFromTopology(t *testing.T) {
 			topology:    "2x2",
 			wantErr:     true,
 		},
+		"tpu8i smallest slice '4x1x1' (one board, 2 chips per node)": {
+			machineType:  "tpu8i-standard-2t-metal",
+			topology:     "4x1x1",
+			wantNumNodes: 2,
+		},
+		"tpu8i one group '4x8x1'": {
+			machineType:  "tpu8i-standard-2t-metal",
+			topology:     "4x8x1",
+			wantNumNodes: 16,
+		},
+		"tpu8i max slice '4x8x32'": {
+			machineType:  "tpu8i-standard-2t-metal",
+			topology:     "4x8x32",
+			wantNumNodes: 512,
+		},
 		"gpu_not_found_for_cpu_machine_type": {
 			machineType: "n1-standard-1",
 			topology:    "1x1",

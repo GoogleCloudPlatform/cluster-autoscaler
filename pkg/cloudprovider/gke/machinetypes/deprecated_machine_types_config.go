@@ -2986,6 +2986,43 @@ var (
 		supportsAcceleratorSlice:    true,
 		supportNestedVirtualization: true,
 	})
+	// TPU8I represents tpu8i machine family (bare metal, Axion/ARM host, 2 TPU chips per node).
+	TPU8I = RegisterMachineFamily(MachineFamily{
+		name:               "tpu8i",
+		systemArchitecture: gce.Arm64,
+		// For TPU, cpu and memory are not billed, the price is only based on TPU chips.
+		// CpuPricePerHour is calculated by dividing total VM price by the cpu count.
+		// TODO(b/526614544): update the prices once finalized.
+		pricingInfo: MachineFamilyPricingInfo{
+			CpuPricePerHour:         0.12,
+			MemoryPricePerHourPerGb: 0,
+			PreemptibleDiscount:     0.6 / 1.2,
+		},
+		autoprovisionedMachineTypes: onboardMachineType(
+			// TODO(b/526614544): update the prices once finalized.
+			NewMachineTypeInfo("tpu8i-standard-2t-metal", 110, 384).
+				withInstancePriceOverride(13.2),
+		),
+		supportedTpuTypes: map[string]bool{
+			labels.Tpu8iValue: true,
+		},
+		supportedCpuPlatforms: CpuPlatformRequirements{
+			lowerBound: GoogleAxionTamar,
+			upperBound: GoogleAxionTamar,
+		},
+		nonDefaultThreadsPerCore: pInt64(1),
+		supportedBootDiskTypes: map[string]bool{
+			DiskTypeHyperdiskBalanced: true,
+		},
+		supportedAttachDiskTypes: map[string]ConfidentialMode{
+			DiskTypeHyperdiskBalanced:   NonConfidentialOnlyMode,
+			DiskTypeHyperdiskExtreme:    NonConfidentialOnlyMode,
+			DiskTypeHyperdiskThroughput: UnspecifiedMode,
+			DiskTypeHyperdiskMl:         NonConfidentialOnlyMode,
+		},
+		defaultDiskType:          DiskTypeHyperdiskBalanced,
+		supportsAcceleratorSlice: true,
+	})
 	// Z3 represents z3 machine family
 	Z3 = RegisterMachineFamily(MachineFamily{
 		name:               "z3",

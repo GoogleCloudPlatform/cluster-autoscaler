@@ -100,6 +100,8 @@ func TestTpuPodsRequirements(t *testing.T) {
 	tpu7xMultiPod4x4x4 := buildTpuPod("TPU7x-4x4x4", labels.Tpu7xValue, 4, "4x4x4")
 	tpu7Pod1x1x1 := buildTpuPod("TPU7-1x1x1", labels.Tpu7Value, 1, "1x1x1")
 	tpu7Pod2x2x1 := buildTpuPod("TPU7-2x2x1", labels.Tpu7Value, 4, "2x2x1")
+	tpu8iMultiPod4x1x1 := buildTpuPod("TPU8i-4x1x1", labels.Tpu8iValue, 2, "4x1x1")
+	tpu8iMultiPod4x8x1 := buildTpuPod("TPU8i-4x8x1", labels.Tpu8iValue, 2, "4x8x1")
 	ccLabel := "autoscaling.gke.io/cc-label"
 	tpuCCName := "tpu-cc"
 	tpuV4Rule := rules.NewRule(rules.WithTpuRule(labels.TpuV4PodsliceValue, 4, "2x2x2"))
@@ -156,6 +158,7 @@ func TestTpuPodsRequirements(t *testing.T) {
 		labels.TpuV5PSliceValue:       16,
 		labels.Tpu7xValue:             4,
 		labels.Tpu7Value:              4,
+		labels.Tpu8iValue:             2,
 	}
 
 	podMissingTpuLabel := test.BuildTestPod("pod-missing-tpu-label", 0, 1000)
@@ -629,6 +632,34 @@ func TestTpuPodsRequirements(t *testing.T) {
 						Topology:     "2x2x1",
 					},
 					pods: []*apiv1.Pod{tpu7Pod2x2x1},
+				},
+			},
+		},
+		{
+			name: "TPU8i 4x1x1 topology (smallest slice, one board)",
+			pods: []*apiv1.Pod{tpu8iMultiPod4x1x1},
+			expectedRequirements: []nodeGroupRequirements{
+				{
+					tpuRequest: TpuRequest{
+						TpuType:      labels.Tpu8iValue,
+						ChipsPerNode: 2,
+						Topology:     "4x1x1",
+					},
+					pods: []*apiv1.Pod{tpu8iMultiPod4x1x1},
+				},
+			},
+		},
+		{
+			name: "TPU8i 4x8x1 topology (one group)",
+			pods: []*apiv1.Pod{tpu8iMultiPod4x8x1},
+			expectedRequirements: []nodeGroupRequirements{
+				{
+					tpuRequest: TpuRequest{
+						TpuType:      labels.Tpu8iValue,
+						ChipsPerNode: 2,
+						Topology:     "4x8x1",
+					},
+					pods: []*apiv1.Pod{tpu8iMultiPod4x8x1},
 				},
 			},
 		},

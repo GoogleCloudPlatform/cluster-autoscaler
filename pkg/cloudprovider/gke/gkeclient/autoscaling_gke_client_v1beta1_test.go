@@ -670,6 +670,40 @@ func TestCreateNodePoolRequest(t *testing.T) {
 			},
 		},
 		{
+			name: "Workload policy with TPU8i Multihost specified (4x8x1 group, 2 chips per node)",
+			spec: &NodePoolSpec{
+				TpuMultiHost: true,
+				MachineType:  "tpu8i-standard-2t-metal",
+				TpuTopology:  "4x8x1",
+				PlacementGroup: placement.Spec{
+					Policy: "tpu8i-wp",
+				},
+			},
+			wantRequest: gke_api_beta.CreateNodePoolRequest{
+				NodePool: &gke_api_beta.NodePool{
+					Autoscaling: &gke_api_beta.NodePoolAutoscaling{
+						Autoprovisioned: true,
+						Enabled:         true,
+						MaxNodeCount:    16,
+					},
+					Config: &gke_api_beta.NodeConfig{
+						MachineType: "tpu8i-standard-2t-metal",
+					},
+					Name:          nodePoolName,
+					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
+					PlacementPolicy: &gke_api_beta.PlacementPolicy{
+						PolicyName:  "tpu8i-wp",
+						Type:        "TYPE_UNSPECIFIED",
+						TpuTopology: "4x8x1",
+					},
+					Management: &gke_api_beta.NodeManagement{
+						AutoRepair:  true,
+						AutoUpgrade: true,
+					},
+				},
+			},
+		},
+		{
 			name: "Placement policy without TPU Multihost specified, machine type with compact placement supported",
 			spec: &NodePoolSpec{
 				MachineType: "c2-standard-4",
@@ -3336,6 +3370,7 @@ func TestResourceLimits(t *testing.T) {
 		labels.TpuV6ESliceValue:       8 * 15000,
 		labels.Tpu7xValue:             4 * 15000,
 		labels.Tpu7Value:              4 * 15000,
+		labels.Tpu8iValue:             2 * 15000,
 	}
 
 	for tn, tc := range map[string]struct {

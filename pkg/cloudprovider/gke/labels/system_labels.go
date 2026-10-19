@@ -205,6 +205,8 @@ const (
 	Tpu7xValue = "tpu7x"
 	// Tpu7Value represents the 'tpu7' TPU Type.
 	Tpu7Value = "tpu7"
+	// Tpu8iValue represents the 'tpu8i' TPU Type.
+	Tpu8iValue = "tpu8i"
 
 	// ReservationNameLabel is the name of a specific reservation that should be used.
 	ReservationNameLabel = "cloud.google.com/reservation-name"

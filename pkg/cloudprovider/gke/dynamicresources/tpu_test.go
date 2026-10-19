@@ -60,6 +60,17 @@ func TestTpuResourceSlicesForNode(t *testing.T) {
 			tpuType:                "tpu-v5-lite-podslice",
 			expectedResourceSlices: []*resourceapi.ResourceSlice{},
 		},
+		"TPU8iAttached": {
+			withAcceleratorLabel: true,
+			machineType:          "tpu8i-standard-2t-metal",
+			tpuType:              "tpu8i",
+			expectedResourceSlices: []*resourceapi.ResourceSlice{
+				buildResourceSlice("node1-tpu.google.com-0-slice-0", "node1", tpuSlicePoolName("node1", 0), "tpu.google.com", 1, []resourceapi.Device{
+					buildTpuDevice("tpu-0", "tpu8i", 0),
+					buildTpuDevice("tpu-1", "tpu8i", 1),
+				}),
+			},
+		},
 		"NoTpu": {
 			withAcceleratorLabel:   false,
 			expectedResourceSlices: []*resourceapi.ResourceSlice{},
