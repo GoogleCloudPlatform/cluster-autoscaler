@@ -2542,7 +2542,7 @@ func TestIsHugepageSize1gSupported(t *testing.T) {
 			expected: true,
 		},
 		"unsupported": {
-			families: []MachineFamily{E4, E2, N2, C2},
+			families: []MachineFamily{E4, E2, N2, C2, TPU8I},
 			expected: false,
 		},
 	} {
@@ -2668,7 +2668,7 @@ func TestDwsDisablementForMachineFamily(t *testing.T) {
 			expected: true,
 		},
 		"supported": {
-			families: []MachineFamily{A3, A4, A4X, C2, C2D, C3, C3D, C4, C4N, CT5P, CT5LP, CT6E, E4, E2, H3, M2, M3, N2, Z3, Z4D, Z4M, TPU7X}, // All other machine families than in "unsupported" above
+			families: []MachineFamily{A3, A4, A4X, C2, C2D, C3, C3D, C4, C4N, CT5P, CT5LP, CT6E, E4, E2, H3, M2, M3, N2, Z3, Z4D, Z4M, TPU7X, TPU8I}, // All other machine families than in "unsupported" above
 			expected: false,
 		},
 	} {
@@ -2981,6 +2981,7 @@ func TestKnownMachineFamilies(t *testing.T) {
 		"t2d":   true,
 		"tpu7":  true,
 		"tpu7x": true,
+		"tpu8i": true,
 		"z3":    true,
 		"z4d":   true,
 		"z4m":   true,
