@@ -3126,11 +3126,11 @@ func (m *gkeManagerImpl) CapacityCheckWaitTimeSeconds(mig *GkeMig) (time.Duratio
 // EvaluateCapacityCheckWaitTimeSeconds returns capacityCheckWaitTimeSeconds based on default experiment values and custom capacityCheckWaitTimeSeconds override
 // or returns error in case the feature is not supported.
 func (m *gkeManagerImpl) EvaluateCapacityCheckWaitTimeSeconds(mig *GkeMig) (time.Duration, error) {
-	if mig.IsSingleHostTpuMig() {
-		return time.Duration(0), fmt.Errorf("CapacityCheckWaitTimeSeconds not supported for single host TPU mig %v", mig.gceRef)
+	if mig.QueuedProvisioning() {
+		return time.Duration(0), fmt.Errorf("CapacityCheckWaitTimeSeconds not supported for queued provisioning mig %v", mig.gceRef)
 	}
 	ccwtTpuSupportEnabled := m.optsTracker.ExperimentsManager().EvaluateMinimumVersionFlagOrFailsafe(experiments.CapacityCheckWaitTimeSecondsMultiHostTpuEnabledFlag, false)
-	if !mig.FlexStartNonQueued() && !(mig.IsMultiHostTpuMig() && ccwtTpuSupportEnabled) {
+	if !mig.FlexStartNonQueued() && !mig.IsSingleHostTpuMig() && (!mig.IsMultiHostTpuMig() || !ccwtTpuSupportEnabled) {
 		return time.Duration(0), fmt.Errorf("CapacityCheckWaitTimeSeconds not supported for non Flex Start mig %v", mig.gceRef)
 	}
 
@@ -3152,6 +3152,12 @@ func (m *gkeManagerImpl) EvaluateCapacityCheckWaitTimeSeconds(mig *GkeMig) (time
 
 func (m *gkeManagerImpl) fetchDefaultCheckCapacityWaitTime(mig *GkeMig) (time.Duration, error) {
 	switch {
+	case mig.IsSingleHostTpuMig():
+		fallbackValue := tpuMigMaxNodeProvisionTime - maxNodeProvisionTimeOffset
+		if mig.FlexStartNonQueued() {
+			fallbackValue = DefaultFlexStartCapacityCheckWaitTime
+		}
+		return m.optsTracker.ExperimentsManager().EvaluateDurationSecondsFlagOrFailsafe(experiments.NodeProvisionTimeSingleHostTPU, fallbackValue), nil
 	case mig.FlexStartNonQueued() && !mig.IsTpuMig():
 		return m.optsTracker.ExperimentsManager().EvaluateDurationSecondsFlagOrFailsafe(experiments.CapacityCheckWaitTimeSecondsDefaultValueGpuFlag, DefaultFlexStartCapacityCheckWaitTime), nil
 	case mig.FlexStartNonQueued() && mig.IsMultiHostTpuMig():

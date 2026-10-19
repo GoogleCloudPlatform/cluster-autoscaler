@@ -2035,9 +2035,6 @@ func (mig *GkeMig) GetInstanceLimit() int {
 }
 
 func (mig *GkeMig) getMaxNodeProvisionTime(defaultValue time.Duration) time.Duration {
-	if overrideValue, hasOverride := mig.gkeManager.GetMaxNodeProvisioningTimeOverride(mig); hasOverride {
-		return overrideValue
-	}
 	if mig.QueuedProvisioning() {
 		return queuedProvisioningMaxNodeProvisionTime
 	}
@@ -2050,16 +2047,16 @@ func (mig *GkeMig) getMaxNodeProvisionTime(defaultValue time.Duration) time.Dura
 		klogx.V(3).Infof("Unable to fetch CapacityCheckWaitTimeSeconds value (mig=%s): %v", mig.Id(), err)
 		return DefaultFlexStartCapacityCheckWaitTime + maxNodeProvisionTimeOffset
 	}
-	if mig.IsSingleHostTpuMig() {
-		return tpuMigMaxNodeProvisionTime
-	}
-	if mig.IsMultiHostTpuMig() {
+	if mig.IsTpuMig() {
 		customTime, err := mig.CapacityCheckWaitTimeSeconds()
 		if err == nil {
 			// `MaxNodeProvisionTime` is set to be `CapacityCheckWaitTimeSeconds` + an offset for the VM to actually register.
 			return customTime + maxNodeProvisionTimeOffset
 		}
 		klogx.V(3).Infof("Unable to fetch CapacityCheckWaitTimeSeconds value (mig=%s): %v", mig.Id(), err)
+		if overrideValue, hasOverride := mig.gkeManager.GetMaxNodeProvisioningTimeOverride(mig); hasOverride {
+			return overrideValue
+		}
 		return tpuMigMaxNodeProvisionTime
 	}
 
