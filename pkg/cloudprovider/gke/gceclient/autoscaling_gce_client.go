@@ -492,22 +492,36 @@ func (client *autoscalingInternalGceClient) FetchFutureReservationsInProject(pro
 // ignoreInstanceCreationStockoutErrors returns (ignoreStockouts, capacityCheckTimeoutExpired).
 // - ignoreStockouts indicates whether stockout errors should be ignored for this MIG.
 // - capacityCheckTimeoutExpired indicates whether the MIG's capacity check wait time has elapsed.
+//
+// GCE reports stockouts on queued instances to reflect their current
+// provisioning status rather than a terminal failure; historically GCE omitted
+// this error for GKE TPUs, and CA relied on its absence. CA tolerates stockouts
+// until CapacityCheckWaitTime on resources that queue in GCE (DWS Flex Start
+// without ProvisioningRequest, and TPU MIGs), while failing immediately on
+// non-queued resources so CA can back off and fall back instead of relying on
+// MIG retries.
 func (client *autoscalingInternalGceClient) ignoreInstanceCreationStockoutErrors(migRef gce.GceRef) (bool, bool) {
-	if client.experimentsManager == nil {
-		return false, true
-	}
-	if !client.experimentsManager.EvaluateMinimumVersionFlagOrFailsafe(experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag, false) {
-		return false, true
-	}
-	if !client.migInfoProvider.FlexStartNonQueued(migRef) {
-		return false, true
+	if !client.migInfoProvider.IsTpuMig(migRef) {
+		if client.experimentsManager == nil {
+			return false, true
+		}
+		if !client.experimentsManager.EvaluateMinimumVersionFlagOrFailsafe(experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag, false) {
+			return false, true
+		}
+		if !client.migInfoProvider.FlexStartNonQueued(migRef) {
+			return false, true
+		}
 	}
 	ccwt, err := client.migInfoProvider.CapacityCheckWaitTimeSeconds(migRef)
 	if err != nil {
+		// Treat the wait as expired so stockouts on pending instances are reported
+		// right away.
 		return true, true
 	}
 	scaleUpTime, err := client.migInfoProvider.ScaleUpTime(migRef)
 	if err != nil {
+		// Treat the wait as expired so stockouts on pending instances are reported
+		// right away.
 		return true, true
 	}
 	return true, time.Now().After(scaleUpTime.Add(ccwt))

@@ -5939,6 +5939,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 		defaultGpuValueOverrideExp              string
 		capCheckWaitTimeFlexStartExpDisabled    bool
 		capCheckWaitTimeMultiHostTpuExpDisabled bool
+		singleHostTpuMaxNodeProvisionTimeExp    string
 		wantCapacityCheckWaitTimeSeconds        time.Duration
 		wantErrFmt                              string
 	}{
@@ -5953,7 +5954,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 			wantErrFmt:                       "CapacityCheckWaitTimeSeconds not supported for non Flex Start mig %v",
 		},
 		{
-			name: "no flex start, single-host TPU, no CapacityCheckWaitTimeSeconds",
+			name: "no flex start, single-host TPU - use default",
 			mig: &GkeMig{
 				spec: &gkeclient.NodePoolSpec{
 					FlexStart:    false,
@@ -5963,11 +5964,10 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-1t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: time.Duration(0),
-			wantErrFmt:                       "CapacityCheckWaitTimeSeconds not supported for single host TPU mig %v",
+			wantCapacityCheckWaitTimeSeconds: tpuMigMaxNodeProvisionTime - maxNodeProvisionTimeOffset,
 		},
 		{
-			name: "flex start, single-host TPU, no CapacityCheckWaitTimeSeconds",
+			name: "flex start, single-host TPU - use default",
 			mig: &GkeMig{
 				spec: &gkeclient.NodePoolSpec{
 					FlexStart:    true,
@@ -5977,8 +5977,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-1t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: time.Duration(0),
-			wantErrFmt:                       "CapacityCheckWaitTimeSeconds not supported for single host TPU mig %v",
+			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name: "no flex start, multi-host TPU, no label - use default",
@@ -6188,6 +6187,46 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 			},
 			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
 		},
+		{
+			name:                                 "single_host_tpu_max_node_provision_time_exp_returns_exp_value",
+			singleHostTpuMaxNodeProvisionTimeExp: "900", // 15m
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					FlexStart:    false,
+					TpuType:      "tpu-v6e-slice",
+					TpuTopology:  "1x1",
+					TpuMultiHost: false,
+					MachineType:  "ct6e-standard-1t",
+				},
+			},
+			wantCapacityCheckWaitTimeSeconds: 15 * time.Minute,
+		},
+		{
+			name: "queued_provisioning_single_host_tpu_not_supported",
+			mig: &GkeMig{
+				queuedProvisioning: true,
+				spec: &gkeclient.NodePoolSpec{
+					TpuType:      "tpu-v6e-slice",
+					TpuTopology:  "1x1",
+					TpuMultiHost: false,
+					MachineType:  "ct6e-standard-1t",
+				},
+			},
+			wantErrFmt: "CapacityCheckWaitTimeSeconds not supported for queued provisioning mig %v",
+		},
+		{
+			name: "queued_provisioning_multi_host_tpu_not_supported",
+			mig: &GkeMig{
+				queuedProvisioning: true,
+				spec: &gkeclient.NodePoolSpec{
+					TpuType:      "tpu-v6e-slice",
+					TpuTopology:  "2x4",
+					TpuMultiHost: true,
+					MachineType:  "ct6e-standard-4t",
+				},
+			},
+			wantErrFmt: "CapacityCheckWaitTimeSeconds not supported for queued provisioning mig %v",
+		},
 	}
 	for i, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -6203,6 +6242,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					experiments.CapacityCheckWaitTimeSecondsDefaultValueGpuFlag:          tc.defaultGpuValueOverrideExp,
 					experiments.CapacityCheckWaitTimeSecondsFlexValueMultiHostTpuFlag:    tc.flexTpuValueOverrideExp,
 					experiments.CapacityCheckWaitTimeSecondsNonFlexValueMultiHostTpuFlag: tc.nonFlexTpuValueOverrideExp,
+					experiments.NodeProvisionTimeSingleHostTPU:                           tc.singleHostTpuMaxNodeProvisionTimeExp,
 				})
 			g.optsTracker = optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{}, gkeclient.Cluster{}, experimentsManager)
 

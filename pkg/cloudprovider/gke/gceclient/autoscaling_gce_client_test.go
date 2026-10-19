@@ -219,6 +219,35 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 			wantIgnoreStockouts:             true,
 			wantCapacityCheckTimeoutExpired: false,
 		},
+		{
+			name: "Tpu_nowBeforeScaleUpTimePlusCCWT",
+			provider: fakeSingleMigInfoProvider{
+				tpu:                   true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           &now,
+			},
+			wantIgnoreStockouts:             true,
+			wantCapacityCheckTimeoutExpired: false,
+		},
+		{
+			name: "Tpu_nowAfterScaleUpTimePlusCCWT",
+			provider: fakeSingleMigInfoProvider{
+				tpu:                   true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           ptr.To(now.Add(-ccwt).Add(-time.Minute)),
+			},
+			wantIgnoreStockouts:             true,
+			wantCapacityCheckTimeoutExpired: true,
+		},
+		{
+			name: "Tpu_noCapacityCheckWaitTime",
+			provider: fakeSingleMigInfoProvider{
+				tpu:         true,
+				scaleUpTime: &now,
+			},
+			wantIgnoreStockouts:             true,
+			wantCapacityCheckTimeoutExpired: true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -227,8 +256,8 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 		gceInternalService := newTestAutoscalingInternalGceClientWithTimeout(t, ref.Project, server.URL, &tc.provider, time.Duration(0))
 		gceInternalService.experimentsManager = experiments.NewMockManager(tc.enabledFlags...)
 		gotIgnoreStockouts, gotCapacityCheckTimeoutExpired := gceInternalService.ignoreInstanceCreationStockoutErrors(ref)
-		assert.Equal(t, tc.wantIgnoreStockouts, gotIgnoreStockouts)
-		assert.Equal(t, tc.wantCapacityCheckTimeoutExpired, gotCapacityCheckTimeoutExpired)
+		assert.Equal(t, tc.wantIgnoreStockouts, gotIgnoreStockouts, tc.name)
+		assert.Equal(t, tc.wantCapacityCheckTimeoutExpired, gotCapacityCheckTimeoutExpired, tc.name)
 	}
 }
 
@@ -948,6 +977,100 @@ func TestFetchMigInstances(t *testing.T) {
 						},
 					},
 					NumericId: 4,
+				},
+			},
+		},
+		{
+			name: "tpu_queuedInstancesWithZrpe_withinCapacityCheckWaitTime_returnWithoutStockoutErrors",
+			provider: fakeSingleMigInfoProvider{
+				tpu:                   true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           &now,
+			},
+			lmiResponse: gce_api.InstanceGroupManagersListManagedInstancesResponse{
+				ManagedInstances: []*gce_api.ManagedInstance{
+					{
+						// Queued instance with empty InstanceStatus (e.g. CreateInstances in trickle mode).
+						Id:            1,
+						Name:          "inst1",
+						CurrentAction: "CREATING",
+						LastAttempt: &gce_api.ManagedInstanceLastAttempt{
+							Errors: &gce_api.ManagedInstanceLastAttemptErrors{
+								Errors: []*gce_api.ManagedInstanceLastAttemptErrorsErrors{
+									{
+										Code:    zoneResourcePoolExhaustedWithDetails,
+										Message: "Waiting for resources. Currently there are not enough resources available to fulfill the request.",
+									},
+								},
+							},
+						},
+					},
+					{
+						// Queued instance with PENDING InstanceStatus.
+						Id:             2,
+						Name:           "inst2",
+						CurrentAction:  "CREATING",
+						InstanceStatus: "PENDING",
+						LastAttempt: &gce_api.ManagedInstanceLastAttempt{
+							Errors: &gce_api.ManagedInstanceLastAttemptErrors{
+								Errors: []*gce_api.ManagedInstanceLastAttemptErrorsErrors{
+									{
+										Code:    zoneResourcePoolExhaustedWithDetails,
+										Message: "Waiting for resources. Currently there are not enough resources available to fulfill the request.",
+									},
+								},
+							},
+						},
+					},
+					{
+						// Non-stockout errors are still propagated.
+						Id:            3,
+						Name:          "inst3",
+						CurrentAction: "CREATING",
+						LastAttempt: &gce_api.ManagedInstanceLastAttempt{
+							Errors: &gce_api.ManagedInstanceLastAttemptErrors{
+								Errors: []*gce_api.ManagedInstanceLastAttemptErrorsErrors{
+									{
+										Code: "IP_SPACE_EXHAUSTED",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: []gce.GceInstance{
+				{
+					Instance: cloudprovider.Instance{
+						Id: "gce://myprojid/myzone/inst1",
+						Status: &cloudprovider.InstanceStatus{
+							State: cloudprovider.InstanceCreating,
+						},
+					},
+					NumericId: 1,
+				},
+				{
+					Instance: cloudprovider.Instance{
+						Id: "gce://myprojid/myzone/inst2",
+						Status: &cloudprovider.InstanceStatus{
+							State: cloudprovider.InstanceCreating,
+						},
+					},
+					GCEStatus: "PENDING",
+					NumericId: 2,
+				},
+				{
+					Instance: cloudprovider.Instance{
+						Id: "gce://myprojid/myzone/inst3",
+						Status: &cloudprovider.InstanceStatus{
+							State: cloudprovider.InstanceCreating,
+							ErrorInfo: &cloudprovider.InstanceErrorInfo{
+								ErrorCode:  "IP_SPACE_EXHAUSTED",
+								ErrorClass: cloudprovider.OtherErrorClass,
+							},
+						},
+					},
+					NumericId: 3,
 				},
 			},
 		},

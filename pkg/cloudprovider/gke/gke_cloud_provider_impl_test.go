@@ -2514,6 +2514,25 @@ func TestGkeMigGetOptions(t *testing.T) {
 			},
 		},
 		{
+			name: "tpu_device_mig_max_node_provision_time_based_on_capacity_check_wait_time",
+			mig: &GkeMig{
+				queuedProvisioning: false,
+				spec: &gkeclient.NodePoolSpec{
+					TpuType:      "ct4l-hightpu-4t",
+					TpuMultiHost: false,
+				},
+			},
+			capacityCheckWaitTime: ptr.To(13 * time.Minute),
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             13*time.Minute + maxNodeProvisionTimeOffset,
+				ZeroOrMaxNodeScaling:             false,
+			},
+		},
+		{
 			name: "Tpu Device mig - MaxNodeProvisionTime",
 			mig: &GkeMig{
 				queuedProvisioning: false,
@@ -2522,6 +2541,7 @@ func TestGkeMigGetOptions(t *testing.T) {
 					TpuMultiHost: false,
 				},
 			},
+			capacityCheckWaitTimeErr:     fmt.Errorf("Failed to get ccwt"),
 			maxNodeProvisionTimeOverride: ptr.To(3 * time.Minute),
 			want: &config.NodeGroupAutoscalingOptions{
 				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
