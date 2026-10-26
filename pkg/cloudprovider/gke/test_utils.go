@@ -1477,6 +1477,12 @@ func (m *GkeCloudProviderMock) GetEmulatedClusterVersion() string {
 	return args.String(0)
 }
 
+// GetTargetNodeVersion is a mocked method.
+func (m *GkeCloudProviderMock) GetTargetNodeVersion() string {
+	args := m.Called()
+	return args.String(0)
+}
+
 // GetAllZones returns all zones within a region that cluster is running in.
 func (m *GkeCloudProviderMock) GetAllZones() ([]string, error) {
 	args := m.Called()

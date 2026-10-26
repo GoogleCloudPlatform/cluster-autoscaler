@@ -92,7 +92,7 @@ func TestShouldBlockScaling(t *testing.T) {
 		},
 	} {
 		t.Run(tn, func(t *testing.T) {
-			gotShouldBlockScaleUp := shouldBlockScalingUp(tc.mig, tc.clusterVersion, "")
+			gotShouldBlockScaleUp := shouldBlockScalingUp(tc.mig, tc.clusterVersion, "", "")
 			if gotShouldBlockScaleUp != tc.wantShouldBlockScaleUp {
 				t.Errorf("shouldBlockScaleUp: want %v, got %v", tc.wantShouldBlockScaleUp, gotShouldBlockScaleUp)
 			}
@@ -104,6 +104,7 @@ type mockCloudProvider struct {
 	migs                   []*gke.GkeMig
 	clusterVersion         string
 	emulatedClusterVersion string
+	targetNodeVersion      string
 }
 
 func (p *mockCloudProvider) GetGkeMigs() []*gke.GkeMig {
@@ -118,25 +119,32 @@ func (p *mockCloudProvider) GetEmulatedClusterVersion() string {
 	return p.emulatedClusterVersion
 }
 
+func (p *mockCloudProvider) GetTargetNodeVersion() string {
+	return p.targetNodeVersion
+}
+
 func TestBlockedMigs(t *testing.T) {
 	var (
 		version1 = "1.24.0-gke.1000"
 		version2 = "1.24.1-gke.1000"
 
-		badConfiguredMig    = gke.NewTestGkeMigBuilder().SetGceRefName("badConfigured").Build()
-		nonRealEdpMig       = gke.NewTestGkeMigBuilder().SetGceRefName("nonEdpMig").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).Build()
-		nonEdpMig           = gke.NewTestGkeMigBuilder().SetGceRefName("nonEdpMig").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetExist(true).Build()
-		lowVersionEDPMig1   = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
-		lowVersionEDPMig2   = gke.NewTestGkeMigBuilder().SetGceRefName("mig-2").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
-		highVersionEDPMig1  = gke.NewTestGkeMigBuilder().SetGceRefName("mig-high-1").SetNodeConfig(&gke.NodeConfig{Version: version2}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
-		highVersionEDPMig2  = gke.NewTestGkeMigBuilder().SetGceRefName("mig-high-2").SetNodeConfig(&gke.NodeConfig{Version: version2}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
-		emulatedMinorEDPMig = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-34").SetNodeConfig(&gke.NodeConfig{Version: "1.34.9-gke.1655001"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
-		belowEmulatedEDPMig = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-33").SetNodeConfig(&gke.NodeConfig{Version: "1.33.9-gke.1000000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		badConfiguredMig              = gke.NewTestGkeMigBuilder().SetGceRefName("badConfigured").Build()
+		nonRealEdpMig                 = gke.NewTestGkeMigBuilder().SetGceRefName("nonEdpMig").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).Build()
+		nonEdpMig                     = gke.NewTestGkeMigBuilder().SetGceRefName("nonEdpMig").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetExist(true).Build()
+		lowVersionEDPMig1             = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		lowVersionEDPMig2             = gke.NewTestGkeMigBuilder().SetGceRefName("mig-2").SetNodeConfig(&gke.NodeConfig{Version: version1}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		highVersionEDPMig1            = gke.NewTestGkeMigBuilder().SetGceRefName("mig-high-1").SetNodeConfig(&gke.NodeConfig{Version: version2}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		highVersionEDPMig2            = gke.NewTestGkeMigBuilder().SetGceRefName("mig-high-2").SetNodeConfig(&gke.NodeConfig{Version: version2}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		emulatedMinorEDPMig           = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-34").SetNodeConfig(&gke.NodeConfig{Version: "1.34.9-gke.1655001"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		emulatedMinorLowerPatchEDPMig = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-34-low").SetNodeConfig(&gke.NodeConfig{Version: "1.34.8-gke.1000000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		belowEmulatedEDPMig           = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-33").SetNodeConfig(&gke.NodeConfig{Version: "1.33.9-gke.1000000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
+		aboveTargetEDPMig             = gke.NewTestGkeMigBuilder().SetGceRefName("mig-1-35").SetNodeConfig(&gke.NodeConfig{Version: "1.35.6-gke.1250000"}).SetSpec(&gkeclient.NodePoolSpec{ExtendedDurationPods: "1"}).SetExist(true).Build()
 	)
 	for tn, tc := range map[string]struct {
 		migs                   []*gke.GkeMig
 		clusterVersion         string
 		emulatedClusterVersion string
+		targetNodeVersion      string
 		wantBlockedMigs        scaleblocking.BlockedMigs
 	}{
 		"no MIGs -> no blocked MIGs": {
@@ -218,9 +226,62 @@ func TestBlockedMigs(t *testing.T) {
 				},
 			},
 		},
+		"target node version set: edp mig at target node version is not blocked": {
+			migs:              []*gke.GkeMig{emulatedMinorEDPMig},
+			clusterVersion:    "1.35.6-gke.1250000",
+			targetNodeVersion: "1.34.9-gke.1655001",
+			wantBlockedMigs:   scaleblocking.BlockedMigs{},
+		},
+		"target node version set: edp mig below target node version is blocked": {
+			migs:              []*gke.GkeMig{emulatedMinorEDPMig, belowEmulatedEDPMig},
+			clusterVersion:    "1.35.6-gke.1250000",
+			targetNodeVersion: "1.34.9-gke.1655001",
+			wantBlockedMigs: scaleblocking.BlockedMigs{
+				NoScaleUpMigs: map[string]scaleblocking.BlockedMigReasonSet{
+					belowEmulatedEDPMig.Id(): {BlockedMigEDPUpgrade: true},
+				},
+			},
+		},
+		"target node version set: edp mig above target node version is blocked": {
+			migs:              []*gke.GkeMig{emulatedMinorEDPMig, aboveTargetEDPMig},
+			clusterVersion:    "1.35.6-gke.1250000",
+			targetNodeVersion: "1.34.9-gke.1655001",
+			wantBlockedMigs: scaleblocking.BlockedMigs{
+				NoScaleUpMigs: map[string]scaleblocking.BlockedMigReasonSet{
+					aboveTargetEDPMig.Id(): {BlockedMigEDPUpgrade: true},
+				},
+			},
+		},
+		"target node version and emulated version set: edp mig at target below emulated is not blocked, mig above target is blocked": {
+			migs:                   []*gke.GkeMig{emulatedMinorEDPMig, belowEmulatedEDPMig},
+			clusterVersion:         "1.35.6-gke.1250000",
+			emulatedClusterVersion: "1.34",
+			targetNodeVersion:      "1.33.9-gke.1000000",
+			wantBlockedMigs: scaleblocking.BlockedMigs{
+				NoScaleUpMigs: map[string]scaleblocking.BlockedMigReasonSet{
+					emulatedMinorEDPMig.Id(): {BlockedMigEDPUpgrade: true},
+				},
+			},
+		},
+		"target node version and emulated version set: edp mig at emulated minor below target patch is blocked": {
+			migs:                   []*gke.GkeMig{emulatedMinorEDPMig, emulatedMinorLowerPatchEDPMig},
+			clusterVersion:         "1.35.6-gke.1250000",
+			emulatedClusterVersion: "1.34",
+			targetNodeVersion:      "1.34.9-gke.1655001",
+			wantBlockedMigs: scaleblocking.BlockedMigs{
+				NoScaleUpMigs: map[string]scaleblocking.BlockedMigReasonSet{
+					emulatedMinorLowerPatchEDPMig.Id(): {BlockedMigEDPUpgrade: true},
+				},
+			},
+		},
 	} {
 		t.Run(tn, func(t *testing.T) {
-			provider := &mockCloudProvider{migs: tc.migs, clusterVersion: tc.clusterVersion, emulatedClusterVersion: tc.emulatedClusterVersion}
+			provider := &mockCloudProvider{
+				migs:                   tc.migs,
+				clusterVersion:         tc.clusterVersion,
+				emulatedClusterVersion: tc.emulatedClusterVersion,
+				targetNodeVersion:      tc.targetNodeVersion,
+			}
 			source := NewBlockedMigsSource(provider)
 			gotBlockedMigs := source.BlockedMigs()
 			if diff := cmp.Diff(tc.wantBlockedMigs, gotBlockedMigs, cmpopts.EquateEmpty()); diff != "" {

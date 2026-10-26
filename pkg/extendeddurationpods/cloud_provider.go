@@ -24,14 +24,31 @@ import (
 type CloudProvider interface {
 	GetClusterVersion() string
 	GetEmulatedClusterVersion() string
+	GetTargetNodeVersion() string
 	GetGkeMigs() []*gke.GkeMig
 }
 
-// isOlderThanTargetVersion returns whether nodeVersion is older than the version EDP nodes are expected to run.
-// During phase 1 of a rollback-safe control plane upgrade, the control plane emulates the previous minor version
-// and new nodes are still created at that minor, so only nodes below the emulated minor version are outdated.
-// Otherwise, nodes below the cluster version are outdated.
-func isOlderThanTargetVersion(nodeVersion version.Version, clusterVersion, emulatedClusterVersion string) (bool, error) {
+// needsVersionChange returns whether a node or MIG running nodeVersion needs a
+// version change to match the expected EDP node version.
+// When targetNodeVersion is set, it takes precedence over
+// emulatedClusterVersion and clusterVersion: Cluster Server creates new node
+// pools at targetNodeVersion (and enforces targetNodeVersion minor <= emulated
+// minor), while GKE reconciles existing node pools to targetNodeVersion in both
+// directions (upgrades and downgrades).
+// During phase 1 of a rollback-safe control plane upgrade without
+// targetNodeVersion, the control plane emulates the previous minor version and
+// new nodes are created at that minor, so only versions below the emulated
+// minor need a change.
+// Otherwise, only versions below clusterVersion need a change.
+func needsVersionChange(nodeVersion version.Version, clusterVersion, emulatedClusterVersion, targetNodeVersion string) (bool, error) {
+	if targetNodeVersion != "" {
+		tVersion, err := version.FromString(targetNodeVersion)
+		if err != nil {
+			return false, err
+		}
+		// GKE reconciles node pools to the TNV in both directions.
+		return nodeVersion != tVersion, nil
+	}
 	if emulatedClusterVersion != "" {
 		emulatedVersion, err := version.MinorVersionFromString(emulatedClusterVersion)
 		if err != nil {
