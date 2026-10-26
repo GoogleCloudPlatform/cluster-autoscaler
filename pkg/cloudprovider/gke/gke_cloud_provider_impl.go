@@ -926,6 +926,11 @@ func (p *gkeCloudProviderImpl) GetEmulatedClusterVersion() string {
 	return p.gkeManager.GetEmulatedClusterVersion()
 }
 
+// GetTargetNodeVersion returns the target node version of the GKE cluster, or an empty string if not set.
+func (p *gkeCloudProviderImpl) GetTargetNodeVersion() string {
+	return p.gkeManager.GetTargetNodeVersion()
+}
+
 // NodePoolSpecForNode returns the node pool spec for a particular node, regardless whether
 // the node pool is autoscaled or not.
 func (p *gkeCloudProviderImpl) NodePoolSpecForNode(node *apiv1.Node) (*gkeclient.NodePoolSpec, error) {

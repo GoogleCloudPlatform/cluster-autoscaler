@@ -46,7 +46,7 @@ func (b BlockedMigsSource) BlockedMigs() scaleblocking.BlockedMigs {
 		NoScaleDownMigs: map[string]scaleblocking.BlockedMigReasonSet{},
 	}
 	for _, mig := range b.cloudProvider.GetGkeMigs() {
-		shouldBlockScaleUp := shouldBlockScalingUp(mig, b.cloudProvider.GetClusterVersion(), b.cloudProvider.GetEmulatedClusterVersion())
+		shouldBlockScaleUp := shouldBlockScalingUp(mig, b.cloudProvider.GetClusterVersion(), b.cloudProvider.GetEmulatedClusterVersion(), b.cloudProvider.GetTargetNodeVersion())
 		if shouldBlockScaleUp {
 			result.NoScaleUpMigs[mig.Id()] = scaleblocking.BlockedMigReasonSet{BlockedMigEDPUpgrade: true}
 		}
@@ -56,7 +56,7 @@ func (b BlockedMigsSource) BlockedMigs() scaleblocking.BlockedMigs {
 
 // shouldBlockScalingUp returns whether a given MIG should have scaling blocked because of an ongoing EDP upgrade
 // we should block scale up of mig which are yet to upgrade.
-func shouldBlockScalingUp(mig *gke.GkeMig, clusterVersion, emulatedClusterVersion string) (shouldBlockScaleUp bool) {
+func shouldBlockScalingUp(mig *gke.GkeMig, clusterVersion, emulatedClusterVersion, targetNodeVersion string) (shouldBlockScaleUp bool) {
 	if mig == nil || mig.GetNodeConfig() == nil || mig.Spec() == nil || !mig.Exist(context.TODO()) {
 		return false
 	}
@@ -68,12 +68,12 @@ func shouldBlockScalingUp(mig *gke.GkeMig, clusterVersion, emulatedClusterVersio
 		klog.Warningf("Unable to parse mig version: %s, %q", mig.GetNodeConfig().Version, err)
 		return false
 	}
-	isOlder, err := isOlderThanTargetVersion(migVersion, clusterVersion, emulatedClusterVersion)
+	needsChange, err := needsVersionChange(migVersion, clusterVersion, emulatedClusterVersion, targetNodeVersion)
 	if err != nil {
 		klog.Warningf("Unable to parse target cluster version: %q", err)
 		return false
 	}
-	return isOlder
+	return needsChange
 }
 
 // CleanUp is a no-op.

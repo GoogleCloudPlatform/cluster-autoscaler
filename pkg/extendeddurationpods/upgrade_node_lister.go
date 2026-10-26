@@ -35,7 +35,7 @@ func UpgradeEligibleEdpNodes(ctx *context.AutoscalingContext) []*framework.NodeI
 		return nodeList
 	}
 	for _, node := range allNodes {
-		if IsNodeEligibleForUpgrade(node, provider.GetClusterVersion(), provider.GetEmulatedClusterVersion()) {
+		if IsNodeEligibleForUpgrade(node, provider.GetClusterVersion(), provider.GetEmulatedClusterVersion(), provider.GetTargetNodeVersion()) {
 			nodeList = append(nodeList, node)
 		}
 	}
@@ -43,7 +43,7 @@ func UpgradeEligibleEdpNodes(ctx *context.AutoscalingContext) []*framework.NodeI
 }
 
 // IsNodeEligibleForUpgrade returns the eligibility of a node for an EDP upgrade criteria
-func IsNodeEligibleForUpgrade(node *framework.NodeInfo, clusterVersion, emulatedClusterVersion string) bool {
+func IsNodeEligibleForUpgrade(node *framework.NodeInfo, clusterVersion, emulatedClusterVersion, targetNodeVersion string) bool {
 	if node.Node() == nil {
 		return false
 	}
@@ -58,10 +58,10 @@ func IsNodeEligibleForUpgrade(node *framework.NodeInfo, clusterVersion, emulated
 		klog.Warningf("Unable to parse node version: %s, %q", node.Node().Status.NodeInfo.KubeletVersion, err)
 		return false
 	}
-	isOlder, err := isOlderThanTargetVersion(nodeVersion, clusterVersion, emulatedClusterVersion)
+	needsChange, err := needsVersionChange(nodeVersion, clusterVersion, emulatedClusterVersion, targetNodeVersion)
 	if err != nil {
 		klog.Warningf("Unable to parse target cluster version: %q", err)
 		return false
 	}
-	return isOlder
+	return needsChange
 }

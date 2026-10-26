@@ -42,12 +42,21 @@ func TestEligibleNodes(t *testing.T) {
 	n4 := setVersion(test.BuildTestNode("node4", 100, 0), "1.24.1")
 	n5 := setVersion(setLabel(test.BuildTestNode("node5", 100, 0), labels.ExtendedDurationPodsLabel), "1.34.9-gke.1655001")
 	n6 := setVersion(setLabel(test.BuildTestNode("node6", 100, 0), labels.ExtendedDurationPodsLabel), "1.33.9-gke.1000000")
+	aboveTargetNode := setVersion(
+		setLabel(test.BuildTestNode("node7", 100, 0), labels.ExtendedDurationPodsLabel),
+		"1.35.6-gke.1250000",
+	)
+	emulatedMinorLowerPatchNode := setVersion(
+		setLabel(test.BuildTestNode("node8", 100, 0), labels.ExtendedDurationPodsLabel),
+		"1.34.8-gke.1000000",
+	)
 
 	testCases := map[string]struct {
 		nodes                  []*v1.Node
 		cloudProviderNil       bool
 		clusterVersion         string
 		emulatedClusterVersion string
+		targetNodeVersion      string
 		expected               int
 	}{
 		"nil cloud provider": {
@@ -86,6 +95,45 @@ func TestEligibleNodes(t *testing.T) {
 			clusterVersion:         "1.35.6-gke.1250000",
 			emulatedClusterVersion: "1.34",
 		},
+		"target node version set: node at target node version is not eligible": {
+			nodes:             []*v1.Node{n5},
+			expected:          0,
+			clusterVersion:    "1.35.6-gke.1250000",
+			targetNodeVersion: "1.34.9-gke.1655001",
+		},
+		"target node version set: node below target node version is eligible": {
+			nodes:             []*v1.Node{n5, n6},
+			expected:          1,
+			clusterVersion:    "1.35.6-gke.1250000",
+			targetNodeVersion: "1.34.9-gke.1655001",
+		},
+		"target node version set: node above target node version is eligible": {
+			nodes:             []*v1.Node{n5, aboveTargetNode},
+			expected:          1,
+			clusterVersion:    "1.35.6-gke.1250000",
+			targetNodeVersion: "1.34.9-gke.1655001",
+		},
+		"target node version and emulated version set: node at target below emulated minor is not eligible": {
+			nodes:                  []*v1.Node{n6},
+			expected:               0,
+			clusterVersion:         "1.35.6-gke.1250000",
+			emulatedClusterVersion: "1.34",
+			targetNodeVersion:      "1.33.9-gke.1000000",
+		},
+		"target node version and emulated version set: node at emulated minor above target is eligible": {
+			nodes:                  []*v1.Node{n5, n6},
+			expected:               1,
+			clusterVersion:         "1.35.6-gke.1250000",
+			emulatedClusterVersion: "1.34",
+			targetNodeVersion:      "1.33.9-gke.1000000",
+		},
+		"target node version and emulated version set: node at emulated minor below target patch is eligible": {
+			nodes:                  []*v1.Node{n5, emulatedMinorLowerPatchNode},
+			expected:               1,
+			clusterVersion:         "1.35.6-gke.1250000",
+			emulatedClusterVersion: "1.34",
+			targetNodeVersion:      "1.34.9-gke.1655001",
+		},
 	}
 
 	for tn, tc := range testCases {
@@ -104,13 +152,14 @@ func TestEligibleNodes(t *testing.T) {
 			if !tc.cloudProviderNil {
 				cp.On("GetClusterVersion").Return(tc.clusterVersion)
 				cp.On("GetEmulatedClusterVersion").Return(tc.emulatedClusterVersion)
+				cp.On("GetTargetNodeVersion").Return(tc.targetNodeVersion)
 			}
 			if tc.nodes != nil {
 				err := snapshot.SetClusterState(context.TODO(), tc.nodes, nil, drasnapshot.NewEmptySnapshot(), csisnapshot.NewEmptySnapshot())
 				assert.NoError(t, err)
 			}
 			actual := UpgradeEligibleEdpNodes(ctx)
-			assert.Equal(t, len(actual), tc.expected)
+			assert.Equal(t, tc.expected, len(actual))
 		})
 	}
 }
@@ -178,7 +227,7 @@ func TestIsNodeEligibleForUpgrade(t *testing.T) {
 				setVersion(tc.node, tc.kubeletVersion)
 				nodeInfo.SetNode(tc.node)
 			}
-			isEligible := IsNodeEligibleForUpgrade(nodeInfo, tc.clusterVersion, "")
+			isEligible := IsNodeEligibleForUpgrade(nodeInfo, tc.clusterVersion, "", "")
 			assert.Equal(t, tc.expected, isEligible)
 		})
 	}
