@@ -118,3 +118,30 @@ var (
 		labels.Tpu8iValue:             TPU8I,
 	}
 )
+
+// onboardDeprecatedTPU returns the hard-coded configuration of the named TPU type.
+func onboardDeprecatedTPU(name string) *TPU {
+	_, napSupported := napSupportedTpuTypes[name]
+	return &TPU{
+		name:            name,
+		isNAPSupported:  napSupported,
+		maxChipsPerNode: maxTpuCount[name],
+	}
+}
+
+// backfillDeprecatedTPUSpecs sets the TPU spec of the family's machine types from the hard-coded
+// TPU config.
+//
+// It is a no-op for non-TPU families and for machine types without a hard-coded TPU count.
+func backfillDeprecatedTPUSpecs(family *MachineFamily) {
+	if family.supportedTPU == nil {
+		return
+	}
+	for _, machineTypes := range []map[string]MachineType{family.autoprovisionedMachineTypes, family.otherMachineTypes} {
+		for name, mt := range machineTypes {
+			if count, found := fixedTpuCount[name]; found {
+				machineTypes[name] = mt.withTPU(family.supportedTPU.name, count, singleHostTopologyMap[name])
+			}
+		}
+	}
+}

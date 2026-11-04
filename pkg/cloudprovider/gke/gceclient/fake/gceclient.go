@@ -171,10 +171,7 @@ func (g *GceClient) withMachineTypes(names ...string) *GceClient {
 						GuestAcceleratorCount: int64(mtInfo.FixedGpuCount()),
 					}}
 				} else {
-					tpuType, tpuCount, err := mtInfo.TpuConfig()
-					if err != nil {
-						g.t.Fatalf("Failed to get TPU config for machine type %q: %v", name, err)
-					}
+					tpuType, tpuCount := mtInfo.TpuConfig()
 					if tpuType != "" && tpuCount > 0 {
 						mt.Accelerators = []*gcev1.MachineTypeAccelerators{{
 							GuestAcceleratorType:  tpuType,

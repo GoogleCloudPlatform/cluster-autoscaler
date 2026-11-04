@@ -50,10 +50,7 @@ func buildInstanceTemplateFromRequest(project, templateName string, np *gkeapibe
 	}
 
 	// Resolve accelerators early to use in labels and env vars
-	accelerators, err := buildAccelerators(config)
-	if err != nil {
-		return nil, err
-	}
+	accelerators := buildAccelerators(config)
 
 	machineType := config.MachineType
 	diskSize := config.DiskSizeGb
@@ -209,7 +206,7 @@ func buildKubeLabels(np *gkeapibeta.NodePool, accelerators []*gcev1.AcceleratorC
 	return kubeLabels
 }
 
-func buildAccelerators(config *gkeapibeta.NodeConfig) ([]*gcev1.AcceleratorConfig, error) {
+func buildAccelerators(config *gkeapibeta.NodeConfig) []*gcev1.AcceleratorConfig {
 	accelerators := make([]*gcev1.AcceleratorConfig, 0)
 	for _, acc := range config.Accelerators {
 		accelerators = append(accelerators, &gcev1.AcceleratorConfig{
@@ -226,10 +223,7 @@ func buildAccelerators(config *gkeapibeta.NodeConfig) ([]*gcev1.AcceleratorConfi
 					AcceleratorCount: int64(mtInfo.FixedGpuCount()),
 				})
 			} else {
-				tpuType, tpuCount, err := mtInfo.TpuConfig()
-				if err != nil {
-					return nil, err
-				}
+				tpuType, tpuCount := mtInfo.TpuConfig()
 				if tpuType != "" && tpuCount > 0 {
 					accelerators = append(accelerators, &gcev1.AcceleratorConfig{
 						AcceleratorType:  tpuType,
@@ -239,7 +233,7 @@ func buildAccelerators(config *gkeapibeta.NodeConfig) ([]*gcev1.AcceleratorConfi
 			}
 		}
 	}
-	return accelerators, nil
+	return accelerators
 }
 
 func toKubeLabelString(labels map[string]string) string {

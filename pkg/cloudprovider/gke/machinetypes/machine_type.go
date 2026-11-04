@@ -15,7 +15,6 @@
 package machinetypes
 
 import (
-	"fmt"
 	"math"
 	"sort"
 
@@ -30,6 +29,14 @@ import (
 type GpuSpec struct {
 	gpu           Gpu
 	fixedGpuCount PhysicalGpuCount
+}
+
+// tpuSpec defines the TPU chips attached to every instance of a machine type.
+type tpuSpec struct {
+	tpuType        string
+	fixedChipCount int64
+	// singleHostTopology is empty if the machine type doesn't support a single-host topology.
+	singleHostTopology string
 }
 
 // MachinePriceInfo defines machine specific pricing information which differs
@@ -57,6 +64,7 @@ type MachineType struct {
 
 	// Overrides specific to this machine type.
 	gpuOverridden           *GpuSpec
+	tpu                     *tpuSpec
 	cpuPlatformRequirements *CpuPlatformRequirements
 	priceInfo               *MachinePriceInfo
 	ephemeralLocalSsdCfg    *ephemeralLocalSsdConfig
@@ -102,6 +110,16 @@ func (t MachineType) withGpuOverride(gpu Gpu, fixedGpuCount PhysicalGpuCount) Ma
 	t.gpuOverridden = &GpuSpec{
 		gpu:           gpu,
 		fixedGpuCount: fixedGpuCount,
+	}
+	return t
+}
+
+// withTPU returns a new object with the given TPU chips attached to the machine type.
+func (t MachineType) withTPU(tpuType string, fixedChipCount int64, singleHostTopology string) MachineType {
+	t.tpu = &tpuSpec{
+		tpuType:            tpuType,
+		fixedChipCount:     fixedChipCount,
+		singleHostTopology: singleHostTopology,
 	}
 	return t
 }
@@ -203,18 +221,13 @@ func (t MachineType) HasFixedGPU() bool {
 	return found
 }
 
-// TpuConfig returns TPU type and fixed TPU count if the machine type supports TPU.
-func (t MachineType) TpuConfig() (string, int64, error) {
-	if t.family == nil || len(t.family.supportedTpuTypes) == 0 {
-		return "", 0, nil
+// TpuConfig returns the TPU type and the number of TPU chips attached to every instance of the
+// machine type, or "" and 0 if the machine type has no TPUs.
+func (t MachineType) TpuConfig() (string, int64) {
+	if t.tpu == nil {
+		return "", 0
 	}
-	if len(t.family.supportedTpuTypes) > 1 {
-		return "", 0, fmt.Errorf("machine family %q supports multiple TPU types; TPU configuration may need refactoring", t.family.name)
-	}
-	for tpuType := range t.family.supportedTpuTypes {
-		return tpuType, fixedTpuCount[t.Name], nil
-	}
-	return "", 0, nil
+	return t.tpu.tpuType, t.tpu.fixedChipCount
 }
 
 // GpuType returns gpu type if the machine type has fixed GPU configuration.

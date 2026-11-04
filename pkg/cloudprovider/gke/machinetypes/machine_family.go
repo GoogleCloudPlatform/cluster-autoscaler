@@ -112,8 +112,9 @@ type MachineFamily struct {
 	supportedCpuPlatforms CpuPlatformRequirements
 	// supportedGpuTypes contains GPU types supported by all autoprovisioned machine types from the family.
 	supportedGpuTypes map[string]Gpu
-	// supportedTpuTypes contains TPU types supported by all autoprovisioned machine types from the family.
-	supportedTpuTypes map[string]bool
+	// supportedTPU is the TPU type supported by all autoprovisioned machine types from the family,
+	// or nil if the family does not support TPUs.
+	supportedTPU *TPU
 	// supportCompactPlacement defines if the machine family supports compact placement
 	supportCompactPlacement bool
 	// maxCompactPlacementNodes defines the maximum number of nodes in node pool for compact placement
@@ -263,7 +264,7 @@ func (f MachineFamily) IsTpuTypeSupported(tpuType string) bool {
 
 // IsTpuSupported returns whether machine family supports TPU.
 func (f MachineFamily) IsTpuSupported() bool {
-	return len(f.supportedTpuTypes) > 0
+	return f.supportedTPU != nil
 }
 
 // IsCompactPlacementSupported returns whether the given machine family supports compact placement
@@ -487,8 +488,10 @@ func (f MachineFamily) supportedMachineTypes(machineTypes map[string]MachineType
 			}
 		}
 
-		if constraints.TpuType != "" && !f.supportedTpuTypes[constraints.TpuType] {
-			continue
+		if constraints.TpuType != "" {
+			if f.supportedTPU == nil || f.supportedTPU.name != constraints.TpuType {
+				continue
+			}
 		}
 
 		if constraints.DiskType != "" {
