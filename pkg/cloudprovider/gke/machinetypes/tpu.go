@@ -20,6 +20,15 @@ import (
 	"strings"
 )
 
+// TPU describes a TPU type supported by a machine family.
+type TPU struct {
+	name string
+	// isNAPSupported defines if the TPU is supported by NAP.
+	isNAPSupported bool
+	// maxChipsPerNode is the largest number of chips attached to a single machine of the family.
+	maxChipsPerNode int64
+}
+
 func parseTopologyString(topology string) ([]int, error) {
 	splitted := strings.Split(topology, "x")
 	dimensionValues := make([]int, 0, len(splitted))

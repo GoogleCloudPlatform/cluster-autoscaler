@@ -17,6 +17,7 @@ package machinetypes
 import (
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -113,5 +114,23 @@ func TestGetTpuCountForMachineType_unsupported(t *testing.T) {
 			_, err := mcp.GetTpuCountForMachineType(mt.Name)
 			assert.Error(t, err)
 		}
+	}
+}
+
+func TestRegisteredTPUFamiliesMatchDeprecatedTPUConfig(t *testing.T) {
+	for tpuType, family := range machineFamilyForTpuType {
+		t.Run(tpuType, func(t *testing.T) {
+			_, wantNAPSupported := napSupportedTpuTypes[tpuType]
+			wantTPU := &TPU{name: tpuType, isNAPSupported: wantNAPSupported, maxChipsPerNode: maxTpuCount[tpuType]}
+			if diff := cmp.Diff(wantTPU, family.supportedTPU, cmp.AllowUnexported(TPU{})); diff != "" {
+				t.Errorf("supportedTPU of %q mismatch (-want +got):\n%s", family.Name(), diff)
+			}
+			for name, mt := range family.AllMachineTypes(NoConstraints) {
+				wantSpec := &tpuSpec{tpuType: tpuType, fixedChipCount: fixedTpuCount[name], singleHostTopology: singleHostTopologyMap[name]}
+				if diff := cmp.Diff(wantSpec, mt.tpu, cmp.AllowUnexported(tpuSpec{})); diff != "" {
+					t.Errorf("TPU spec of %q mismatch (-want +got):\n%s", name, diff)
+				}
+			}
+		})
 	}
 }

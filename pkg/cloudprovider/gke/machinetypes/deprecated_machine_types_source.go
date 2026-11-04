@@ -30,6 +30,7 @@ func RegisterMachineFamily(family MachineFamily) MachineFamily {
 	if machineFamiliesByName == nil {
 		machineFamiliesByName = map[string]MachineFamily{}
 	}
+	backfillDeprecatedTPUSpecs(&family)
 	// This is an ugly hack to allow MachineType's methods to access default values used by the family.
 	backfillMachineFamilyInMachineTypes(&family)
 	family.precomputeAllMachineTypes()

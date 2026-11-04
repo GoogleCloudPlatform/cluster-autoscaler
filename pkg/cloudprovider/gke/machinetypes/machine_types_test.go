@@ -778,7 +778,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 		"TPU type constraint is taken into account - compatible": {
 			family: MachineFamily{
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: AnyPlatform, TpuType: "tpu-type-1"},
 			expected:    true,
@@ -786,7 +786,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 		"TPU type constraint is taken into account - not compatible": {
 			family: MachineFamily{
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: AnyPlatform, TpuType: "tpu-type-2"},
 			expected:    false,
@@ -820,7 +820,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 			family: MachineFamily{
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: IntelSkylake, TpuType: "tpu-type-1"},
 			expected:    true,
@@ -838,7 +838,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 			family: MachineFamily{
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: IntelIceLake, TpuType: "tpu-type-2"},
 			expected:    false,
@@ -865,7 +865,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 			family: MachineFamily{
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: IntelIceLake, TpuType: "tpu-type-1"},
 			expected:    false,
@@ -874,7 +874,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 			family: MachineFamily{
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: IntelSkylake, TpuType: "tpu-type-2"},
 			expected:    false,
@@ -884,7 +884,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
 				supportedGpuTypes:           onboardSupportedGpus(gpuType1),
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: AnyPlatform, GpuType: "gpu-type-1", TpuType: "tpu-type-2"},
 			expected:    false,
@@ -894,7 +894,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
 				supportedGpuTypes:           onboardSupportedGpus(gpuType1),
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: AnyPlatform, GpuType: "gpu-type-2", TpuType: "tpu-type-1"},
 			expected:    false,
@@ -904,7 +904,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
 				supportedGpuTypes:           onboardSupportedGpus(gpuType1),
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: IntelSkylake, GpuType: "gpu-type-1", TpuType: "tpu-type-1"},
 			expected:    true,
@@ -914,7 +914,7 @@ func TestAreConstraintsSupported(t *testing.T) {
 				autoprovisionedMachineTypes: onboardMachineType(NewMachineTypeInfo("machine-type-1", 0, 0)),
 				supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelBroadwell, upperBound: IntelCascadeLake},
 				supportedGpuTypes:           onboardSupportedGpus(gpuType1),
-				supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+				supportedTPU:                &TPU{name: "tpu-type-1"},
 			},
 			constraints: Constraints{CpuPlatform: IntelIceLake, GpuType: "gpu-type-2", TpuType: "tpu-type-2"},
 			expected:    false,
@@ -950,7 +950,7 @@ func TestAllMachineTypes(t *testing.T) {
 		autoprovisionedMachineTypes: onboardMachineType(t1, t2, t3, t4, t5, t6, t7),
 		supportedCpuPlatforms:       CpuPlatformRequirements{lowerBound: IntelIvyBridge, upperBound: IntelSkylake},
 		supportedGpuTypes:           onboardSupportedGpus(gpuType1, gpuType2),
-		supportedTpuTypes:           map[string]bool{"tpu-type-1": true},
+		supportedTPU:                &TPU{name: "tpu-type-1"},
 	}
 	testFamily.precomputeAllMachineTypes()
 
@@ -3267,6 +3267,48 @@ func TestH4DMegamemMachineTypes(t *testing.T) {
 				assert.Equal(t, tc.wantEphemeralSsd, ssdCount)
 			} else {
 				assert.False(t, found)
+			}
+		})
+	}
+}
+
+func TestTpuConfig(t *testing.T) {
+	tpuFamily := &MachineFamily{
+		name:         "tpu-family",
+		supportedTPU: &TPU{name: "tpu-type-1"},
+	}
+	for _, tc := range []struct {
+		name        string
+		machineType MachineType
+		family      *MachineFamily
+		wantType    string
+		wantCount   int64
+	}{
+		{
+			name:        "returns_tpu_spec",
+			machineType: NewMachineTypeInfo("tpu-4t", 8, 16).withTPU("tpu-type-1", 4, "2x2"),
+			family:      tpuFamily,
+			wantType:    "tpu-type-1",
+			wantCount:   4,
+		},
+		{
+			name:        "no_fallback_to_family_tpu_type",
+			machineType: NewMachineTypeInfo("tpu-custom", 8, 16),
+			family:      tpuFamily,
+		},
+		{
+			name:        "no_tpu",
+			machineType: NewMachineTypeInfo("cpu-8", 8, 16),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt := tc.machineType
+			mt.family = tc.family
+
+			gotType, gotCount := mt.TpuConfig()
+
+			if gotType != tc.wantType || gotCount != tc.wantCount {
+				t.Errorf("TpuConfig() of %q = (%q, %d), want (%q, %d)", tc.machineType.Name, gotType, gotCount, tc.wantType, tc.wantCount)
 			}
 		})
 	}

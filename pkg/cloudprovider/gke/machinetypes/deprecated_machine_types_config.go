@@ -1400,9 +1400,7 @@ var (
 		autoprovisionedMachineTypes: onboardMachineType(
 			NewMachineTypeInfo("ct3-hightpu-4t", 96, 340).withInstancePriceOverride(4.8),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV3DeviceValue: true,
-		},
+		supportedTPU:          onboardDeprecatedTPU(labels.TpuV3DeviceValue),
 		supportedCpuPlatforms: noPlatformSupported,
 		supportedBootDiskTypes: map[string]bool{
 			DiskTypeStandard: true,
@@ -1429,9 +1427,7 @@ var (
 		autoprovisionedMachineTypes: onboardMachineType(
 			NewMachineTypeInfo("ct3p-hightpu-4t", 48, 340).withInstancePriceOverride(4.8),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV3SliceValue: true,
-		},
+		supportedTPU:          onboardDeprecatedTPU(labels.TpuV3SliceValue),
 		supportedCpuPlatforms: noPlatformSupported,
 		supportedBootDiskTypes: map[string]bool{
 			DiskTypeStandard: true,
@@ -1469,9 +1465,7 @@ var (
 			NewMachineTypeInfo("ct4l-hightpu-4t", 48, 340).
 				withInstancePriceOverride(12.88),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV4LiteDeviceValue: true,
-		},
+		supportedTPU:          onboardDeprecatedTPU(labels.TpuV4LiteDeviceValue),
 		supportedCpuPlatforms: noPlatformSupported,
 		supportedBootDiskTypes: map[string]bool{
 			DiskTypeStandard:          true,
@@ -1505,9 +1499,7 @@ var (
 			NewMachineTypeInfo("ct4p-hightpu-4t", 240, 407).
 				withInstancePriceOverride(12.88),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV4PodsliceValue: true,
-		},
+		supportedTPU:          onboardDeprecatedTPU(labels.TpuV4PodsliceValue),
 		supportedCpuPlatforms: noPlatformSupported,
 		supportedBootDiskTypes: map[string]bool{
 			DiskTypeStandard:          true,
@@ -1541,9 +1533,7 @@ var (
 			NewMachineTypeInfo("ct5l-hightpu-4t", 112, 192).withInstancePriceOverride(4.8),
 			NewMachineTypeInfo("ct5l-hightpu-1t", 24, 48).withInstancePriceOverride(1.2),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV5LiteDeviceValue: true,
-		},
+		supportedTPU:          onboardDeprecatedTPU(labels.TpuV5LiteDeviceValue),
 		supportedCpuPlatforms: noPlatformSupported,
 		supportedBootDiskTypes: map[string]bool{
 			DiskTypeBalanced: true,
@@ -1576,9 +1566,7 @@ var (
 			NewMachineTypeInfo("ct5lp-hightpu-4t", 112, 192).withInstancePriceOverride(4.8),
 			NewMachineTypeInfo("ct5lp-hightpu-1t", 24, 48).withInstancePriceOverride(1.2),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV5LitePodsliceValue: true,
-		},
+		supportedTPU:          onboardDeprecatedTPU(labels.TpuV5LitePodsliceValue),
 		supportedCpuPlatforms: noPlatformSupported,
 		supportedBootDiskTypes: map[string]bool{
 			DiskTypeBalanced: true,
@@ -1609,9 +1597,7 @@ var (
 			NewMachineTypeInfo("ct5p-hightpu-4t", 208, 448).
 				withInstancePriceOverride(16.8),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV5PSliceValue: true,
-		},
+		supportedTPU: onboardDeprecatedTPU(labels.TpuV5PSliceValue),
 		supportedCpuPlatforms: CpuPlatformRequirements{
 			lowerBound: IntelSapphireRapids,
 			upperBound: IntelSapphireRapids,
@@ -1651,9 +1637,7 @@ var (
 				withInstancePriceOverride(21.6).
 				withThreadsPerCoreOverride(1),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.TpuV6ESliceValue: true,
-		},
+		supportedTPU: onboardDeprecatedTPU(labels.TpuV6ESliceValue),
 		supportedCpuPlatforms: CpuPlatformRequirements{
 			lowerBound: IntelSapphireRapids,
 			upperBound: IntelSapphireRapids,
@@ -2913,9 +2897,7 @@ var (
 				withInstancePriceOverride(11.8).
 				withExplicitReqOnly(),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.Tpu7xValue: true,
-		},
+		supportedTPU: onboardDeprecatedTPU(labels.Tpu7xValue),
 		supportedCpuPlatforms: CpuPlatformRequirements{
 			lowerBound: IntelEmeraldRapids,
 			upperBound: IntelEmeraldRapids,
@@ -2952,9 +2934,7 @@ var (
 			NewMachineTypeInfo("tpu7-standard-4t", 224, 960).
 				withInstancePriceOverride(10.8),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.Tpu7Value: true,
-		},
+		supportedTPU: onboardDeprecatedTPU(labels.Tpu7Value),
 		supportedCpuPlatforms: CpuPlatformRequirements{
 			lowerBound: IntelEmeraldRapids,
 			upperBound: IntelEmeraldRapids,
@@ -2989,9 +2969,7 @@ var (
 			NewMachineTypeInfo("tpu8i-standard-2t-metal", 110, 384).
 				withInstancePriceOverride(13.2),
 		),
-		supportedTpuTypes: map[string]bool{
-			labels.Tpu8iValue: true,
-		},
+		supportedTPU: onboardDeprecatedTPU(labels.Tpu8iValue),
 		supportedCpuPlatforms: CpuPlatformRequirements{
 			lowerBound: GoogleAxionTamar,
 			upperBound: GoogleAxionTamar,
