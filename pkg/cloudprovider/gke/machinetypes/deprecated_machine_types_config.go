@@ -3308,6 +3308,17 @@ var (
 				withAutomaticEphemeralLocalSsdCount(12).
 				withInstancePriceOverride(480.271414).
 				withPreemptibleInstancePriceOverride(188.332958),
+			// Users must explicitly request metal shape to use it.
+			NewMachineTypeInfo("z4m-highmem-192-metal", 192, 1536).
+				withAutomaticEphemeralLocalSsdCount(12).
+				withInstancePriceOverride(39.220278).
+				withPreemptibleInstancePriceOverride(15.688111).
+				withExplicitReqOnly(),
+			NewMachineTypeInfo("z4m-highmem-192-metal-cd", 192, 1536).
+				withAutomaticEphemeralLocalSsdCount(12).
+				withInstancePriceOverride(39.220278).
+				withPreemptibleInstancePriceOverride(15.688111).
+				withExplicitReqOnly(),
 		),
 		supportedCpuPlatforms:    CpuPlatformRequirements{lowerBound: IntelEmeraldRapids, upperBound: IntelEmeraldRapids},
 		supportCompactPlacement:  true,
