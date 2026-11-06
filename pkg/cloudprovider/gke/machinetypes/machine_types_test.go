@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
+	gkelocalssdsize "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 
 	resizable_vm_size "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 )
@@ -2053,6 +2054,16 @@ func TestAutomaticEphemeralLocalSsdCountByMachineType(t *testing.T) {
 			expectFound:   true,
 			expectedCount: 4,
 		},
+		"expect 12 local ssds in z4m-highmem-192-metal": {
+			machineName:   "z4m-highmem-192-metal",
+			expectFound:   true,
+			expectedCount: 12,
+		},
+		"expect 12 local ssds in z4m-highmem-192-metal-cd": {
+			machineName:   "z4m-highmem-192-metal-cd",
+			expectFound:   true,
+			expectedCount: 12,
+		},
 	} {
 		t.Run(tn, func(t *testing.T) {
 			p := NewMachineConfigProvider(nil)
@@ -2786,6 +2797,10 @@ func TestIsBareMetal(t *testing.T) {
 			expected:    true,
 		},
 		{
+			machineType: "z4m-highmem-192-metal",
+			expected:    true,
+		},
+		{
 			machineType: "z4m-highmem-192-metal-cd",
 			expected:    true,
 		},
@@ -2869,6 +2884,8 @@ func TestGetMachineGeneration(t *testing.T) {
 		{machineType: "c4-standard-288-metal", generation: 4},
 		{machineType: "c4a-standard-64", generation: 4},
 		{machineType: "c4d-standard-384-metal", generation: 4},
+		{machineType: "z4m-highmem-192-metal", generation: 4},
+		{machineType: "z4m-highmem-192-metal-cd", generation: 4},
 		{machineType: "e2-standard-16", generation: 2},
 		{machineType: "e2-small", generation: 2},
 		{machineType: "t2a-standard-1", generation: 2},
@@ -3310,6 +3327,85 @@ func TestTpuConfig(t *testing.T) {
 			if gotType != tc.wantType || gotCount != tc.wantCount {
 				t.Errorf("TpuConfig() of %q = (%q, %d), want (%q, %d)", tc.machineType.Name, gotType, gotCount, tc.wantType, tc.wantCount)
 			}
+		})
+	}
+}
+
+func TestZ4MMachineTypes(t *testing.T) {
+	provider := NewMachineConfigProvider(nil)
+	ssdSizeProvider := gkelocalssdsize.NewDynamicLocalSSDDiskSizeProvider(provider.LocalSSDDiskSizes())
+
+	for _, tc := range []struct {
+		name                 string
+		wantCPU              int64
+		wantMem              int64
+		wantEphemeralSsd     int64
+		wantSsdSizeGiB       uint64
+		wantInstancePrice    float64
+		wantPreemptiblePrice float64
+		wantExplicitOnly     bool
+	}{
+		{
+			name:                 "z4m-highmem-192",
+			wantCPU:              192,
+			wantMem:              1488 * 1024 * 1024 * 1024,
+			wantEphemeralSsd:     12,
+			wantSsdSizeGiB:       14000,
+			wantInstancePrice:    480.271414,
+			wantPreemptiblePrice: 188.332958,
+			wantExplicitOnly:     false,
+		},
+		{
+			name:                 "z4m-highmem-192-cd",
+			wantCPU:              192,
+			wantMem:              1488 * 1024 * 1024 * 1024,
+			wantEphemeralSsd:     12,
+			wantSsdSizeGiB:       14000,
+			wantInstancePrice:    480.271414,
+			wantPreemptiblePrice: 188.332958,
+			wantExplicitOnly:     false,
+		},
+		{
+			name:                 "z4m-highmem-192-metal",
+			wantCPU:              192,
+			wantMem:              1536 * 1024 * 1024 * 1024,
+			wantEphemeralSsd:     12,
+			wantSsdSizeGiB:       14000,
+			wantInstancePrice:    39.220278,
+			wantPreemptiblePrice: 15.688111,
+			wantExplicitOnly:     true,
+		},
+		{
+			name:                 "z4m-highmem-192-metal-cd",
+			wantCPU:              192,
+			wantMem:              1536 * 1024 * 1024 * 1024,
+			wantEphemeralSsd:     12,
+			wantSsdSizeGiB:       14000,
+			wantInstancePrice:    39.220278,
+			wantPreemptiblePrice: 15.688111,
+			wantExplicitOnly:     true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt, err := provider.ToMachineType(tc.name)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantCPU, mt.CPU)
+			assert.Equal(t, tc.wantMem, mt.Memory)
+			assert.Equal(t, tc.wantExplicitOnly, mt.explicitReqOnly)
+
+			ssdCount, found, err := provider.AutomaticEphemeralLocalSsdCountByMachineType(tc.name)
+			assert.NoError(t, err)
+			assert.True(t, found)
+			assert.Equal(t, tc.wantEphemeralSsd, ssdCount)
+			assert.Equal(t, tc.wantSsdSizeGiB, ssdSizeProvider.SSDSizeInGiB(tc.name))
+
+			instancePrice, found := mt.InstancePriceOverride()
+			assert.True(t, found)
+			assert.Equal(t, tc.wantInstancePrice, instancePrice)
+
+			preemptiblePrice, found := mt.PreemptibleInstancePriceOverride()
+			assert.True(t, found)
+			assert.Equal(t, tc.wantPreemptiblePrice, preemptiblePrice)
 		})
 	}
 }
