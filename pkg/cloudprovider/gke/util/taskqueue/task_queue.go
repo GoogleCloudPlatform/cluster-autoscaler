@@ -184,10 +184,14 @@ func runWorkerInvoker(taskQueue *TaskQueue, opts TaskQueueOpts) {
 	for !stop {
 		select {
 		case <-time.After(opts.workerInvokerInterval):
-			select {
-			case taskQueue.queued <- struct{}{}:
-			default:
+			taskQueue.mutex.Lock()
+			if !taskQueue.closed {
+				select {
+				case taskQueue.queued <- struct{}{}:
+				default:
+				}
 			}
+			taskQueue.mutex.Unlock()
 		case <-opts.context.Done():
 			stop = true
 		}

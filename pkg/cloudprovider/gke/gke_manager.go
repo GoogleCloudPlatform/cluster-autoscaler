@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -500,17 +501,30 @@ type gkeManagerImpl struct {
 	machinesCacheLastRefresh time.Time
 	machinesCacheRefresher   *machinesCacheRefresher
 	validators.MachineConfigValidator
-	surgeUpgradeResourceTracker     *SurgeUpgradeResourceTracker
-	confidentialNodesEnabled        bool
-	confidentialInstanceType        string
-	isClusterUsingPSCInfrastructure bool
-	defaultEnablePrivateNodes       bool
-	NewNodePoolDaemonSetConditions  *DaemonSetConditions
-	defaultMaxPodsPerNode           atomic.Int64
-	dataplaneV2Enabled              atomic.Bool
-	isDefaultCCCEnabled             atomic.Bool
-	targetNodeVersion               atomic.Pointer[string]
-	downgradableVersion             atomic.Pointer[string]
+	surgeUpgradeResourceTracker *SurgeUpgradeResourceTracker
+	defaultMaxPodsPerNode       atomic.Int64
+	dataplaneV2Enabled          atomic.Bool
+	isDefaultCCCEnabled         atomic.Bool
+	targetNodeVersion           atomic.Pointer[string]
+	downgradableVersion         atomic.Pointer[string]
+
+	// configMu and cluster configuration fields protected by it.
+	configMu                         sync.RWMutex
+	confidentialNodesEnabled         bool
+	confidentialInstanceType         string
+	isClusterUsingPSCInfrastructure  bool
+	defaultEnablePrivateNodes        bool
+	NewNodePoolDaemonSetConditions   *DaemonSetConditions
+	releaseChannel                   string
+	clusterVersion                   string
+	emulatedClusterVersion           string // Only contains the major and minor version, example value: "1.33"
+	autoprovisioningNodePoolDefaults *gke_api_beta.AutoprovisioningNodePoolDefaults
+	nodePoolDefaults                 *gke_api_beta.NodePoolDefaults
+	clusterCreateTime                time.Time
+	network                          *gce_api.Network
+	networkPath                      string
+	subnetworkPath                   string
+	subnetwork                       string
 
 	gkeService                 gkeclient.AutoscalingGkeClient
 	gceService                 gceclient.AutoscalingInternalGceClient
@@ -534,27 +548,17 @@ type gkeManagerImpl struct {
 	availableCpuPlatformsProvider AvailableCpuPlatformsProvider
 	availableDiskTypesProvider    AvailableDiskTypesProvider
 
-	clusterName                      string
-	location                         string
-	projectId                        string
-	releaseChannel                   string
-	clusterVersion                   string
-	emulatedClusterVersion           string // Only contains the major and minor version, example value: "1.33"
-	domainUrl                        string
-	autoprovisioningNodePoolDefaults *gke_api_beta.AutoprovisioningNodePoolDefaults
-	nodePoolDefaults                 *gke_api_beta.NodePoolDefaults
-	napDefaultMachineTypeFamily      machinetypes.MachineFamily
-	generalPurposeMachineFamilies    []string
-	templates                        *GkeTemplateBuilder
-	interrupt                        chan struct{}
-	client                           *http.Client
-	clusterCreateTime                time.Time
-	clusterStarted                   bool
-	reserved                         *GkeReserved
-	network                          *gce_api.Network
-	networkPath                      string
-	subnetworkPath                   string
-	subnetwork                       string
+	clusterName                   string
+	location                      string
+	projectId                     string
+	domainUrl                     string
+	napDefaultMachineTypeFamily   machinetypes.MachineFamily
+	generalPurposeMachineFamilies []string
+	templates                     *GkeTemplateBuilder
+	interrupt                     chan struct{}
+	client                        *http.Client
+	clusterStarted                bool
+	reserved                      *GkeReserved
 
 	managerOptions      GkeManagerOptions
 	gceConnectionConfig GceConnectionConfig
@@ -1024,15 +1028,20 @@ func (m *gkeManagerImpl) GetNumberOfSurgeNodesInMig(mig *GkeMig) int {
 // AreConfidentialNodesEnabled checks if ConfidentialNodes are enabled in cluster.
 // AreConfidentialNodesEnabled returns true if confidential nodes are enabled or a specific confidential instance type is requested.
 func (m *gkeManagerImpl) AreConfidentialNodesEnabled() bool {
-	if m.confidentialNodesEnabled {
+	m.configMu.RLock()
+	enabled := m.confidentialNodesEnabled
+	confidentialInstanceType := m.confidentialInstanceType
+	m.configMu.RUnlock()
+	if enabled {
 		return true
 	}
-	confidentialInstanceType := m.GetConfidentialInstanceType()
 	return confidentialInstanceType != "" && confidentialInstanceType != gkelabels.UnspecifiedConfidentialNodeTypeValue
 }
 
 // GetConfidentialInstanceType returns the confidential instance type of the cluster.
 func (m *gkeManagerImpl) GetConfidentialInstanceType() string {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	return m.confidentialInstanceType
 }
 
@@ -1043,11 +1052,15 @@ func (m *gkeManagerImpl) IsMachineSerenityLabelsEnabled() bool {
 
 // IsClusterUsingPSCInfrastructure checks if cluster is using PSC infrastructure. If so, cluster support public and private nodes.
 func (m *gkeManagerImpl) IsClusterUsingPSCInfrastructure() bool {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	return m.isClusterUsingPSCInfrastructure
 }
 
 // GetDefaultEnablePrivateNodes returns cluster default private nodes setting.
 func (m *gkeManagerImpl) GetDefaultEnablePrivateNodes() bool {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	return m.defaultEnablePrivateNodes
 }
 
@@ -1055,6 +1068,8 @@ func (m *gkeManagerImpl) GetDefaultEnablePrivateNodes() bool {
 // Configured on cluster creation:
 // ref: https://cloud.google.com/kubernetes-engine/docs/how-to/custom-boot-disks#specify
 func (m *gkeManagerImpl) GetDefaultNodePoolDiskType() string {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	if m.autoprovisioningNodePoolDefaults != nil {
 		return m.autoprovisioningNodePoolDefaults.DiskType
 	}
@@ -1063,6 +1078,8 @@ func (m *gkeManagerImpl) GetDefaultNodePoolDiskType() string {
 
 // GetDefaultNodePoolMinCpuPlatform returns a default node pool min cpu platform
 func (m *gkeManagerImpl) GetDefaultNodePoolMinCpuPlatform() string {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	if m.autoprovisioningNodePoolDefaults != nil {
 		return m.autoprovisioningNodePoolDefaults.MinCpuPlatform
 	}
@@ -1071,6 +1088,8 @@ func (m *gkeManagerImpl) GetDefaultNodePoolMinCpuPlatform() string {
 
 // GetDefaultNodePoolDiskSizeGB returns a default node pool disk size GiB
 func (m *gkeManagerImpl) GetDefaultNodePoolDiskSizeGB() int64 {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	if m.autoprovisioningNodePoolDefaults != nil && m.autoprovisioningNodePoolDefaults.DiskSizeGb != 0 {
 		return m.autoprovisioningNodePoolDefaults.DiskSizeGb
 	}
@@ -1082,6 +1101,8 @@ func (m *gkeManagerImpl) GetDefaultNodePoolDiskSizeGB() int64 {
 
 // GetNewNodePoolDaemonSetConditions returns the flags for gke daemon sets
 func (m *gkeManagerImpl) GetNewNodePoolDaemonSetConditions() *DaemonSetConditions {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	if m.NewNodePoolDaemonSetConditions == nil {
 		return &DaemonSetConditions{}
 	}
@@ -1421,12 +1442,7 @@ func (m *gkeManagerImpl) NewNodePoolSpec(mig *GkeMig) (*gkeclient.NodePoolSpec, 
 	nodePoolSpec.Labels = filterOutExternalSystemLabels(nodePoolSpec.Labels, m.allowlistedSystemLabelsMatcher, m.managerOptions)
 	nodePoolSpec.Taints = filterOutSystemTaints(nodePoolSpec.Taints)
 
-	if m.autoprovisioningNodePoolDefaults != nil {
-		nodePoolSpec.Defaults = m.autoprovisioningNodePoolDefaults
-	}
-	nodePoolSpec.ClusterNetworkPath = m.networkPath
-	nodePoolSpec.ClusterSubnetworkPath = m.subnetworkPath
-	nodePoolSpec.ClusterSubnetwork = m.subnetwork
+	m.applyClusterConfig(&nodePoolSpec)
 	if mig.spec.Labels != nil {
 		// GKE client in its createNodePoolRequest uses the ClusterSubnetworkName in configuring the additional networks to exclude it from the update operation.
 		// In MT we want to exclude the tenant default network instead of the cluster default network, hence this override.
@@ -1435,6 +1451,66 @@ func (m *gkeManagerImpl) NewNodePoolSpec(mig *GkeMig) (*gkeclient.NodePoolSpec, 
 		}
 	}
 	return &nodePoolSpec, nil
+}
+
+func (m *gkeManagerImpl) applyClusterConfig(nodePoolSpec *gkeclient.NodePoolSpec) {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
+	nodePoolSpec.Defaults = cloneAutoprovisioningNodePoolDefaults(m.autoprovisioningNodePoolDefaults)
+	nodePoolSpec.ClusterNetworkPath = m.networkPath
+	nodePoolSpec.ClusterSubnetworkPath = m.subnetworkPath
+	nodePoolSpec.ClusterSubnetwork = m.subnetwork
+}
+
+func cloneAutoprovisioningNodePoolDefaults(src *gke_api_beta.AutoprovisioningNodePoolDefaults) *gke_api_beta.AutoprovisioningNodePoolDefaults {
+	if src == nil {
+		return nil
+	}
+	dst := *src
+	dst.OauthScopes = slices.Clone(src.OauthScopes)
+	dst.ForceSendFields = slices.Clone(src.ForceSendFields)
+	dst.NullFields = slices.Clone(src.NullFields)
+	if src.Management != nil {
+		mgmt := *src.Management
+		mgmt.ForceSendFields = slices.Clone(src.Management.ForceSendFields)
+		mgmt.NullFields = slices.Clone(src.Management.NullFields)
+		if src.Management.UpgradeOptions != nil {
+			uo := *src.Management.UpgradeOptions
+			uo.ForceSendFields = slices.Clone(src.Management.UpgradeOptions.ForceSendFields)
+			uo.NullFields = slices.Clone(src.Management.UpgradeOptions.NullFields)
+			mgmt.UpgradeOptions = &uo
+		}
+		dst.Management = &mgmt
+	}
+	if src.ShieldedInstanceConfig != nil {
+		sic := *src.ShieldedInstanceConfig
+		sic.ForceSendFields = slices.Clone(src.ShieldedInstanceConfig.ForceSendFields)
+		sic.NullFields = slices.Clone(src.ShieldedInstanceConfig.NullFields)
+		dst.ShieldedInstanceConfig = &sic
+	}
+	if src.UpgradeSettings != nil {
+		us := *src.UpgradeSettings
+		us.ForceSendFields = slices.Clone(src.UpgradeSettings.ForceSendFields)
+		us.NullFields = slices.Clone(src.UpgradeSettings.NullFields)
+		if src.UpgradeSettings.BlueGreenSettings != nil {
+			bg := *src.UpgradeSettings.BlueGreenSettings
+			bg.ForceSendFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.ForceSendFields)
+			bg.NullFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.NullFields)
+			if src.UpgradeSettings.BlueGreenSettings.AutoscaledRolloutPolicy != nil {
+				arp := *src.UpgradeSettings.BlueGreenSettings.AutoscaledRolloutPolicy
+				bg.AutoscaledRolloutPolicy = &arp
+			}
+			if src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy != nil {
+				srp := *src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy
+				srp.ForceSendFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy.ForceSendFields)
+				srp.NullFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy.NullFields)
+				bg.StandardRolloutPolicy = &srp
+			}
+			us.BlueGreenSettings = &bg
+		}
+		dst.UpgradeSettings = &us
+	}
+	return &dst
 }
 
 // CreateNodePoolNoRefresh initiates node pool creation, but does not wait for node pools to be created and registered in GKE.
@@ -1490,8 +1566,11 @@ func (m *gkeManagerImpl) GetImageTypeForNap(mig *GkeMig) string {
 			klog.Warningf("Invalid ImageType for a mig: %v, using default image type.", itype)
 		}
 	}
-	if m.autoprovisioningNodePoolDefaults != nil && m.autoprovisioningNodePoolDefaults.ImageType != "" {
-		return m.autoprovisioningNodePoolDefaults.ImageType
+	m.configMu.RLock()
+	defaults := m.autoprovisioningNodePoolDefaults
+	m.configMu.RUnlock()
+	if defaults != nil && defaults.ImageType != "" {
+		return defaults.ImageType
 	}
 	return strings.ToLower(defaultImageType)
 }
@@ -1949,6 +2028,8 @@ func (m *gkeManagerImpl) GetProjectId() string {
 
 // GetReleaseChannel returns release channel of the cluster.
 func (m *gkeManagerImpl) GetReleaseChannel() string {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	return m.releaseChannel
 }
 
@@ -1959,6 +2040,8 @@ func (m *gkeManagerImpl) GetClusterName() string {
 
 // GetClusterVersion returns the version of GKE cluster.
 func (m *gkeManagerImpl) GetClusterVersion() string {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	return m.clusterVersion
 }
 
@@ -1975,6 +2058,8 @@ func (m *gkeManagerImpl) GetTargetNodeVersion() string {
 // GetEmulatedClusterVersion returns the "<major>.<minor>" version emulated by the control plane during
 // phase 1 of a rollback-safe upgrade, or an empty string if the control plane doesn't emulate a version.
 func (m *gkeManagerImpl) GetEmulatedClusterVersion() string {
+	m.configMu.RLock()
+	defer m.configMu.RUnlock()
 	return m.emulatedClusterVersion
 }
 
@@ -1991,23 +2076,37 @@ func (m *gkeManagerImpl) GetDowngradableVersion() string {
 // This function will call Network GCE API once per gkeManager instance lifecycle,
 // then retrieve the cached result on each following call.
 func (m *gkeManagerImpl) GetClusterNetwork() (*gce_api.Network, error) {
+	m.configMu.RLock()
+	networkPath := m.networkPath
+	network := m.network
+	m.configMu.RUnlock()
 	// Make sure networkPath is defined to avoid a race condition when GetClusterNetwork
 	// is called before refreshGkeResources() defines cluster resources.
-	if m.networkPath == "" {
+	if networkPath == "" {
 		return nil, fmt.Errorf("networkPath is not defined")
 	}
-	projectId, networkName := parseNetworkPath(m.networkPath)
+	projectId, networkName := parseNetworkPath(networkPath)
 	if projectId == "" || networkName == "" {
-		return nil, fmt.Errorf("invalid network string: must have format projects/{PROJECT_ID}/global/networks/{NETWORK_NAME} but got %s", m.networkPath)
+		return nil, fmt.Errorf("invalid network string: must have format projects/{PROJECT_ID}/global/networks/{NETWORK_NAME} but got %s", networkPath)
 	}
 
-	var err error
-	// Only fetch network resource if currently undefined.
-	// This avoids redundant GCE API calls.
-	if m.network == nil {
-		m.network, err = m.gceService.FetchNetwork(projectId, networkName)
+	if network != nil {
+		return network, nil
 	}
-	return m.network, err
+
+	// Only fetch the network resource if it is currently undefined, without
+	// holding configMu across the GCE API call.
+	network, err := m.gceService.FetchNetwork(projectId, networkName)
+	if err != nil {
+		return nil, err
+	}
+	m.configMu.Lock()
+	if m.network == nil {
+		m.network = network
+	}
+	network = m.network
+	m.configMu.Unlock()
+	return network, nil
 }
 
 func parseNetworkPath(networkPath string) (string, string) {
@@ -2229,10 +2328,11 @@ func (m *gkeManagerImpl) refreshGkeResources() error {
 	if cluster.DefaultMaxPodsConstraint != nil && !m.managerOptions.AutopilotEnabled {
 		maxPodsPerNode = cluster.DefaultMaxPodsConstraint.MaxPodsPerNode
 	}
-	m.releaseChannel = cluster.ReleaseChannel
 	if changed := m.autoprovisioningEligibility.SetClusterAutoprovisioningEnabled(cluster.NodeAutoprovisioningEnabled); changed {
 		klog.Infof("Cluster NAP enabled flag was updated to %v", cluster.NodeAutoprovisioningEnabled)
 	}
+	m.configMu.Lock()
+	m.releaseChannel = cluster.ReleaseChannel
 	m.clusterCreateTime = cluster.CreateTime
 	m.clusterVersion = cluster.ClusterVersion
 	m.emulatedClusterVersion = cluster.EmulatedClusterVersion
@@ -2257,6 +2357,7 @@ func (m *gkeManagerImpl) refreshGkeResources() error {
 		HighThroughputLoggingEnabled: cluster.HighThroughputLoggingEnabled,
 		IpMasqAgentEnabled:           m.managerOptions.AutopilotEnabled && cluster.DataplaneV2Enabled,
 	}
+	m.configMu.Unlock()
 	m.defaultMaxPodsPerNode.Store(maxPodsPerNode)
 	m.isDefaultCCCEnabled.Store(cluster.DefaultCCCEnabled)
 
@@ -2272,7 +2373,7 @@ func (m *gkeManagerImpl) refreshGkeResources() error {
 	m.gkeMetrics.UpdateNapEnabled(cluster.NodeAutoprovisioningEnabled)
 
 	if m.optsTracker != nil {
-		m.optsTracker.ExperimentsManager().UpdateReleaseChannel(m.releaseChannel)
+		m.optsTracker.ExperimentsManager().UpdateReleaseChannel(cluster.ReleaseChannel)
 		// Storing the cluster state for recomputing options at the end of the autoscaler loop.
 		// This is done so that options are consistent during loop execution.
 		m.optsTracker.StoreCluster(cluster)
@@ -2392,10 +2493,13 @@ func (m *gkeManagerImpl) RegisterInitializationFunc(f InitializationFunc) {
 }
 
 func (m *gkeManagerImpl) GetClusterCreateTime() time.Time {
-	if m.clusterCreateTime.IsZero() {
+	m.configMu.RLock()
+	createTime := m.clusterCreateTime
+	m.configMu.RUnlock()
+	if createTime.IsZero() {
 		klog.Error("ClusterCreateTime is not set and should be. This could lead to un-intended scale up at cluster creation")
 	}
-	return m.clusterCreateTime
+	return createTime
 }
 
 // ClusterStarted lets you know if the cluster started
@@ -2702,7 +2806,9 @@ func (m *gkeManagerImpl) addSupportedDiskTypeLabelsToNode(node *apiv1.Node, mig 
 
 // IsGCFSEnabled returns whether GCFS (Image Streaming) is enabled in the cluster-level node pool defaults.
 func (m *gkeManagerImpl) IsGCFSEnabled() bool {
+	m.configMu.RLock()
 	defaults := m.nodePoolDefaults
+	m.configMu.RUnlock()
 	return defaults != nil &&
 		defaults.NodeConfigDefaults != nil &&
 		defaults.NodeConfigDefaults.GcfsConfig != nil &&

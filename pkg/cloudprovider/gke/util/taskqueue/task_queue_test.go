@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -170,4 +171,26 @@ func createFilledTaskQueue(t *testing.T, workers int, capacity int) (*TaskQueue,
 func closeAndWait(t *testing.T, taskQueue *TaskQueue) {
 	err := taskQueue.CloseAndWait(10 * time.Second)
 	assert.NoError(t, err)
+}
+
+func TestTaskQueueCloseConcurrentWithWorkerInvoker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for range 20 {
+			ctx, cancel := context.WithCancel(t.Context())
+			q := NewTaskQueueWithOpts(TaskQueueOpts{
+				context:                      ctx,
+				workers:                      1,
+				capacity:                     1,
+				workerInvokerInterval:        10 * time.Millisecond,
+				timeoutCheckInterval:         defaultTimeoutCheckInterval,
+				timeoutNotificationThreshold: defaultTimeoutNotificationThreshold,
+			})
+			// Advance virtual clock to the exact workerInvokerInterval boundary so
+			// runWorkerInvoker wakes up concurrently with Close().
+			time.Sleep(10 * time.Millisecond)
+			assert.NoError(t, q.CloseAndWait(time.Second))
+			cancel()
+			synctest.Wait()
+		}
+	})
 }
