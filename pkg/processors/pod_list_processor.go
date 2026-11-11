@@ -204,6 +204,11 @@ func newSafeguardedDefaultPodListProcessor(nodeFilter func(*framework.NodeInfo) 
 }
 
 // Process calls all gke internal PodListProcessors.
+//
+// PodStateObserver tracks every pending pod. Each stage that can remove pods
+// from unschedulablePods must either go through processAndObserve or explain
+// in a "// podstate:" comment why the pods it removes aren't reported, as
+// checked by TestProcessStagesHandledByPodStateObserver.
 func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext,
 	unschedulablePods []*apiv1.Pod) ([]*apiv1.Pod, error) {
 
@@ -227,6 +232,8 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	// taken into account in cluster-wide decisions (cluster scale-to-0).
 	var otherPendingPods []*apiv1.Pod
 	if p.cccPodFilter != nil {
+		// podstate: removes only pods owned by other CA instances, which
+		// PodStateObserver ignores.
 		unschedulablePods, otherPendingPods = p.cccPodFilter.PartitionPodsByAutoscaler(unschedulablePods)
 		klog.Infof("Unschedulable pods count after CCC autoscaler ownership filtering: %v", len(unschedulablePods))
 	}
@@ -237,6 +244,8 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 
 	if p.storageNodeAffinityProcessor != nil {
 		if cp, ok := autoscalingCtx.CloudProvider.(ProcessorsCloudProvider); ok && cp.IsMachineSerenityLabelsEnabled() && cp.IsE4StatefulEnabledInAutopilot() {
+			// podstate: only adds storage node selectors to copies of pods;
+			// removes no pods.
 			unschedulablePods, err = p.storageNodeAffinityProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 			if err != nil {
 				return []*apiv1.Pod{}, err
@@ -268,6 +277,9 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.crProcessor != nil {
+		// podstate: removes only the running pods that capacity requests
+		// replace (PodsToReplace). A pending pod removed by a name collision
+		// should still time out.
 		unschedulablePods, err = p.crProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		if err != nil {
 			return []*apiv1.Pod{}, err
@@ -276,6 +288,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.cbPodInjectionProcessor != nil {
+		// podstate: only appends synthetic capacity buffer pods.
 		unschedulablePods, err = p.cbPodInjectionProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		if err != nil {
 			klog.Warningf("Failed to inject capacity buffers pods: %v", err)
@@ -288,6 +301,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.podInjectionProcessor != nil {
+		// podstate: only appends synthetic proactive scale-up pods.
 		unschedulablePods, err = p.podInjectionProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		if err != nil {
 			klog.Warningf("Failed to inject pods: %v", err)
@@ -301,6 +315,8 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 		// the only trace of them.
 		if p.cccPodFilter != nil {
 			var unownedPods []*apiv1.Pod
+			// podstate: removes only synthetic pods cloned from pods owned by
+			// other CA instances, which PodStateObserver ignores.
 			unschedulablePods, unownedPods = p.cccPodFilter.PartitionPodsByAutoscaler(unschedulablePods)
 			otherPendingPods = append(otherPendingPods, unownedPods...)
 			klog.Infof("Unschedulable pods count after post-injection CCC autoscaler filtering: %v", len(unschedulablePods))
@@ -308,6 +324,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.lookaheadPodsInjection != nil {
+		// podstate: only appends synthetic lookahead pods.
 		unschedulablePods, err = p.lookaheadPodsInjection.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		if err != nil {
 			klog.Warningf("Failed to inject lookahead pods: %v", err)
@@ -316,6 +333,8 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.prPodsFilter != nil {
+		// podstate: removes only pods consuming a ProvisioningRequest, which
+		// PodStateObserver ignores.
 		unschedulablePods = p.prPodsFilter.Filter(autoscalingCtx, unschedulablePods)
 		klog.Infof("Unschedulable pods count after ProvisioningRequestPodsFilter: %v", len(unschedulablePods))
 	}
@@ -323,6 +342,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	// TODO(b/519117759): Clean-up this experiment after launch.
 	runScaleToZeroLate := p.experimentsManager.DirectLaunchBoolFlag(experiments.ScaleToZeroLateRunFlag)
 	if p.scaleToZeroProcessor != nil && !runScaleToZeroLate {
+		// podstate: observed in processScaleToZero with NoActionNeeded.
 		unschedulablePods, err = p.processScaleToZero(autoscalingCtx, unschedulablePods, otherPendingPods)
 		if err != nil {
 			return []*apiv1.Pod{}, err
@@ -338,6 +358,8 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	unschedulablePodsBeforeFiltering := unschedulablePods
+	// podstate: observed below, accounting for pods that graceful degradation
+	// drops unevaluated.
 	unschedulablePods, err = p.defaultPodListerProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 	if err != nil {
 		return []*apiv1.Pod{}, err
@@ -361,6 +383,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.ccMinCapacityProcessor != nil {
+		// podstate: only appends synthetic minimum capacity pods.
 		unschedulablePods, err = p.ccMinCapacityProcessor.Process(autoscalingCtx, unschedulablePods)
 		if err != nil {
 			return []*apiv1.Pod{}, err
@@ -373,6 +396,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 		// 1. Due to "ek-consilidation" plugin which will undo the work of lookahead buffer if it is not aware of schedulde LA pods.
 		// 2. If there is always unschedulable pods in defrag step, defrag will run only once per 5 minutes which will decrease its throughput.
 		// This is likely not needed in post-v1 of lookahead buffer (as ek-consilidation might get removed and adding LA pods might occur after defrag).
+		// podstate: removes only synthetic lookahead pods.
 		unschedulablePods, err = p.ekvmsProcessor.ScheduleLookaheadPods(autoscalingCtx, unschedulablePods)
 		if err != nil {
 			klog.Warningf("Failed to schedule lookahead pods: %v", err)
@@ -381,6 +405,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.ossProvReqPodsInjector != nil {
+		// podstate: only appends synthetic OSS ProvisioningRequest pods.
 		unschedulablePods, err = p.ossProvReqPodsInjector.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		if err != nil {
 			klog.Warningf("Failed to inject pods for provisioned OSS ProvReqs : %v", err)
@@ -389,11 +414,13 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.enforceFakePodsLimitProcessor != nil {
+		// podstate: removes only excess injected fake pods.
 		unschedulablePods, _ = p.enforceFakePodsLimitProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		klog.Infof("Unschedulable pods count after enforce fake pod limit processor: %v", len(unschedulablePods))
 	}
 
 	if p.prProcessor != nil {
+		// podstate: only appends synthetic ProvisioningRequest pods.
 		unschedulablePods, err = p.prProcessor.InjectProvisioningRequestPods(autoscalingCtx, unschedulablePods)
 		if err != nil {
 			return []*apiv1.Pod{}, err
@@ -410,6 +437,8 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 			klog.Errorf("Defrag processor failed: %v", err)
 		} else {
 			defragPickedCandidate = p.defragProcessor.DefragPickedCandidate()
+			// podstate: not reported, as defrag defers real pods to a later
+			// loop when it picks a candidate.
 			unschedulablePods = defragPods
 		}
 		klog.Infof("Unschedulable pods count after defrag processor: %v", len(unschedulablePods))
@@ -449,6 +478,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.csnCSNPodsLifecycleProcessor != nil {
+		// podstate: only appends synthetic CSN pods.
 		unschedulablePods, err = p.csnCSNPodsLifecycleProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		if err != nil {
 			return []*apiv1.Pod{}, err
@@ -475,6 +505,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 				klog.Errorf("Failed to place min capacity pods for cluster scale-to-0: %v", placeErr)
 			}
 		}
+		// podstate: observed in processScaleToZero with NoActionNeeded.
 		unschedulablePods, err = p.processScaleToZero(autoscalingCtx, unschedulablePods, otherPendingPods)
 		removeMinCapacityPods()
 		if err != nil {
@@ -490,6 +521,8 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 
 	if p.podShardingProcessor != nil {
+		// podstate: not reported, as it defers pods outside the current shard
+		// to later loops.
 		unschedulablePods, err = p.podShardingProcessor.Process(context.TODO(), autoscalingCtx, unschedulablePods)
 		if err != nil {
 			return []*apiv1.Pod{}, err
