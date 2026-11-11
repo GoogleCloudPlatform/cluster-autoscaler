@@ -18,6 +18,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	gotypes "go/types"
 	"slices"
 	"strings"
 	"sync"
@@ -863,6 +867,155 @@ func TestPodTopologySpreadObservesPodState(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestProcessStagesHandledByPodStateObserver checks that every stage in
+// GkeInternalPodListProcessor.Process that reassigns unschedulablePods either
+// reports the removed pods through processAndObserve or explains in a
+// "// podstate:" comment why it doesn't. A stage that drops a pending pod
+// without reporting it makes PodStateObserver report a false 60m timeout, while
+// reporting pods that a stage defers to a later loop hides real latency.
+func TestProcessStagesHandledByPodStateObserver(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "pod_list_processor.go", nil, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parser.ParseFile() unexpected error: %v", err)
+	}
+
+	processFunc := findMethod(file, "GkeInternalPodListProcessor", "Process")
+	if processFunc == nil || len(processFunc.Recv.List[0].Names) != 1 {
+		t.Fatal("GkeInternalPodListProcessor.Process not found in pod_list_processor.go")
+	}
+	recvName := processFunc.Recv.List[0].Names[0].Name
+
+	commentEndLines := podStateCommentEndLines(fset, file)
+
+	var observedStages, commentedStages int
+	ast.Inspect(processFunc.Body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.FuncLit:
+			// Skip closures so their return statements aren't checked as
+			// returns from Process.
+			return false
+		case *ast.ReturnStmt:
+			// Reject returns that bypass the unschedulablePods stage check.
+			if !isAllowedProcessReturn(node) {
+				t.Errorf("pod_list_processor.go:%d: Process must return unschedulablePods, or an empty or nil slice with an error, so every stage goes through the PodStateObserver check", fset.Position(node.Pos()).Line)
+			}
+		case *ast.AssignStmt:
+			// Every stage reassigning unschedulablePods must go through
+			// processAndObserve or carry a "// podstate:" comment.
+			if !assignsTo(node, "unschedulablePods") {
+				return true
+			}
+			switch {
+			case isCallTo(node, recvName, "processAndObserve"):
+				observedStages++
+			case hasPodStateComment(fset, node, commentEndLines):
+				commentedStages++
+			default:
+				t.Errorf(`pod_list_processor.go:%d: %s can remove pods without reporting them to PodStateObserver; use processAndObserve, or explain in a "// podstate:" comment why the removed pods aren't reported`, fset.Position(node.Pos()).Line, gotypes.ExprString(node.Rhs[0]))
+			}
+		}
+		return true
+	})
+	if observedStages == 0 || commentedStages == 0 {
+		t.Fatalf(`found %d stages using processAndObserve and %d with a "// podstate:" comment in Process; this test no longer matches pod_list_processor.go`, observedStages, commentedStages)
+	}
+}
+
+// findMethod returns the declaration of (*recvType).method in file, or nil if
+// not found.
+func findMethod(file *ast.File, recvType, method string) *ast.FuncDecl {
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != method || fn.Recv == nil || len(fn.Recv.List) != 1 {
+			continue
+		}
+		star, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		ident, ok := star.X.(*ast.Ident)
+		if ok && ident.Name == recvType {
+			return fn
+		}
+	}
+	return nil
+}
+
+// podStateCommentEndLines returns the end lines of all comment groups in file
+// that contain a "// podstate:" line.
+func podStateCommentEndLines(fset *token.FileSet, file *ast.File) map[int]bool {
+	endLines := make(map[int]bool)
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			if strings.HasPrefix(c.Text, "// podstate:") {
+				endLines[fset.Position(group.End()).Line] = true
+				break
+			}
+		}
+	}
+	return endLines
+}
+
+// isAllowedProcessReturn reports whether ret returns unschedulablePods, or an
+// empty or nil slice alongside a non-nil error. Forwarding a call directly
+// (e.g. `return f(...)`, where len(ret.Results) == 1) is rejected so no stage
+// can bypass the assignment check.
+func isAllowedProcessReturn(ret *ast.ReturnStmt) bool {
+	if len(ret.Results) != 2 {
+		return false
+	}
+	if ident, ok := ret.Results[0].(*ast.Ident); ok && ident.Name == "unschedulablePods" {
+		return true
+	}
+	if errIdent, ok := ret.Results[1].(*ast.Ident); ok && errIdent.Name == "nil" {
+		return false
+	}
+	switch pods := ret.Results[0].(type) {
+	case *ast.Ident:
+		return pods.Name == "nil"
+	case *ast.CompositeLit:
+		return len(pods.Elts) == 0
+	default:
+		return false
+	}
+}
+
+// hasPodStateComment reports whether a "// podstate:" comment group ends on the
+// line immediately above node or trails node on its last line.
+func hasPodStateComment(fset *token.FileSet, node ast.Node, commentEndLines map[int]bool) bool {
+	start := fset.Position(node.Pos()).Line
+	end := fset.Position(node.End()).Line
+	return commentEndLines[start-1] || commentEndLines[end]
+}
+
+// assignsTo reports whether assign sets the variable name.
+func assignsTo(assign *ast.AssignStmt, name string) bool {
+	for _, lhs := range assign.Lhs {
+		if ident, ok := lhs.(*ast.Ident); ok && ident.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// isCallTo reports whether assign's value is the call recv.method(...).
+func isCallTo(assign *ast.AssignStmt, recv, method string) bool {
+	if len(assign.Rhs) != 1 {
+		return false
+	}
+	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != method {
+		return false
+	}
+	ident, ok := sel.X.(*ast.Ident)
+	return ok && ident.Name == recv
 }
 
 func TestCccPodFilterInPodListProcessor(t *testing.T) {
