@@ -461,7 +461,7 @@ func (m *asyncGkeManager) nodePoolCreationAsyncAction(upcoming *upcomingNodePool
 	}
 	klog.Warningf("GKE failed creating node pool %s [provTime: %s, retries: %d]: %v", upcoming.nodePoolName(), upcoming.sinceLastChange(), numberOfRetries, err)
 	upcoming.setError(err)
-	go m.runNodePoolInitalizer(upcoming)
+	go m.runNodePoolInitializer(upcoming)
 	return err
 }
 
@@ -487,7 +487,7 @@ func (m *asyncGkeManager) syncNodePool(upcoming *upcomingNodePool) {
 	handleError := func(err error) {
 		err = fmt.Errorf("node pool %s failed registering in the cluster: %v", nodePoolName, err)
 		upcoming.setError(err)
-		m.runNodePoolInitalizer(upcoming)
+		m.runNodePoolInitializer(upcoming)
 	}
 	syncChannel, err := m.nodePoolRegistrationObserver.wait(m, upcoming.mainMig)
 	if err != nil {
@@ -515,11 +515,11 @@ func (m *asyncGkeManager) syncNodePool(upcoming *upcomingNodePool) {
 		}
 		klog.Infof("Node pool %s registered in the cluster [time: %s] created migs: %v", nodePoolName, upcoming.sinceLastChange(), nodeGroupIds(creationResult.AllCreatedMigs()))
 		upcoming.running(*creationResult)
-		m.runNodePoolInitalizer(upcoming)
+		m.runNodePoolInitializer(upcoming)
 	}
 }
 
-func (m *asyncGkeManager) runNodePoolInitalizer(upcoming *upcomingNodePool) {
+func (m *asyncGkeManager) runNodePoolInitializer(upcoming *upcomingNodePool) {
 	if !upcoming.startInitialization() {
 		klog.Infof("Initialization for node pool %s is already in progress, skipping...", upcoming.nodePoolName())
 		return
@@ -527,7 +527,7 @@ func (m *asyncGkeManager) runNodePoolInitalizer(upcoming *upcomingNodePool) {
 	defer func() {
 		if upcoming.finishInitializationAndCheckIfReinitializationRequired() {
 			klog.Infof("Re-triggering initialization for node pool %s due to concurrent scale-up", upcoming.nodePoolName())
-			go m.runNodePoolInitalizer(upcoming)
+			go m.runNodePoolInitializer(upcoming)
 		} else {
 			m.processedNodePoolListener(upcoming.nodePoolName())
 		}
@@ -702,7 +702,7 @@ func (m *asyncGkeManager) deleteQueuedUpcomingNodePool(nodePoolName string, fina
 		if status, _ := upcoming.status(); status == nodePoolCreationStatusQueued {
 			m.dropNodePoolReferences(nodePoolName)
 			upcoming.setError(fmt.Errorf("node pool has been deleted when scheduled for creation"))
-			go m.runNodePoolInitalizer(upcoming)
+			go m.runNodePoolInitializer(upcoming)
 			if finalizer != nil {
 				now := time.Now()
 				terminating := &terminatingNodePool{
@@ -952,7 +952,7 @@ func (m *asyncGkeManager) CreateInstances(mig gce.Mig, delta int64) error {
 			// This invalidation happens at most once per newly created mig in the loop following mig async creation.
 			m.cache.InvalidateMigInstances(context.TODO(), createdMig.GceRef())
 			upcoming.markInProgressDirty()
-			m.runNodePoolInitalizer(upcoming)
+			m.runNodePoolInitializer(upcoming)
 		}
 		return nil
 	}
@@ -988,7 +988,9 @@ func (m *asyncGkeManager) CreateFlexResizeRequests(mig gce.Mig, delta int64) err
 	upcoming.updater.ChangeTargetSize(mig.Id(), delta)
 	if createdMig := upcoming.getCreatedMigByZone(mig.GceRef().Zone); createdMig != nil {
 		klog.Infof("Creating %d resize requests for async created mig %v (upcomingMig: %v)", delta, createdMig.Id(), mig.Id())
-		return m.GkeManager.CreateFlexResizeRequests(createdMig, delta)
+		m.cache.InvalidateMigInstances(context.TODO(), createdMig.GceRef())
+		upcoming.markInProgressDirty()
+		m.runNodePoolInitializer(upcoming)
 	}
 	return nil
 }
@@ -1002,7 +1004,9 @@ func (m *asyncGkeManager) CreateResizeRequest(mig gce.Mig, delta int64) error {
 	upcoming.updater.ChangeTargetSize(mig.Id(), delta)
 	if createdMig := upcoming.getCreatedMigByZone(mig.GceRef().Zone); createdMig != nil {
 		klog.Infof("Atomically adding %d new instances to async created mig %v (upcomingMig: %v)", delta, createdMig.Id(), mig.Id())
-		return m.GkeManager.CreateResizeRequest(createdMig, delta)
+		m.cache.InvalidateMigInstances(context.TODO(), createdMig.GceRef())
+		upcoming.markInProgressDirty()
+		m.runNodePoolInitializer(upcoming)
 	}
 	return nil
 }
