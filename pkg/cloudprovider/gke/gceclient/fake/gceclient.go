@@ -1125,6 +1125,18 @@ func (g *GceClient) createInstancesLocked(ref gceinternal.GceRef, templateName s
 	if !found {
 		return nil, fmt.Errorf("instance group manager %s not found", migKey)
 	}
+	if mig.Status != nil && mig.Status.Autoscaler != "" {
+		return nil, &googleapi.Error{
+			Code:    http.StatusPreconditionFailed,
+			Message: fmt.Sprintf("Cannot call createInstances when zone instanceGroupManager %s is autoscaled.", ref.Name),
+			Errors: []googleapi.ErrorItem{
+				{
+					Reason:  "conditionNotMet",
+					Message: fmt.Sprintf("Cannot call createInstances when zone instanceGroupManager %s is autoscaled.", ref.Name),
+				},
+			},
+		}
+	}
 
 	template, err := g.templateForMigLocked(mig, templateName)
 	if err != nil {
@@ -1707,6 +1719,22 @@ func (g *GceClient) releaseOnDemandCapacityLocked(key CapacityKey, count int64) 
 
 // SetRecommendationApplier sets the recommendation applier for the fake GCE client.
 func (g *GceClient) SetRecommendationApplier(applier gceclient.RecommendationApplier) {
+}
+
+// SetMigAutoscaler configures whether a MIG has an external GCE autoscaler attached.
+func (g *GceClient) SetMigAutoscaler(ref gceinternal.GceRef, autoscalerURL string) error {
+	g.Lock()
+	defer g.Unlock()
+	migKey := fmt.Sprintf("%s/%s", ref.Zone, ref.Name)
+	mig, found := g.migs[migKey]
+	if !found {
+		return fmt.Errorf("instance group manager %s not found", migKey)
+	}
+	if mig.Status == nil {
+		mig.Status = &gcev1.InstanceGroupManagerStatus{}
+	}
+	mig.Status.Autoscaler = autoscalerURL
+	return nil
 }
 
 // GetRecordedRecommendations returns the recommendations recorded for a given MIG.
