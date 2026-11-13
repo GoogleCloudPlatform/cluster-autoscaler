@@ -59,6 +59,7 @@ type rejectedMigsDivision struct {
 	notFitting         []migReasonsInfo
 	remaining          []migReasonsInfo
 	flexAdvisorRemoved []migReasonsInfo
+	internalError      []migReasonsInfo
 }
 
 func (div rejectedMigsDivision) empty() bool {
@@ -71,6 +72,10 @@ func (div rejectedMigsDivision) hasRemaining() bool {
 
 func (div rejectedMigsDivision) hasFlexAdvisorRemoved() bool {
 	return len(div.flexAdvisorRemoved) > 0
+}
+
+func (div rejectedMigsDivision) hasInternalErrors() bool {
+	return len(div.internalError) > 0
 }
 
 func (div rejectedMigsDivision) hasResourceConstraints() bool {
@@ -128,14 +133,20 @@ func divideSkippedMigs(skippedMigInfos []migReasonsInfo) skippedMigsDivision {
 //   - remaining: MIGs that failed any other scheduling predicate (e.g. NodeAffinity, TaintToleration).
 //   - flexAdvisorRemoved: candidate MIGs cut by FlexAdvisor during bin-packing
 //     (marked with NoScaleUpOptionsAvailableReason by OSS CA when 0 expansion options remained).
+//   - internalError: candidate MIGs whose scale-up execution failed (ScaleUpExecutionErrorReason).
 func divideRejectedMigs(rejectedMigInfos []migReasonsInfo, faLimiter flexadvisor.ScaleUpLimiterTracker) rejectedMigsDivision {
 	notFitting := make([]migReasonsInfo, 0)
 	remaining := make([]migReasonsInfo, 0)
 	flexAdvisorRemoved := make([]migReasonsInfo, 0)
+	internalError := make([]migReasonsInfo, 0)
 
 	for _, info := range rejectedMigInfos {
 		if isRemovedByFlexAdvisor(info.mig.Id, info.reasons, faLimiter) {
 			flexAdvisorRemoved = append(flexAdvisorRemoved, info)
+			continue
+		}
+		if info.reasons == orchestrator.ScaleUpExecutionErrorReason {
+			internalError = append(internalError, info)
 			continue
 		}
 		schedErr, ok := info.reasons.(clustersnapshot.SchedulingError)
@@ -153,6 +164,7 @@ func divideRejectedMigs(rejectedMigInfos []migReasonsInfo, faLimiter flexadvisor
 		notFitting:         notFitting,
 		remaining:          remaining,
 		flexAdvisorRemoved: flexAdvisorRemoved,
+		internalError:      internalError,
 	}
 }
 

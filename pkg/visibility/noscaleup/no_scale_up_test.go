@@ -1035,3 +1035,101 @@ func TestGetNewReasons_FlexAdvisorReasons(t *testing.T) {
 		})
 	}
 }
+
+func TestGetNewReasons_ScaleUpExecutionErrorReason(t *testing.T) {
+	mig1 := &vistypes.GkeMig{Id: "mig1", Name: "mig1", NodePoolName: "np1", Zone: "z1", Exists: true}
+	mig2 := &vistypes.GkeMig{Id: "mig2", Name: "mig2", NodePoolName: "np2", Zone: "z1", Exists: true}
+	mig3 := &vistypes.GkeMig{Id: "mig3", Name: "mig3", NodePoolName: "np3", Zone: "z1", Exists: true}
+	napMigZ1 := &vistypes.GkeMig{Id: "nap-z1", Name: "nap-z1", NodePoolName: "nap-np-z1", Zone: "z1", Exists: false}
+	napMigZ1b := &vistypes.GkeMig{Id: "nap-z1-b", Name: "nap-z1-b", NodePoolName: "nap-np-z1-b", Zone: "z1", Exists: false}
+	pod1 := &vistypes.Pod{Name: "pod1", Uid: "puid1"}
+
+	testCases := []struct {
+		name            string
+		scaleUpStatus   *vistypes.ScaleUpStatus
+		napStatus       *vistypes.NapStatus
+		expectedReasons *Reasons
+	}{
+		{
+			name: "existing MIG with ScaleUpExecutionErrorReason maps to UnknownReason alongside predicate and skipped MIGs",
+			scaleUpStatus: &vistypes.ScaleUpStatus{
+				Result:         status.ScaleUpError,
+				ConsideredMigs: []*vistypes.GkeMig{mig1, mig2, mig3},
+				NoScaleUpInfos: []*vistypes.NoScaleUpInfo{
+					{
+						Pod: pod1,
+						SkippedNodeGroups: map[string]status.Reasons{
+							"mig2": &mockFailureReasons{reasons: []string{"max node group size reached"}},
+						},
+						RejectedNodeGroups: map[string]status.Reasons{
+							"mig1": orchestrator.ScaleUpExecutionErrorReason,
+							"mig3": clustersnapshot.NewFailingPredicateError(nil, "NodeResourcesFit", []string{"Insufficient cpu"}, "msg", ""),
+						},
+					},
+				},
+			},
+			napStatus: &vistypes.NapStatus{Result: autoprovisioning.NapDisabled},
+			expectedReasons: &Reasons{
+				TopLevel:    vistypes.NewNoScaleUpUnexpectedErrorMsg(),
+				TopLevelNap: vistypes.NewNoScaleUpNapDisabledMsg(),
+				SkippedMigs: []*vistypes.MigExplanation{
+					{Mig: mig2, Reason: vistypes.NewNoScaleUpMigSkippedMsg([]string{"max node group size reached"})},
+				},
+				PodGroups: []*vistypes.PodGroupExplanation{
+					{
+						SamplePod: pod1,
+						PodCount:  1,
+						MigReasons: map[string]*vistypes.MigExplanation{
+							"mig1": {Mig: mig1, Reason: vistypes.NewNoScaleUpMigUnknownReasonMsg()},
+							"mig3": {Mig: mig3, Reason: vistypes.NewNoScaleUpMigFailingPredicateMsg("NodeResourcesFit", []string{"Insufficient cpu"})},
+						},
+						NapReasons: []*vistypes.Message{},
+					},
+				},
+			},
+		},
+		{
+			name: "theoretical NAP MIG with ScaleUpExecutionErrorReason maps to zonal unexpected error instead of failing predicates",
+			scaleUpStatus: &vistypes.ScaleUpStatus{
+				Result:         status.ScaleUpError,
+				ConsideredMigs: []*vistypes.GkeMig{napMigZ1, napMigZ1b},
+				NoScaleUpInfos: []*vistypes.NoScaleUpInfo{
+					{
+						Pod: pod1,
+						RejectedNodeGroups: map[string]status.Reasons{
+							"nap-z1":   orchestrator.ScaleUpExecutionErrorReason,
+							"nap-z1-b": clustersnapshot.NewFailingPredicateError(nil, "NodeResourcesFit", []string{"Insufficient cpu"}, "msg", ""),
+						},
+					},
+				},
+			},
+			napStatus: &vistypes.NapStatus{
+				Result: autoprovisioning.ProcessingOk,
+				PodStatuses: map[string]autoprovisioning.PodProcessingStatus{
+					"puid1": {Picked: true},
+				},
+			},
+			expectedReasons: &Reasons{
+				TopLevel: vistypes.NewNoScaleUpUnexpectedErrorMsg(),
+				PodGroups: []*vistypes.PodGroupExplanation{
+					{
+						SamplePod:  pod1,
+						PodCount:   1,
+						MigReasons: map[string]*vistypes.MigExplanation{},
+						NapReasons: []*vistypes.Message{
+							vistypes.NewNoScaleUpNapPodZonalUnexpectedErrorMsg("z1"),
+						},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			nsu := NewNoScaleUp(time.Minute, false, nil)
+			reasons := nsu.GetNewReasons(tc.scaleUpStatus, tc.napStatus, time.Now())
+			assert.Equal(t, tc.expectedReasons, reasons)
+		})
+	}
+}

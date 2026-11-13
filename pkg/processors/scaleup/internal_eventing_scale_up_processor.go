@@ -64,7 +64,9 @@ func (p *InternalEventingScaleUpStatusProcessor) EnableProvReqProcessing() {
 // scale-up status.
 func (p *InternalEventingScaleUpStatusProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, scaleUpStatus *status.ScaleUpStatus) {
 	consideredNodeGroupsMap := nodeGroupListToMapById(scaleUpStatus.ConsideredNodeGroups)
-	if scaleUpStatus.Result != status.ScaleUpSuccessful {
+	// As in the OSS EventingScaleUpStatusProcessor, NotTriggerScaleUp events are delayed when a
+	// scale-up was attempted. Pods whose scale-up failed get FailedScaleUp events instead.
+	if scaleUpStatus.Result != status.ScaleUpSuccessful && scaleUpStatus.Result != status.ScaleUpError {
 		processedPRs := sets.New[types.UID]()
 		for _, noScaleUpInfo := range scaleUpStatus.PodsRemainUnschedulable {
 
