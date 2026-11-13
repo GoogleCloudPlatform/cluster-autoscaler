@@ -135,6 +135,18 @@ func TestEventingScaleUpStatusProcessor(t *testing.T) {
 			expectedCRs:            1,
 			expectedPRs:            1,
 		},
+		{
+			caseName: "scaleUpErrorWithCRsAndPRs",
+			scaleUpStatus: &status.ScaleUpStatus{
+				Result:                  status.ScaleUpError,
+				PodsTriggeredScaleUp:    []*apiv1.Pod{p3},
+				PodsRemainUnschedulable: []status.NoScaleUpInfo{nsi1, nsi2},
+			},
+			CRsRemainUnschedulable: []*cr_types.CapacityRequest{cr2},
+			PRsRemainUnschedulable: []*provreqwrapper.ProvisioningRequest{pr1},
+			// NotTriggerScaleUp events are delayed on ScaleUpErrors.
+			expectedNoTriggered: 0,
+		},
 	}
 
 	for _, tc := range testCases {

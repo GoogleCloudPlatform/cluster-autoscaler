@@ -43,6 +43,7 @@ import (
 	vistypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/visibility/types"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
+	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaleup/orchestrator"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/callbacks"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/status"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot"
@@ -393,6 +394,77 @@ func TestEmitNoScaleUpEvent_SkipsWhenNoUnschedulablePods(t *testing.T) {
 
 	noScaleUpMock.AssertNotCalled(t, "GetNewReasons", mock.Anything, mock.Anything, mock.Anything)
 	loggerMock.AssertNotCalled(t, "LogEvent", mock.Anything)
+}
+
+func TestEmitNoScaleUpEvent_OnScaleUpError(t *testing.T) {
+	fakeRecorder := kube_record.NewFakeRecorder(5)
+	autoscalingCtx := &ca_context.AutoscalingContext{
+		AutoscalingKubeClients: ca_context.AutoscalingKubeClients{Recorder: fakeRecorder},
+		ProcessorCallbacks:     callbacks.NewTestProcessorCallbacks(),
+	}
+	loggerMock := new(visibility.MockEventLogger)
+	loggerMock.On("LogEvent", mock.Anything).Return(nil).Once()
+	processor := ScaleUpStatusVisibilityProcessor{
+		logger:                   loggerMock,
+		opts:                     visibility.VisibilityOptions{EmitNoScaleUpEvents: true},
+		data:                     NewSharedData(),
+		idGen:                    new(visibility.MockEventIDGenerator),
+		noScaleUp:                noscaleup.NewNoScaleUp(time.Minute, false, nil),
+		failedScaleUpEventLogger: events.NewFailedScaleUpEventLogger(),
+	}
+
+	failedMig := createTestMigWithZone("mig1", "europe-west3-a")
+	triggeringPod := makeV1Pod("p1", "ns1")
+	triggeringPod.UID = "uid-p1"
+	untoleratingPod := makeV1Pod("p2", "ns1")
+	untoleratingPod.UID = "uid-p2"
+	scaleUpErr := errors.NewAutoscalerError(errors.CloudProviderError, "cannot call createInstances when the instance group manager is autoscaled")
+	scaleUpStatus := &status.ScaleUpStatus{
+		Result:                 status.ScaleUpError,
+		ScaleUpError:           &scaleUpErr,
+		PodsTriggeredScaleUp:   []*apiv1.Pod{triggeringPod},
+		FailedResizeNodeGroups: []cloudprovider.NodeGroup{failedMig},
+		ConsideredNodeGroups:   []cloudprovider.NodeGroup{failedMig},
+		PodsRemainUnschedulable: []status.NoScaleUpInfo{
+			{Pod: triggeringPod, RejectedNodeGroups: map[string]status.Reasons{failedMig.Id(): orchestrator.ScaleUpExecutionErrorReason}},
+			{Pod: untoleratingPod, RejectedNodeGroups: map[string]status.Reasons{failedMig.Id(): clustersnapshot.NewFailingPredicateError(untoleratingPod, "TaintToleration", []string{"untolerated taint"}, "", "")}},
+		},
+	}
+	processor.Process(t.Context(), autoscalingCtx, scaleUpStatus)
+	close(fakeRecorder.Events)
+
+	var recordedEvents []string
+	for event := range fakeRecorder.Events {
+		recordedEvents = append(recordedEvents, event)
+	}
+	// The failure is reported to the pod that triggered the scale-up as a FailedScaleUp event.
+	if assert.Len(t, recordedEvents, 1) {
+		assert.Contains(t, recordedEvents[0], "FailedScaleUp")
+	}
+
+	// And CA Visibility emits a NoScaleUp event with TopLevel UnexpectedError
+	// and resolved per-MIG explanations.
+	loggerMock.AssertExpectations(t)
+	loggedNoScaleUpData := loggerMock.Calls[0].Arguments.Get(0).(*vispb.AutoscalerEvent).GetNoDecisionStatus().GetNoScaleUp()
+	if diff := cmp.Diff(vistypes.NewNoScaleUpUnexpectedErrorMsg().Proto(), loggedNoScaleUpData.GetReason(), protocmp.Transform()); diff != "" {
+		t.Errorf("GetReason() diff (-want +got):\n%s", diff)
+	}
+	assert.Equal(t, int32(2), loggedNoScaleUpData.GetUnhandledPodGroupsTotalCount())
+
+	reasonsByPod := make(map[string][]*vispb.MigExplanation)
+	for _, pg := range loggedNoScaleUpData.GetUnhandledPodGroups() {
+		reasonsByPod[pg.GetPodGroup().GetSamplePod().GetName()] = pg.GetRejectedMigs()
+	}
+	if assert.Len(t, reasonsByPod["p1"], 1) {
+		if diff := cmp.Diff(vistypes.NewNoScaleUpMigUnknownReasonMsg().Proto(), reasonsByPod["p1"][0].GetReason(), protocmp.Transform()); diff != "" {
+			t.Errorf("p1 rejected MIG reason diff (-want +got):\n%s", diff)
+		}
+	}
+	if assert.Len(t, reasonsByPod["p2"], 1) {
+		if diff := cmp.Diff(vistypes.NewNoScaleUpMigFailingPredicateMsg("TaintToleration", []string{"untolerated taint"}).Proto(), reasonsByPod["p2"][0].GetReason(), protocmp.Transform()); diff != "" {
+			t.Errorf("p2 rejected MIG reason diff (-want +got):\n%s", diff)
+		}
+	}
 }
 
 func TestNoScaleUpNegativeEventsFlag(t *testing.T) {

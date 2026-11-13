@@ -30,6 +30,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/reservations"
 	vistypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/visibility/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/zonetypes"
+	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaleup/orchestrator"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/status"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
@@ -239,6 +240,14 @@ func (ns *throttledNoScaleUp) computePodLevelRejectedMigReasons(noScaleUpInfo *v
 			continue
 		}
 
+		// Orchestrator-level rejections (e.g. ScaleUpExecutionErrorReason, AllOrNothingReason,
+		// ExpansionOptionsFilteredOutReason, NoScaleUpOptionsAvailableReason)
+		// are reported as an unknown reason.
+		if _, ok := reasons.(*orchestrator.RejectedReasons); ok {
+			result[mig.Id] = &vistypes.MigExplanation{Mig: mig, Reason: vistypes.NewNoScaleUpMigUnknownReasonMsg()}
+			continue
+		}
+
 		schedErr, ok := reasons.(clustersnapshot.SchedulingError)
 		if !ok {
 			klog.Errorf("CA Viz NoScaleUp: unexpected rejected MIG reason, got %s, want: something implementing clustersnapshot.SchedulingError.", reflect.TypeOf(reasons))
@@ -293,7 +302,7 @@ func (ns *throttledNoScaleUp) computePodLevelNapReasons(noScaleUpInfo *vistypes.
 			reasons = append(reasons, vistypes.NewNoScaleUpNapPodZonalCapacityConstraintsMsg(zone))
 		}
 
-		if skippedMigsDiv.hasInternalErrors() || disregardedMigsDiv.hasInternalErrors() {
+		if skippedMigsDiv.hasInternalErrors() || rejectedMigsDiv.hasInternalErrors() || disregardedMigsDiv.hasInternalErrors() {
 			// This means that there were "shouldn't happen" errors for some migs.
 			reasons = append(reasons, vistypes.NewNoScaleUpNapPodZonalUnexpectedErrorMsg(zone))
 		}
