@@ -17,23 +17,30 @@ package vizlogs
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/record"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/ccc"
 	integration_flexadvisor "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/flexadvisor"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/pod"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/recorder"
 	integration_synctest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/synctest"
 	vispb "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/visibility/proto"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	tu "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
@@ -854,6 +861,105 @@ func TestNoScaleUpVisibilityLogs_HtnapTriggerDoesNotIncludeFlexAdvisorData(t *te
 						MessageId: "no.scale.up.mig.capacity.constraints",
 					},
 				}, "RejectedMigs for rs-blocked")
+			}
+		}
+	})
+}
+
+func drainRecorderEvents(rec *record.FakeRecorder) []string {
+	var events []string
+	for {
+		select {
+		case e := <-rec.Events:
+			events = append(events, e)
+		default:
+			return events
+		}
+	}
+}
+
+// TestNoScaleUpVisibilityLogs_ScaleUpExecutionError verifies that when GCE rejects
+// createInstances on an externally autoscaled MIG, CA Visibility emits a NoScaleUp event
+// with TopLevel no.scale.up.unexpected.error and resolved per-MIG explanations, while
+// emitting FailedScaleUp (and not NotTriggerScaleUp) on the triggering pod.
+func TestNoScaleUpVisibilityLogs_ScaleUpExecutionError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer integration_synctest.TearDown(cancel)
+		infra := integration.SetupInfrastructure(ctx, t)
+
+		nodePools := []*gke_api_beta.NodePool{
+			integration.EmptyNodePool("pool-small").WithMachineType("n1-standard-2").WithLocations("us-central1-b").Build(),
+			integration.EmptyNodePool("pool-autoscaled").WithMachineType("n1-standard-4").WithLocations("us-central1-b").Build(),
+			integration.EmptyNodePool("pool-maxed").WithMachineType("n1-standard-8").WithLocations("us-central1-b").WithMax(0).Build(),
+		}
+
+		testConfig := integration.NewTestConfig().
+			WithNodePools(nodePools...).
+			WithOverrides(
+				integration.WithAutoscalerVisibility(true),
+				integration.WithEmitNoScaleUpCAVizEvents(true),
+				func(o *options.AutoscalingOptions) *options.AutoscalingOptions {
+					o.ProvisioningRequestEnabled = true
+					return o
+				},
+			)
+
+		autoscaler, err := integration.SetupAutoscaler(ctx, t, testConfig, infra)
+		require.NoError(t, err)
+		fakeRecorder := recorder.SetupFakeRecorder(autoscaler)
+		autoscaler.Recorder = fakeRecorder
+
+		require.NoError(t, infra.Fakes.GceService.SetMigAutoscaler(gce.GceRef{
+			Project: integration.DefaultProject(),
+			Zone:    "us-central1-b",
+			Name:    "pool-autoscaled",
+		}, "https://www.googleapis.com/compute/v1/projects/test-project/zones/us-central1-b/autoscalers/gce-autoscaler"))
+
+		infra.Fakes.EventLogger.Clear()
+		pendingPod := tu.BuildTestPod("pod-1", 3000, 1000, tu.MarkUnschedulable(), pod.WithOwnerReplicaSet("rs-1"))
+		infra.Fakes.K8s.AddPod(pendingPod)
+
+		integration_synctest.MustFailRunOnceAfter(ctx, t, autoscaler, 6*time.Minute, errors.CloudProviderError, "conditionNotMet")
+
+		// Verify pod events: FailedScaleUp is emitted, NotTriggerScaleUp is not.
+		recordedEvents := drainRecorderEvents(fakeRecorder)
+		var failedScaleUpCount, notTriggerCount int
+		for _, ev := range recordedEvents {
+			if strings.Contains(ev, "FailedScaleUp") {
+				failedScaleUpCount++
+			}
+			if strings.Contains(ev, "NotTriggerScaleUp") {
+				notTriggerCount++
+			}
+		}
+		assert.Equal(t, 1, failedScaleUpCount, "Expected exactly 1 FailedScaleUp pod event, got: %v", recordedEvents)
+		assert.Equal(t, 0, notTriggerCount, "Expected 0 NotTriggerScaleUp pod events, got: %v", recordedEvents)
+
+		// Verify CA Visibility NoScaleUp event has TopLevel unexpected
+		// error + all 3 MIG explanations resolved.
+		noScaleUpEvents := infra.Fakes.EventLogger.NoScaleUpEvents()
+		if assert.NotEmpty(t, noScaleUpEvents, "Expected a NoScaleUp visibility event on ScaleUpError") {
+			lastEvent := noScaleUpEvents[len(noScaleUpEvents)-1]
+			assert.Equal(t, &vispb.ParametrizedMessage{
+				MessageId: "no.scale.up.unexpected.error",
+			}, lastEvent.GetReason())
+			assertMigExplanationsByNodePool(t, lastEvent.GetSkippedMigs(), map[string]*vispb.ParametrizedMessage{
+				"pool-maxed": {
+					MessageId:  "no.scale.up.mig.skipped",
+					Parameters: []string{"max node group size reached"},
+				},
+			}, "SkippedMigs")
+			if assert.Len(t, lastEvent.GetUnhandledPodGroups(), 1) {
+				assertMigExplanationsByNodePool(t, lastEvent.GetUnhandledPodGroups()[0].GetRejectedMigs(), map[string]*vispb.ParametrizedMessage{
+					"pool-autoscaled": {
+						MessageId: "no.scale.up.mig.unknown.reason",
+					},
+					"pool-small": {
+						MessageId:  "no.scale.up.mig.failing.predicate",
+						Parameters: []string{"NodeResourcesFit", "Insufficient cpu"},
+					},
+				}, "RejectedMigs")
 			}
 		}
 	})
