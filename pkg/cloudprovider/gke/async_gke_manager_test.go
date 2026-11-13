@@ -319,67 +319,112 @@ func TestAsyncMgr_CreateNodePoolAsyncRetries(t *testing.T) {
 }
 
 func TestAsyncMgr_ScaleUpOfProcessedUpcomingNodePoolShouldScaleUpCreatedNodeGroup(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := newAsyncGkeManagerTestContext(t)
-		mig, nodePool := ctx.sampleMigWithNodePool()
-		asyncGkeManager := ctx.asyncGkeManager
-		// given already initialized async created node pool
-		result, initializer := ctx.createNodePoolAsyncOrFail(mig)
-		ctx.gkeManager.finalizeNodePoolCreation(nodePool)
-		asyncResult := initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
-		ctx.awaitAsyncTasks()
-		// when upcoming node group are scaled up
-		upcomingMig := result.MainCreatedMig
-		createdMig := asyncResult.CreationResult.MainCreatedNodeGroup
-		assert.NoError(t, asyncGkeManager.SetMigSize(upcomingMig, 10))
-		// then the underlying created node groups should scaled up as well
-		assert.Equal(t, 10, ctx.gkeManager.GetMigInstances(createdMig.Id()))
-		// and when instance creation happens, it should trigger re-initialization
-		assert.NoError(t, asyncGkeManager.CreateInstances(upcomingMig, 1))
+	tests := []struct {
+		name    string
+		scaleUp func(mgr *asyncGkeManager, mig gce.Mig, delta int64) error
+	}{
+		{
+			name:    "CreateInstances",
+			scaleUp: (*asyncGkeManager).CreateInstances,
+		},
+		{
+			name:    "CreateResizeRequest",
+			scaleUp: (*asyncGkeManager).CreateResizeRequest,
+		},
+		{
+			name:    "CreateFlexResizeRequests",
+			scaleUp: (*asyncGkeManager).CreateFlexResizeRequests,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := newAsyncGkeManagerTestContext(t)
+				mig, nodePool := ctx.sampleMigWithNodePool()
+				asyncGkeManager := ctx.asyncGkeManager
+				// given already initialized async created node pool
+				result, initializer := ctx.createNodePoolAsyncOrFail(mig)
+				ctx.gkeManager.finalizeNodePoolCreation(nodePool)
+				asyncResult := initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
+				ctx.awaitAsyncTasks()
+				// when upcoming node group are scaled up
+				upcomingMig := result.MainCreatedMig
+				createdMig := asyncResult.CreationResult.MainCreatedNodeGroup
+				assert.NoError(t, asyncGkeManager.SetMigSize(upcomingMig, 10))
+				// then the underlying created node groups should scaled up as well
+				assert.Equal(t, 10, ctx.gkeManager.GetMigInstances(createdMig.Id()))
+				// and when instance creation happens, it should trigger re-initialization
+				assert.NoError(t, tc.scaleUp(asyncGkeManager, upcomingMig, 1))
+				assert.Equal(t, 10, ctx.gkeManager.GetMigInstances(createdMig.Id()))
 
-		// Await the second run of the initializer
-		_ = initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
+				// Await the second run of the initializer
+				_ = initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
 
-		// And verify the target size was updated to 11 (10 + 1)
-		assert.Equal(t, int64(11), initializer.GetTargetSize(upcomingMig.Id()))
-		ctx.assertNoOngoingNodePoolOps()
-	})
+				// And verify the target size was updated to 11 (10 + 1)
+				assert.Equal(t, int64(11), initializer.GetTargetSize(upcomingMig.Id()))
+				ctx.assertNoOngoingNodePoolOps()
+			})
+		})
+	}
 }
 
 func TestAsyncMgr_ScaleUpDuringInitializationShouldTriggerReinitialization(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := newAsyncGkeManagerTestContext(t)
-		mig, nodePool := ctx.sampleMigWithNodePool()
-		asyncGkeManager := ctx.asyncGkeManager
+	tests := []struct {
+		name    string
+		scaleUp func(mgr *asyncGkeManager, mig gce.Mig, delta int64) error
+	}{
+		{
+			name:    "CreateInstances",
+			scaleUp: (*asyncGkeManager).CreateInstances,
+		},
+		{
+			name:    "CreateResizeRequest",
+			scaleUp: (*asyncGkeManager).CreateResizeRequest,
+		},
+		{
+			name:    "CreateFlexResizeRequests",
+			scaleUp: (*asyncGkeManager).CreateFlexResizeRequests,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := newAsyncGkeManagerTestContext(t)
+				mig, nodePool := ctx.sampleMigWithNodePool()
+				asyncGkeManager := ctx.asyncGkeManager
 
-		// Given a scheduled async node pool creation
-		result, initializer := ctx.createNodePoolAsyncOrFail(mig)
-		upcomingMig := result.MainCreatedMig
+				// Given a scheduled async node pool creation
+				result, initializer := ctx.createNodePoolAsyncOrFail(mig)
+				upcomingMig := result.MainCreatedMig
 
-		// Block the initializer so we can simulate concurrent activity
-		initializer.BlockInitialization()
+				// Block the initializer so we can simulate concurrent activity
+				initializer.BlockInitialization()
 
-		// Trigger the async node pool creation to finish and start initialization
-		ctx.gkeManager.finalizeNodePoolCreation(nodePool)
+				// Trigger the async node pool creation to finish and start initialization
+				ctx.gkeManager.finalizeNodePoolCreation(nodePool)
 
-		// Wait for the initializer to start running and hit the block
-		_ = initializer.AwaitResultOrFail()
+				// Wait for the initializer to start running and hit the block
+				firstRunResult := initializer.AwaitResultOrFail()
+				createdMig := firstRunResult.CreationResult.MainCreatedNodeGroup
 
-		// When a scale-up happens during the initialization process
-		assert.NoError(t, asyncGkeManager.CreateInstances(upcomingMig, 5))
+				// When a scale-up happens during the initialization process
+				assert.NoError(t, tc.scaleUp(asyncGkeManager, upcomingMig, 5))
+				assert.Equal(t, 0, ctx.gkeManager.GetMigInstances(createdMig.Id()))
 
-		// Then unblock the first initialization run
-		initializer.UnblockInitialization()
+				// Then unblock the first initialization run
+				initializer.UnblockInitialization()
 
-		// And await the automatically triggered second run
-		_ = initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
+				// And await the automatically triggered second run
+				_ = initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
 
-		// Verify the target size was correctly updated
-		assert.Equal(t, int64(5), initializer.GetTargetSize(upcomingMig.Id()))
+				// Verify the target size was correctly updated
+				assert.Equal(t, int64(5), initializer.GetTargetSize(upcomingMig.Id()))
 
-		ctx.awaitAsyncTasks()
-		ctx.assertNoOngoingNodePoolOps()
-	})
+				ctx.awaitAsyncTasks()
+				ctx.assertNoOngoingNodePoolOps()
+			})
+		})
+	}
 }
 
 func TestAsyncMgr_ScaleUpConcurrentWithCreationCompletion(t *testing.T) {
@@ -1577,6 +1622,20 @@ func (c *testExtendedGkeManager) GetRecordedRecommendations(migId string) []Scal
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	return slices.Clone(c.recordedRecommendations[migId])
+}
+
+func (c *testExtendedGkeManager) CreateResizeRequest(mig gce.Mig, delta int64) error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.migInstances[mig.Id()] += delta
+	return nil
+}
+
+func (c *testExtendedGkeManager) CreateFlexResizeRequests(mig gce.Mig, delta int64) error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.migInstances[mig.Id()] += delta
+	return nil
 }
 
 func (c *testExtendedGkeManager) GetMigInstances(migId string) int {
