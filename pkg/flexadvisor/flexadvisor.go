@@ -35,12 +35,21 @@ import (
 )
 
 const (
-	keepAliveInterval                   = 10 * time.Minute
+	// DefaultKeepAliveInterval is the default TTL before an idle flexibility
+	// scope is expired from async refresh.
+	DefaultKeepAliveInterval = 10 * time.Minute
+	// DefaultFastRefreshInterval is the default background refresh and
+	// scope-cleanup interval in normal polling mode.
+	DefaultFastRefreshInterval = 10 * time.Second
+	// DefaultSlowRefreshInterval is the default background refresh interval
+	// in slow adaptive polling mode.
+	DefaultSlowRefreshInterval = 20 * time.Second
+)
+
+const (
 	defaultMaxScopes                    = 50
 	defaultMaxInstanceConfigs           = 200
 	scopeStalenessThreshold             = 30 * time.Second
-	defaultFastRefreshInterval          = 10 * time.Second
-	defaultSlowRefreshInterval          = 20 * time.Second
 	defaultShardBasedSchedulingCooldown = 5 * time.Minute
 )
 
@@ -169,7 +178,7 @@ func NewFlexAdvisor(ctx context.Context, adviceProvider api.AdviceProvider, cccL
 		opt(f)
 	}
 
-	go wait.BackoffUntil(f.removeExpiredFlexibilityScopes, &backOffManager{f.clock, defaultFastRefreshInterval, nil}, true, f.context.Done())
+	go wait.BackoffUntil(f.removeExpiredFlexibilityScopes, &backOffManager{f.clock, DefaultFastRefreshInterval, nil}, true, f.context.Done())
 	return f, nil
 }
 
@@ -341,14 +350,14 @@ func (f *flexAdvisor) experimentsManager() experiments.Manager {
 func (f *flexAdvisor) activeScopeTtl() time.Duration {
 	manager := f.experimentsManager()
 	if manager == nil {
-		return keepAliveInterval
+		return DefaultKeepAliveInterval
 	}
 	duration := manager.EvaluateDurationSecondsFlagOrFailsafe(
 		experiments.FlexAdvisorScopeKeepAliveSecondsFlag,
-		keepAliveInterval,
+		DefaultKeepAliveInterval,
 	)
 	if duration <= 0 {
-		return keepAliveInterval
+		return DefaultKeepAliveInterval
 	}
 	return duration
 }
@@ -406,25 +415,25 @@ func (f *flexAdvisor) DeactivateFastPolling(flexibilityScopeKey string) {
 
 func getRefreshIntervalForPollingSpeed(manager experiments.Manager, speed pollingSpeed) time.Duration {
 	if manager == nil {
-		return defaultFastRefreshInterval
+		return DefaultFastRefreshInterval
 	}
 	switch speed {
 	case pollingSpeedSlow:
 		if interval := manager.EvaluateDurationSecondsFlagOrFailsafe(
 			experiments.FlexAdvisorAdaptivePollingSlowIntervalSecondsFlag,
-			defaultSlowRefreshInterval,
+			DefaultSlowRefreshInterval,
 		); interval > 0 {
 			return interval
 		}
-		return defaultSlowRefreshInterval
+		return DefaultSlowRefreshInterval
 	default:
 		if interval := manager.EvaluateDurationSecondsFlagOrFailsafe(
 			experiments.FlexAdvisorScopeRefreshIntervalSecondsFlag,
-			defaultFastRefreshInterval,
+			DefaultFastRefreshInterval,
 		); interval > 0 {
 			return interval
 		}
-		return defaultFastRefreshInterval
+		return DefaultFastRefreshInterval
 	}
 }
 

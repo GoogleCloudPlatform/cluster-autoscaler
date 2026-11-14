@@ -2546,7 +2546,7 @@ func TestFlexAdvisor_ActivateAndDeactivateFastPolling(t *testing.T) {
 			},
 			registerScope:    true,
 			wantPollingSpeed: pollingSpeedFast,
-			wantTtl:          keepAliveInterval,
+			wantTtl:          DefaultKeepAliveInterval,
 		},
 		{
 			name:               "ActivateFastPolling in default mode (shard-based) - switches scope to pollingSpeedFast and restores 10m keep-alive",
@@ -2557,7 +2557,7 @@ func TestFlexAdvisor_ActivateAndDeactivateFastPolling(t *testing.T) {
 			},
 			registerScope:    true,
 			wantPollingSpeed: pollingSpeedFast,
-			wantTtl:          keepAliveInterval,
+			wantTtl:          DefaultKeepAliveInterval,
 		},
 		{
 			name:               "DeactivateFastPolling in default mode (shard-based) - switches to pollingSpeedSlow and updates scope TTL to default 5m cooldown",
@@ -2665,7 +2665,7 @@ func TestFlexAdvisor_ActivateAndDeactivateFastPolling(t *testing.T) {
 			registerScope:    true,
 			reRegisterAfter:  true,
 			wantPollingSpeed: pollingSpeedSlow,
-			wantTtl:          keepAliveInterval,
+			wantTtl:          DefaultKeepAliveInterval,
 		},
 		{
 			name: "ActivateFastPolling when FlexAdvisorProcessing is disabled - no-op on speed and TTL",
@@ -2851,7 +2851,7 @@ func TestFlexAdvisor_ShardProcessorLazyPrefetchLifecycle(t *testing.T) {
 				require.Equal(t, tc.wantPrefetched, s2Exists)
 				if tc.wantPrefetched {
 					assert.Equal(t, pollingSpeedSlow, s2After.getPollingSpeed())
-					assert.Equal(t, keepAliveInterval, s2TtlAfter)
+					assert.Equal(t, DefaultKeepAliveInterval, s2TtlAfter)
 
 					// Next loop selects scope-2 and promotes it from slow to fast polling.
 					sp.ProcessIncomingShards([]*podsharding.PodShard{cccShard("scope-2"), cccShard("scope-1")})
