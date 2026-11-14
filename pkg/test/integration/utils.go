@@ -168,7 +168,7 @@ func NewFakeSet(ctx context.Context, t testing.TB) *FakeSet {
 	balloonReactor := reactors.InstallBalloonPodReactor(kubeClient)
 	informerFactory := informers.NewSharedInformerFactory(kubeClient, 0)
 	k8s := fake_k8s.NewKubernetes(kubeClient, informerFactory)
-	gceService := fakegce.NewGceClient(t, k8s)
+	gceService := fakegce.NewGceClient(t, k8s).WithDefaultNetwork(defaultProject)
 	rrClient := resizerequest.NewResizeRequestClient(gceService)
 	mccClient := setupFakeMachineConfigClient()
 	eventLogger := visibilityfake.NewEventLogger()
@@ -262,6 +262,7 @@ func DefaultAutoscalingBuilder(
 		WithDefaultDiskTypes().
 		WithDefaultAccelerators().
 		WithDefaultMachineTypes().
+		WithDefaultNetwork(config.ProjectID).
 		WithTemplates(config.InstanceTemplates...).
 		WithReservations(config.Reservations)
 

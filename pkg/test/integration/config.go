@@ -191,6 +191,52 @@ func deepCopyClusterAutoscaling(src *gke_api_beta.ClusterAutoscaling) *gke_api_b
 	return &dst
 }
 
+func deepCopyNetworkConfig(src *gke_api_beta.NetworkConfig) *gke_api_beta.NetworkConfig {
+	if src == nil {
+		return nil
+	}
+	dst := *src
+	dst.ForceSendFields = append([]string(nil), src.ForceSendFields...)
+	dst.NullFields = append([]string(nil), src.NullFields...)
+	if src.DataplaneV2Config != nil {
+		dpv2 := *src.DataplaneV2Config
+		dpv2.ForceSendFields = append([]string(nil), src.DataplaneV2Config.ForceSendFields...)
+		dpv2.NullFields = append([]string(nil), src.DataplaneV2Config.NullFields...)
+		dst.DataplaneV2Config = &dpv2
+	}
+	if src.DefaultSnatStatus != nil {
+		snat := *src.DefaultSnatStatus
+		snat.ForceSendFields = append([]string(nil), src.DefaultSnatStatus.ForceSendFields...)
+		snat.NullFields = append([]string(nil), src.DefaultSnatStatus.NullFields...)
+		dst.DefaultSnatStatus = &snat
+	}
+	if src.DnsConfig != nil {
+		dns := *src.DnsConfig
+		dns.ForceSendFields = append([]string(nil), src.DnsConfig.ForceSendFields...)
+		dns.NullFields = append([]string(nil), src.DnsConfig.NullFields...)
+		dst.DnsConfig = &dns
+	}
+	if src.GatewayApiConfig != nil {
+		gw := *src.GatewayApiConfig
+		gw.ForceSendFields = append([]string(nil), src.GatewayApiConfig.ForceSendFields...)
+		gw.NullFields = append([]string(nil), src.GatewayApiConfig.NullFields...)
+		dst.GatewayApiConfig = &gw
+	}
+	if src.NetworkPerformanceConfig != nil {
+		perf := *src.NetworkPerformanceConfig
+		perf.ForceSendFields = append([]string(nil), src.NetworkPerformanceConfig.ForceSendFields...)
+		perf.NullFields = append([]string(nil), src.NetworkPerformanceConfig.NullFields...)
+		dst.NetworkPerformanceConfig = &perf
+	}
+	if src.ServiceExternalIpsConfig != nil {
+		ext := *src.ServiceExternalIpsConfig
+		ext.ForceSendFields = append([]string(nil), src.ServiceExternalIpsConfig.ForceSendFields...)
+		ext.NullFields = append([]string(nil), src.ServiceExternalIpsConfig.NullFields...)
+		dst.ServiceExternalIpsConfig = &ext
+	}
+	return &dst
+}
+
 // NewTestConfig creates a test config pre-populated with Default settings.
 func NewTestConfig() *TestConfig {
 	defaultOpts := config.AutoscalingOptions{
@@ -202,6 +248,7 @@ func NewTestConfig() *TestConfig {
 	defaultCluster.Locations = make([]string, len(DefaultCluster.Locations))
 	copy(defaultCluster.Locations, DefaultCluster.Locations)
 	defaultCluster.Autoscaling = deepCopyClusterAutoscaling(DefaultCluster.Autoscaling)
+	defaultCluster.NetworkConfig = deepCopyNetworkConfig(DefaultCluster.NetworkConfig)
 
 	return &TestConfig{
 		BaseOptions:         &defaultOpts,
@@ -427,6 +474,12 @@ func (c *TestConfig) ResolveCluster() gke_api_beta.Cluster {
 	var cluster gke_api_beta.Cluster
 	if c.Cluster != nil {
 		cluster = *c.Cluster
+		cluster.NetworkConfig = deepCopyNetworkConfig(c.Cluster.NetworkConfig)
+	}
+	if cluster.NetworkConfig == nil && c.ProjectID != "" {
+		cluster.NetworkConfig = &gke_api_beta.NetworkConfig{
+			Network: fmt.Sprintf("projects/%s/global/networks/default", c.ProjectID),
+		}
 	}
 
 	Apply(&cluster, c.ClusterOverrides...)

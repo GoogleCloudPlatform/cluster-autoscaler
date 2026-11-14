@@ -17,12 +17,85 @@ package fake
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	gcev1 "google.golang.org/api/compute/v1"
+	"google.golang.org/api/googleapi"
 	gceinternal "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 )
+
+func TestFetchNetwork(t *testing.T) {
+	inputCustom := &gcev1.Network{
+		Name:           "custom-vpc",
+		SelfLinkWithId: "https://www.googleapis.com/compute/v1/projects/test-project/global/networks/999",
+		Subnetworks:    []string{"subnet-a", "subnet-b"},
+		RoutingConfig:  &gcev1.NetworkRoutingConfig{RoutingMode: "REGIONAL"},
+		Params:         &gcev1.NetworkParams{ResourceManagerTags: map[string]string{"tagKeys/1": "tagValues/2"}},
+		Peerings:       []*gcev1.NetworkPeering{{Name: "peer-1", State: "ACTIVE"}},
+	}
+	client := NewGceClient(t, nil).
+		WithNetworks("test-project", &gcev1.Network{Name: "early-vpc"}).
+		WithDefaultNetwork("").
+		WithDefaultNetwork("test-project").
+		WithNetworks("test-project", inputCustom)
+
+	// Mutating the caller's input after registration must not mutate stored
+	// state.
+	inputCustom.Subnetworks[0] = "mutated-input-subnet"
+	inputCustom.RoutingConfig.RoutingMode = "GLOBAL"
+	inputCustom.Params.ResourceManagerTags["tagKeys/1"] = "mutated-input-tag"
+	inputCustom.Peerings[0].State = "INACTIVE"
+
+	defaultNet, err := client.FetchNetwork("test-project", "default")
+	require.NoError(t, err)
+	assert.Equal(t, "default", defaultNet.Name)
+	assert.NotEmpty(t, defaultNet.SelfLink)
+	assert.Equal(t, DefaultNetworkSelfLinkWithId("test-project"), defaultNet.SelfLinkWithId)
+
+	earlyNet, err := client.FetchNetwork("test-project", "early-vpc")
+	require.NoError(t, err)
+	assert.NotEqual(t, defaultNet.Id, earlyNet.Id)
+
+	// Mutating the returned struct must not mutate the stored network.
+	defaultNet.Name = "mutated"
+	defaultNetAgain, err := client.FetchNetwork("test-project", "default")
+	require.NoError(t, err)
+	assert.Equal(t, "default", defaultNetAgain.Name)
+
+	customNet, err := client.FetchNetwork("test-project", "custom-vpc")
+	require.NoError(t, err)
+	assert.Equal(t, "https://www.googleapis.com/compute/v1/projects/test-project/global/networks/999", customNet.SelfLinkWithId)
+	assert.Equal(t, []string{"subnet-a", "subnet-b"}, customNet.Subnetworks)
+	assert.Equal(t, "REGIONAL", customNet.RoutingConfig.RoutingMode)
+	assert.Equal(t, "tagValues/2", customNet.Params.ResourceManagerTags["tagKeys/1"])
+	assert.Equal(t, "ACTIVE", customNet.Peerings[0].State)
+
+	// Mutating nested slices, maps, or pointers on the returned struct must
+	// not mutate stored state.
+	customNet.Subnetworks[0] = "mutated-output-subnet"
+	customNet.RoutingConfig.RoutingMode = "GLOBAL"
+	customNet.Params.ResourceManagerTags["tagKeys/1"] = "mutated-output-tag"
+	customNet.Peerings[0].State = "INACTIVE"
+
+	customNetAgain, err := client.FetchNetwork("test-project", "custom-vpc")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"subnet-a", "subnet-b"}, customNetAgain.Subnetworks)
+	assert.Equal(t, "REGIONAL", customNetAgain.RoutingConfig.RoutingMode)
+	assert.Equal(t, "tagValues/2", customNetAgain.Params.ResourceManagerTags["tagKeys/1"])
+	assert.Equal(t, "ACTIVE", customNetAgain.Peerings[0].State)
+
+	_, err = client.FetchNetwork("test-project", "nonexistent")
+	var apiErr *googleapi.Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusNotFound, apiErr.Code)
+
+	_, err = client.FetchNetwork("", "default")
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.Code)
+}
 
 func TestCreateInstancesWithRecommendation(t *testing.T) {
 	mig := newDefaultMig(2)
