@@ -19,12 +19,17 @@ import (
 	"strings"
 	"testing"
 
+	rmpb "cloud.google.com/go/resourcemanager/apiv3/resourcemanagerpb"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	gceapiv1 "google.golang.org/api/compute/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	gkelocalssdsize "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager"
+	rmfake "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
@@ -377,4 +382,66 @@ func TestEvaluator_MixedModeNodeVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEvaluator_GetCRDConditions_ResourceManagerTags(t *testing.T) {
+	const netSelfLink = "https://www.googleapis.com/compute/v1/projects/p1/global/networks/1"
+	provider := newTestProvider().
+		WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
+		WithNetwork(&gceapiv1.Network{SelfLinkWithId: netSelfLink}).
+		Build()
+
+	tagClient := rmfake.NewClient().
+		WithTagKeys(&rmpb.TagKey{
+			Name:           "tagKeys/1",
+			ShortName:      "env",
+			NamespacedName: "p1/env",
+			Purpose:        rmpb.Purpose_GCE_FIREWALL,
+			PurposeData:    map[string]string{"network": netSelfLink},
+		}).
+		WithTagValues(&rmpb.TagValue{
+			Name:           "tagValues/2",
+			Parent:         "tagKeys/1",
+			ShortName:      "prod",
+			NamespacedName: "p1/env/prod",
+		}).
+		WithIAMPermissions("tagValues/2", resourcemanager.TagsRequiredIamPermissions)
+
+	evaluator := NewEvaluator(provider, nil, nil, tagClient, lister.NewMockCrdLister(nil), nil)
+
+	validCrd := crd.NewTestCrd(
+		crd.WithName("ccc-valid-tags"),
+		crd.WithLabel("crd-1"),
+		crd.WithScaleUpAnyway(),
+		crd.WithAutoprovisioningEnabled(),
+		crd.WithResourceManagerTags([]crd.Tag{{Key: "tagKeys/1", Value: "tagValues/2"}}),
+	)
+	assert.Empty(t, evaluator.GetCRDConditions(validCrd, map[string]*gke.GkeMig{}))
+
+	// A repeat evaluation of the same CRD and tag must hit the validation cache.
+	keyCalls, valCalls, iamCalls := tagClient.CallCounts()
+	assert.Equal(t, 1, keyCalls)
+	assert.Equal(t, 1, valCalls)
+	assert.Equal(t, 1, iamCalls)
+	assert.Empty(t, evaluator.GetCRDConditions(validCrd, map[string]*gke.GkeMig{}))
+	keyCalls2, valCalls2, iamCalls2 := tagClient.CallCounts()
+	assert.Equal(t, 1, keyCalls2)
+	assert.Equal(t, 1, valCalls2)
+	assert.Equal(t, 1, iamCalls2)
+
+	invalidCrd := crd.NewTestCrd(
+		crd.WithName("ccc-missing-tag"),
+		crd.WithLabel("crd-1"),
+		crd.WithScaleUpAnyway(),
+		crd.WithAutoprovisioningEnabled(),
+		crd.WithResourceManagerTags([]crd.Tag{{Key: "tagKeys/missing", Value: "tagValues/2"}}),
+	)
+	conds := evaluator.GetCRDConditions(invalidCrd, map[string]*gke.GkeMig{})
+	require.Len(t, conds, 1)
+	assert.Equal(t, CrdMisconfiguredCondition, conds[0].Type)
+	assert.Equal(t, RmTagValidationReason, conds[0].Reason)
+
+	// Nil TagClient fails open without reporting CrdMisconfigured.
+	nilTagEvaluator := NewEvaluator(provider, nil, nil, nil, lister.NewMockCrdLister(nil), nil)
+	assert.Empty(t, nilTagEvaluator.GetCRDConditions(invalidCrd, map[string]*gke.GkeMig{}))
 }

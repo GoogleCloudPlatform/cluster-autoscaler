@@ -15,15 +15,19 @@
 package autoscaler
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
+	ossconfig "sigs.k8s.io/cluster-autoscaler/pkg/config"
 )
 
 func TestOverrideInformer(t *testing.T) {
@@ -132,4 +136,22 @@ func TestOverrideInformer(t *testing.T) {
 			}, 2*time.Second, 100*time.Millisecond, "did not find action with expected selectors")
 		})
 	}
+}
+
+func TestCreateResourceManagerTagClient(t *testing.T) {
+	tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "test-token"})
+
+	assert.Nil(t, CreateResourceManagerTagClient(t.Context(), internalopts.AutoscalingOptions{}, tokenSource))
+
+	withCloudCfg := internalopts.AutoscalingOptions{
+		AutoscalingOptions: ossconfig.AutoscalingOptions{
+			CloudConfig: "/etc/gce.conf",
+		},
+	}
+	assert.Nil(t, CreateResourceManagerTagClient(t.Context(), withCloudCfg, nil))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	client := CreateResourceManagerTagClient(ctx, withCloudCfg, tokenSource)
+	require.NotNil(t, client)
+	cancel()
 }

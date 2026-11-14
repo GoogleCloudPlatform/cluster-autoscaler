@@ -42,6 +42,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/placement"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	npc_client "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
@@ -171,6 +172,7 @@ type Builder struct {
 	atomicResizeRequestClient    resizerequestclient.ResizeRequestClient
 	flexResizeRequestClient      resizerequestclient.ResizeRequestClient
 	flexAdvisorClient            flexadvisorapi.AdviceProvider
+	resourceManagerTagClient     resourcemanager.TagClient
 	machineConfigProvider        *machinetypes.MachineConfigProvider
 
 	prClient   *provreqclient.ProvisioningRequestClient
@@ -428,6 +430,12 @@ func (b *Builder) WithFlexResizeRequestClient(client resizerequestclient.ResizeR
 // WithFlexAdvisorClient allows injecting a FlexAdvisorClient.
 func (b *Builder) WithFlexAdvisorClient(client flexadvisorapi.AdviceProvider) *Builder {
 	b.flexAdvisorClient = client
+	return b
+}
+
+// WithResourceManagerTagClient allows injecting a Resource Manager TagClient.
+func (b *Builder) WithResourceManagerTagClient(client resourcemanager.TagClient) *Builder {
+	b.resourceManagerTagClient = client
 	return b
 }
 
@@ -857,7 +865,7 @@ func (b *Builder) Build(
 		reservationsPuller,
 		autoscalingOptions.GCEOptions.LocalSSDDiskSizeProvider,
 		reservationBlocksPuller,
-		autoscalingOptions.CloudConfig,
+		b.resourceManagerTagClient,
 		cccStatusUpdatesCh,
 		autoscalingOptions.EnhancedCrdStatusReporting,
 		experimentsManager,

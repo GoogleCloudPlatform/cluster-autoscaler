@@ -57,6 +57,8 @@ import (
 	gkeclientfake "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager"
+	rmfake "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	npc_client "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
@@ -156,6 +158,7 @@ type FakeSet struct {
 	ResizableVmClient        *resizablevmsfake.Client
 	NodeSizeRecommender      *nodesizerecommenderfake.Recommender
 	BalloonPodReactor        *reactors.BalloonPodReactor
+	TagClient                *rmfake.Client
 	CapacityBufferIndexer    cache.Indexer
 	CapacityBufferClient     *cbclient.CapacityBufferClient
 }
@@ -208,6 +211,7 @@ func NewFakeSet(ctx context.Context, t testing.TB) *FakeSet {
 		ResizableVmClient:        rvClient,
 		NodeSizeRecommender:      nodesizerecommenderfake.NewRecommender(nil),
 		BalloonPodReactor:        balloonReactor,
+		TagClient:                rmfake.NewClient(),
 		CapacityBufferIndexer:    cbIndexer,
 		CapacityBufferClient:     cbClient,
 	}
@@ -330,6 +334,14 @@ func DefaultAutoscalingBuilder(
 	} else {
 		infra.Fakes.NodeSizeRecommender.WithMachineConfigProvider(machineConfigProvider)
 	}
+
+	var tagClientToUse resourcemanager.TagClient
+	if config.tagClientSet || config.TagClient != nil {
+		tagClientToUse = config.TagClient
+	} else if infra.Fakes.TagClient != nil {
+		tagClientToUse = infra.Fakes.TagClient
+	}
+
 	nodeSizeRecommenderFactory := config.NodeSizeRecommenderFactory
 	if nodeSizeRecommenderFactory == nil {
 		nodeSizeRecommenderFactory = infra.Fakes.NodeSizeRecommender.Factory()
@@ -360,6 +372,7 @@ func DefaultAutoscalingBuilder(
 		WithAtomicResizeRequestClient(infra.Fakes.ResizeRequestClient).
 		WithFlexResizeRequestClient(infra.Fakes.ResizeRequestClient).
 		WithFlexAdvisorClient(&infra.Fakes.FlexAdvisorClient).
+		WithResourceManagerTagClient(tagClientToUse).
 		WithEventLogger(infra.Fakes.EventLogger).
 		WithMachineConfigProvider(machineConfigProvider).
 		WithProviderConfigInformer(provConfigInformer).

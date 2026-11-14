@@ -22,6 +22,8 @@ import (
 	ccc_clientset "github.com/googlecloudplatform/compute-class-api/client/clientset/versioned"
 	fakecccclientset "github.com/googlecloudplatform/compute-class-api/client/clientset/versioned/fake"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	gceapiv1 "google.golang.org/api/compute/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -29,6 +31,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	rmfake "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
@@ -40,8 +43,6 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 )
-
-const emptyConfig = ""
 
 type fakeClient struct{}
 
@@ -191,7 +192,7 @@ func TestValidateDefaultCrd(t *testing.T) {
 				WithAutoprovisioningDefaultFamily(machinetypes.E2).
 				WithAutoprovisioningEnabled(true).
 				Build()
-			validator, _ := NewValidator(nil, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, nil, nil, emptyConfig, nil, false, nil)
+			validator, _ := NewValidator(nil, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, nil, nil, nil, nil, false, nil)
 			migsMap := make(map[string]*gke.GkeMig)
 			for _, mig := range tc.migs {
 				migsMap[mig.NodePoolName()] = mig
@@ -444,7 +445,7 @@ func TestLoopUpdatesConditions(t *testing.T) {
 			mockCrdLister.SetCrdLabel(testCrdLabel)
 			mockCrdLister.SetDefaultCrdName(defaultCrdName)
 			client := &fakeClient{}
-			validator, _ := NewValidator(client, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, nil, nil, emptyConfig, nil, false, nil)
+			validator, _ := NewValidator(client, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, nil, nil, nil, nil, false, nil)
 			time := metav1.Now()
 			validator.loop()
 			for i := range tc.crds {
@@ -557,7 +558,7 @@ func TestAnyConditionsChanged(t *testing.T) {
 			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
 				WithAutoprovisioningEnabled(true).
 				Build()
-			validator, _ := NewValidator(nil, nil, provider, computeclass.NewMockMetrics(), nil, nil, nil, emptyConfig, nil, false, nil)
+			validator, _ := NewValidator(nil, nil, provider, computeclass.NewMockMetrics(), nil, nil, nil, nil, nil, false, nil)
 			assert.Equal(t, tc.wantChange, validator.anyConditionsChanged(tc.crd, tc.newConditions))
 		})
 	}
@@ -661,7 +662,7 @@ func TestRuleConditionsEmittedCorrectly(t *testing.T) {
 				map[string]bool{experiments.ComputeClassEnhancedObservabilityEnabledFlag: true},
 				map[string]string{},
 			)
-			validator, _ := NewValidator(nil, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, nil, nil, emptyConfig, updatesCh, true, mockManager)
+			validator, _ := NewValidator(nil, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, nil, nil, nil, updatesCh, true, mockManager)
 
 			go validator.loop()
 
@@ -752,7 +753,7 @@ func TestRuleConditionsEmittedCorrectly_MixedModeNodeVersion(t *testing.T) {
 		map[string]string{},
 	)
 	ssdProvider := localssdsize.NewDynamicLocalSSDDiskSizeProvider(machinetypes.LocalSSDDiskSizes)
-	v, _ := NewValidator(nil, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, ssdProvider, nil, emptyConfig, updatesCh, true, mockManager)
+	v, _ := NewValidator(nil, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, ssdProvider, nil, nil, updatesCh, true, mockManager)
 
 	v.loop()
 	close(updatesCh)
@@ -775,4 +776,29 @@ func TestRuleConditionsEmittedCorrectly_MixedModeNodeVersion(t *testing.T) {
 	if !foundRuleCond {
 		t.Fatalf("v.loop() did not emit rule 0 condition for nodeVersion %q, want (type=%q, reason=%q, message=%q)", nodeVersion, conditions.RuleMisconfiguredCondition, conditions.NoSuitableMachineExistsReason, wantMsg)
 	}
+}
+
+func TestNewValidatorWiresTagClient(t *testing.T) {
+	testCrd := crd.NewTestCrd(
+		crd.WithLabel("crd-1"),
+		crd.WithName("ccc-tags"),
+		crd.WithScaleUpAnyway(),
+		crd.WithAutoprovisioningEnabled(),
+		crd.WithResourceManagerTags([]crd.Tag{{Key: "tagKeys/missing", Value: "tagValues/missing"}}),
+	)
+	mockCrdLister := lister.NewMockCrdLister([]crd.CRD{testCrd})
+	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+		WithAutoprovisioningDefaultFamily(machinetypes.E2).
+		WithAutoprovisioningEnabled(true).
+		WithNetwork(&gceapiv1.Network{SelfLinkWithId: "projects/p1/global/networks/1"}).
+		Build()
+
+	tagClient := rmfake.NewClient()
+	updatesCh := make(chan status.UpdateMessage, 2)
+	v, err := NewValidator(nil, mockCrdLister, provider, computeclass.NewMockMetrics(), nil, nil, nil, tagClient, updatesCh, true, nil)
+	require.NoError(t, err)
+
+	v.loop()
+	keyCalls, _, _ := tagClient.CallCounts()
+	assert.Equal(t, 1, keyCalls)
 }

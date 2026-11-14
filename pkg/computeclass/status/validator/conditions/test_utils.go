@@ -35,7 +35,7 @@ func newMockReservationsPuller(localProject string, projects []string, rsvs []*g
 }
 
 func newTestEvaluator(provider CloudProvider, opts ...func(*Evaluator)) *Evaluator {
-	e := NewEvaluator(provider, nil, nil, "", nil, nil)
+	e := NewEvaluator(provider, nil, nil, nil, nil, nil)
 	for _, opt := range opts {
 		opt(e)
 	}

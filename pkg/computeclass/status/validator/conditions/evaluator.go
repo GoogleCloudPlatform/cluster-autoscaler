@@ -15,18 +15,8 @@
 package conditions
 
 import (
-	"context"
-	"fmt"
-	"os"
-
 	gceapiv1 "google.golang.org/api/compute/v1"
-	"google.golang.org/api/option"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/oauth"
-	"gopkg.in/gcfg.v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	provider_gce "k8s.io/cloud-provider-gcp/providers/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	gcereservation "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/reservation"
@@ -37,7 +27,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/reservations"
-	"k8s.io/klog/v2"
 )
 
 type crdConditionCheck interface {
@@ -60,8 +49,6 @@ func runRuleCheck(ch ruleConditionCheck, rule rules.Rule, nodeVersion string) *m
 	}
 	return ch.checkRule(rule)
 }
-
-const resourceManagerEndpoint = "cloudresourcemanager.googleapis.com:443"
 
 type CloudProvider interface {
 	IsNodeAutoprovisioningEnabled() bool
@@ -104,20 +91,15 @@ func newCccData() cccData {
 	}
 }
 
+// NewEvaluator returns a new Evaluator.
 func NewEvaluator(
 	provider CloudProvider,
 	reservationsPuller ValidatorReservationsPuller,
 	localSsdProvider localssdsize.LocalSSDSizeProvider,
-	cloudConfigFile string,
+	tagClient resourcemanager.TagClient,
 	lister lister.Lister,
 	reservationBlocksPuller *reservations.BlocksPuller,
 ) *Evaluator {
-	tagClient, err := createTagClient(cloudConfigFile)
-	if err != nil {
-		// Fail-open to not block creation of validator.
-		klog.Errorf("Failed to create tag client: %v", err)
-	}
-
 	matcher := computeclass.NewMatcher(lister, provider)
 	rsvCache := NewReservationsCache(reservationsPuller)
 
@@ -247,37 +229,4 @@ func (e *Evaluator) GetRuleConditionTypes() []string {
 		}
 	}
 	return result
-}
-
-func createTagClient(config string) (resourcemanager.TagClient, error) {
-	// local dev and testing will not have a config file
-	if config == "" {
-		return nil, nil
-	}
-
-	configReader, err := os.Open(config)
-	if err != nil {
-		return nil, fmt.Errorf("open gce config file %s: %#v", config, err)
-	}
-	defer func() {
-		if err := configReader.Close(); err != nil {
-			klog.Warningf("Failed to close gce config file %s: %v", config, err)
-		}
-	}()
-	var configFile provider_gce.ConfigFile
-	if err := gcfg.ReadInto(&configFile, configReader); err != nil {
-		return nil, fmt.Errorf("couldn't read config from file %s: %v", config, err)
-	}
-
-	tokenSource := provider_gce.NewAltTokenSource(configFile.Global.TokenURL, configFile.Global.TokenBody)
-	conn, err := grpc.NewClient(
-		resourceManagerEndpoint,
-		grpc.WithTransportCredentials(credentials.NewTLS(nil)),
-		grpc.WithPerRPCCredentials(oauth.TokenSource{TokenSource: tokenSource}),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create grpc connection: %v", err)
-	}
-
-	return resourcemanager.NewTagClient(context.Background(), option.WithGRPCConn(conn))
 }

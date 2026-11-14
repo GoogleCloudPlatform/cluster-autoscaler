@@ -25,6 +25,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
@@ -82,13 +83,13 @@ func NewValidator(
 	reservationsPuller conditions.ValidatorReservationsPuller,
 	localSsdSizeProvider localssdsize.LocalSSDSizeProvider,
 	reservationBlocksPuller *reservations.BlocksPuller,
-	cloudConfigFile string,
+	tagClient resourcemanager.TagClient,
 	updatesCh chan status.UpdateMessage,
 	enhancedCrdStatusReporting bool,
 	experimentsManager experiments.Manager,
 ) (*validator, error) {
 
-	evaluator := conditions.NewEvaluator(provider, reservationsPuller, localSsdSizeProvider, cloudConfigFile, lister, reservationBlocksPuller)
+	evaluator := conditions.NewEvaluator(provider, reservationsPuller, localSsdSizeProvider, tagClient, lister, reservationBlocksPuller)
 
 	return &validator{
 		provider:                   provider,

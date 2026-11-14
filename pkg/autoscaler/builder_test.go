@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/provisioningrequest/provreqclient"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	rmfake "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
@@ -75,6 +76,7 @@ func TestBuilder_Overrides(t *testing.T) {
 	fakeInformerFactory := informers.NewSharedInformerFactory(nil, 0)
 	fakeCbClient, err := cbclient.NewCapacityBufferClient(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	assert.NoError(t, err)
+	fakeTagClient := rmfake.NewClient()
 
 	// TODO(b/450181314): Refactor this test passing fake clients once are available.
 	b := NewBuilder(tracker).
@@ -91,6 +93,7 @@ func TestBuilder_Overrides(t *testing.T) {
 		WithKubeJSON(kubeConfig).
 		WithProviderConfigInformer(provConfigInformer).
 		WithGkeClient(gkeClient).
+		WithResourceManagerTagClient(fakeTagClient).
 		WithPodObserver(&loop.UnschedulablePodObserver{}).
 		WithSnowflakeWatcher(nsf.NewNoOpWatcher()).
 		WithInformerFactory(fakeInformerFactory).
@@ -108,6 +111,7 @@ func TestBuilder_Overrides(t *testing.T) {
 	assert.Equal(t, machineConfigProvider, b.machineConfigProvider, "MachineConfigProvider should match the injected pointer")
 	assert.Equal(t, provConfigInformer, b.provConfigInformer, "ProvConfigInformer client should match the injected pointer")
 	assert.Equal(t, gkeClient, b.gkeClient, "GKE client should match the injected pointer")
+	assert.Equal(t, fakeTagClient, b.resourceManagerTagClient, "ResourceManagerTagClient should match the injected pointer")
 	assert.Equal(t, fakeInformerFactory, b.informerFactory, "InformerFactory should match the injected pointer")
 	assert.Equal(t, fakeCbClient, b.capacityBufferClient, "CapacityBufferClient should match the injected pointer")
 
