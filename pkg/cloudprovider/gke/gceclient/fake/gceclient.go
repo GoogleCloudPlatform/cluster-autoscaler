@@ -77,6 +77,7 @@ type GceClient struct {
 	availableCpuPlatforms   map[string][]string
 	recordedRecommendations map[string][]string // Key: {zone}/{migName}
 	resourcePolicies        []*gceclient.GceResourcePolicy
+	networks                map[string]*gcev1.Network // Key: {project}/{name}
 
 	// --- Behavior modifiers
 	createInstanceForMIGError  map[string]cloudprovider.InstanceErrorInfo // Key: migName
@@ -99,6 +100,7 @@ func NewGceClient(t testing.TB, k8s *fakek8s.Kubernetes) *GceClient {
 	return &GceClient{
 		t:                          t,
 		dracp:                      machinetypes.NewDranetConfigProvider(),
+		nextFreeId:                 DefaultNetworkID,
 		machineTypes:               make(map[string]*gcev1.MachineType),
 		migs:                       make(map[string]*gcev1.InstanceGroupManager),
 		templates:                  make(map[string]*gcev1.InstanceTemplate),
@@ -111,6 +113,7 @@ func NewGceClient(t testing.TB, k8s *fakek8s.Kubernetes) *GceClient {
 		regionToAiZones:            make(map[string][]string),
 		availableCpuPlatforms:      make(map[string][]string),
 		recordedRecommendations:    make(map[string][]string),
+		networks:                   make(map[string]*gcev1.Network),
 		createInstanceForMIGError:  make(map[string]cloudprovider.InstanceErrorInfo),
 		createInstanceForZoneError: make(map[string]cloudprovider.InstanceErrorInfo),
 		fetchMachineTypeHandler:    make(map[string]func() error),
@@ -319,6 +322,67 @@ func (g *GceClient) WithResourcePolicies(policies ...*gceclient.GceResourcePolic
 	defer g.Unlock()
 	g.resourcePolicies = append(g.resourcePolicies, policies...)
 	return g
+}
+
+// DefaultNetworkID is the synthetic GCE network ID assigned by
+// WithDefaultNetwork.
+const DefaultNetworkID uint64 = 1
+
+// DefaultNetworkSelfLinkWithId returns the SelfLinkWithId populated by
+// WithDefaultNetwork for projectID.
+func DefaultNetworkSelfLinkWithId(projectID string) string {
+	return fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/global/networks/%d", projectID, DefaultNetworkID)
+}
+
+// WithNetworks registers VPC networks in the given project, populating default
+// GCE self-links when omitted.
+func (g *GceClient) WithNetworks(projectID string, networks ...*gcev1.Network) *GceClient {
+	if projectID == "" {
+		g.t.Fatalf("WithNetworks requires non-empty projectID")
+	}
+	g.Lock()
+	defer g.Unlock()
+	for _, n := range networks {
+		if n == nil || n.Name == "" {
+			g.t.Fatalf("WithNetworks requires non-nil networks with non-empty Name")
+		}
+		cloned := cloneNetwork(n)
+		if cloned.Id == 0 {
+			g.nextFreeId++
+			cloned.Id = g.nextFreeId
+		}
+		if cloned.SelfLink == "" {
+			cloned.SelfLink = fmt.Sprintf(
+				"https://www.googleapis.com/compute/v1/projects/%s/global/networks/%s",
+				projectID,
+				cloned.Name,
+			)
+		}
+		if cloned.SelfLinkWithId == "" {
+			cloned.SelfLinkWithId = fmt.Sprintf(
+				"https://www.googleapis.com/compute/v1/projects/%s/global/networks/%d",
+				projectID,
+				cloned.Id,
+			)
+		}
+		g.networks[fmt.Sprintf("%s/%s", projectID, cloned.Name)] = cloned
+	}
+	return g
+}
+
+// WithDefaultNetwork registers a "default" VPC network in projectID if
+// projectID is non-empty and one has not already been configured.
+func (g *GceClient) WithDefaultNetwork(projectID string) *GceClient {
+	if projectID == "" {
+		return g
+	}
+	g.Lock()
+	_, exists := g.networks[fmt.Sprintf("%s/default", projectID)]
+	g.Unlock()
+	if exists {
+		return g
+	}
+	return g.WithNetworks(projectID, &gcev1.Network{Id: DefaultNetworkID, Name: "default"})
 }
 
 // WithDefaultZones populates the client with default zones for testing.
@@ -1364,7 +1428,22 @@ func (g *GceClient) FetchResourcePolicies(projectId, region string) ([]*gceclien
 }
 
 func (g *GceClient) FetchNetwork(projectId, name string) (*gcev1.Network, error) {
-	return nil, nil
+	g.Lock()
+	defer g.Unlock()
+	if projectId == "" || name == "" {
+		return nil, &googleapi.Error{
+			Code:    http.StatusBadRequest,
+			Message: fmt.Sprintf("fake gce: FetchNetwork requires non-empty projectId and name, got project=%q name=%q", projectId, name),
+		}
+	}
+	n, ok := g.networks[fmt.Sprintf("%s/%s", projectId, name)]
+	if !ok {
+		return nil, &googleapi.Error{
+			Code:    http.StatusNotFound,
+			Message: fmt.Sprintf("The resource 'projects/%s/global/networks/%s' was not found", projectId, name),
+		}
+	}
+	return cloneNetwork(n), nil
 }
 
 func (g *GceClient) ResumeInstances(migRef gceinternal.GceRef, instances []gceinternal.GceRef) error {
@@ -1524,6 +1603,66 @@ func cloneMig(mig *gcev1.InstanceGroupManager) *gcev1.InstanceGroupManager {
 	if mig.Status != nil {
 		statusCopy := *mig.Status
 		clone.Status = &statusCopy
+	}
+	return &clone
+}
+
+func cloneNetwork(n *gcev1.Network) *gcev1.Network {
+	if n == nil {
+		return nil
+	}
+	clone := *n
+	if n.Subnetworks != nil {
+		clone.Subnetworks = slices.Clone(n.Subnetworks)
+	}
+	if n.ForceSendFields != nil {
+		clone.ForceSendFields = slices.Clone(n.ForceSendFields)
+	}
+	if n.NullFields != nil {
+		clone.NullFields = slices.Clone(n.NullFields)
+	}
+	if n.RoutingConfig != nil {
+		rc := *n.RoutingConfig
+		if n.RoutingConfig.ForceSendFields != nil {
+			rc.ForceSendFields = slices.Clone(n.RoutingConfig.ForceSendFields)
+		}
+		if n.RoutingConfig.NullFields != nil {
+			rc.NullFields = slices.Clone(n.RoutingConfig.NullFields)
+		}
+		clone.RoutingConfig = &rc
+	}
+	if n.Params != nil {
+		params := *n.Params
+		if n.Params.ResourceManagerTags != nil {
+			tags := make(map[string]string, len(n.Params.ResourceManagerTags))
+			for k, v := range n.Params.ResourceManagerTags {
+				tags[k] = v
+			}
+			params.ResourceManagerTags = tags
+		}
+		if n.Params.ForceSendFields != nil {
+			params.ForceSendFields = slices.Clone(n.Params.ForceSendFields)
+		}
+		if n.Params.NullFields != nil {
+			params.NullFields = slices.Clone(n.Params.NullFields)
+		}
+		clone.Params = &params
+	}
+	if n.Peerings != nil {
+		peerings := make([]*gcev1.NetworkPeering, len(n.Peerings))
+		for i, p := range n.Peerings {
+			if p != nil {
+				pCopy := *p
+				if p.ForceSendFields != nil {
+					pCopy.ForceSendFields = slices.Clone(p.ForceSendFields)
+				}
+				if p.NullFields != nil {
+					pCopy.NullFields = slices.Clone(p.NullFields)
+				}
+				peerings[i] = &pCopy
+			}
+		}
+		clone.Peerings = peerings
 	}
 	return &clone
 }
