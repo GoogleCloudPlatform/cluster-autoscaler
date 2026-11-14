@@ -40,7 +40,9 @@ import (
 )
 
 const (
-	validationInterval = time.Minute
+	// ValidationInterval is the interval between periodic NPC CRD
+	// validation loops.
+	ValidationInterval = time.Minute
 )
 
 type validatorCloudProvider interface {
@@ -112,7 +114,7 @@ func (v *validator) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(validationInterval):
+		case <-time.After(ValidationInterval):
 			v.loop()
 		}
 	}

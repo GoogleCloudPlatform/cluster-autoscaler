@@ -273,28 +273,28 @@ func TestFlexAdvisor_TtlSemantics_WithBinpackerBlock(t *testing.T) {
 			call: func(t *testing.T, f *flexAdvisor) {
 				_, _ = f.GetAvailabilitySnapshot(testScopeKey, testInstanceConfigKey)
 			},
-			wantRemaining: keepAliveInterval - 50*time.Second,
+			wantRemaining: DefaultKeepAliveInterval - 50*time.Second,
 		},
 		{
 			name: "AwaitFlexibilityScopeWithTimeout on existing scope - keep-alive untouched",
 			call: func(t *testing.T, f *flexAdvisor) {
 				_ = f.AwaitFlexibilityScopeWithTimeout(testScopeKey, 3*time.Second)
 			},
-			wantRemaining: keepAliveInterval - 50*time.Second,
+			wantRemaining: DefaultKeepAliveInterval - 50*time.Second,
 		},
 		{
 			name: "AwaitAvailabilitySnapshotWithTimeout on existing scope - keep-alive untouched",
 			call: func(t *testing.T, f *flexAdvisor) {
 				_, _ = f.AwaitAvailabilitySnapshotWithTimeout(testScopeKey, testInstanceConfigKey, firstFetchTimeout)
 			},
-			wantRemaining: keepAliveInterval - 50*time.Second,
+			wantRemaining: DefaultKeepAliveInterval - 50*time.Second,
 		},
 		{
 			name: "BumpScopeTtl on existing scope - keep-alive extended back to 10m",
 			call: func(t *testing.T, f *flexAdvisor) {
 				assert.NoError(t, f.BumpScopeTtl(testScopeKey))
 			},
-			wantRemaining: keepAliveInterval,
+			wantRemaining: DefaultKeepAliveInterval,
 		},
 	}
 

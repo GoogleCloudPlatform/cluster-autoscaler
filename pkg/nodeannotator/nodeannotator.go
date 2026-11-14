@@ -35,8 +35,9 @@ import (
 const (
 	// logPrefix is added to all log messages from this package.
 	logPrefix = "Node Annotation: "
-	// Default Annotation Cycle Interval
-	defaultInterval = 1 * time.Minute
+	// DefaultInterval is the default cycle interval between node
+	// annotation runs.
+	DefaultInterval = 1 * time.Minute
 	// Default Timeout for API Patch calls
 	defaultAPITimeout = 10 * time.Second
 	// Default number of concurrent node processing workers
@@ -82,7 +83,7 @@ func NewNodeAnnotator(
 
 	// Apply default config values if zero values are provided.
 	if cfg.Interval <= 0 {
-		cfg.Interval = defaultInterval
+		cfg.Interval = DefaultInterval
 	}
 	if cfg.APITimeout <= 0 {
 		cfg.APITimeout = defaultAPITimeout

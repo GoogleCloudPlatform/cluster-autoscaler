@@ -524,7 +524,7 @@ func TestRefreshScope_ComputeClassNoLongerOwned(t *testing.T) {
 
 		// Ownership moves to the solver CA while the scope is still active.
 		allComputeClasses.SetCrds([]crd.CRD{computeClassOwnedBy(options.SolverAutoscalerName)})
-		time.Sleep(defaultFastRefreshInterval + time.Second)
+		time.Sleep(DefaultFastRefreshInterval + time.Second)
 		synctest.Wait()
 
 		// The next refresh fails without crashing and without calling GCE Flex
