@@ -30,6 +30,7 @@ import (
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/tpu"
 	config "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/nodesizerecommender"
@@ -164,6 +165,9 @@ type TestConfig struct {
 	NodeSizeRecommenderFactory nodesizerecommender.RecommenderFactory
 	// GceClient allows overriding the default fake GCE client.
 	GceClient gceclient.AutoscalingInternalGceClient
+	// TagClient overrides FakeSet.TagClient when set (including nil via WithTagClient(nil)).
+	TagClient    resourcemanager.TagClient
+	tagClientSet bool
 }
 
 // deepCopyClusterAutoscaling returns an independent deep copy of a
@@ -1446,6 +1450,14 @@ func (c *TestConfig) WithNodeSizeRecommenderFactory(factory nodesizerecommender.
 // WithGceClient sets a custom AutoscalingInternalGceClient on TestConfig.
 func (c *TestConfig) WithGceClient(client gceclient.AutoscalingInternalGceClient) *TestConfig {
 	c.GceClient = client
+	return c
+}
+
+// WithTagClient sets a custom Resource Manager TagClient (or nil to disable tag
+// validation) on TestConfig.
+func (c *TestConfig) WithTagClient(client resourcemanager.TagClient) *TestConfig {
+	c.TagClient = client
+	c.tagClientSet = true
 	return c
 }
 

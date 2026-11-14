@@ -72,6 +72,7 @@ func initBuilder(ctx context.Context, optsTracker *optstracking.OptionsTracker, 
 	// Dedicated GCE sub-clients
 	atomicRRClient := internalautoscaler.MustCreateAtomicResizeRequestClient(httpClient, projectID, options, provConfigInformer, experimentsManager)
 	flexRRClient := internalautoscaler.MustCreateFlexResizeRequestClient(httpClient, projectID, options)
+	resourceManagerTagClient := internalautoscaler.CreateResourceManagerTagClient(ctx, options, tokenSource)
 
 	// TODO(b/476064174): Move initialization of IO to separate structs.
 	builder := internalautoscaler.NewBuilder(optsTracker).
@@ -96,6 +97,7 @@ func initBuilder(ctx context.Context, optsTracker *optstracking.OptionsTracker, 
 		WithGCEClient(gceClient).
 		WithAtomicResizeRequestClient(atomicRRClient).
 		WithFlexResizeRequestClient(flexRRClient).
+		WithResourceManagerTagClient(resourceManagerTagClient).
 		WithNetworkMatcher(networkMatcher)
 
 	if options.ProvisioningRequestEnabled {

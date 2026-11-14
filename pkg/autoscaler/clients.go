@@ -21,6 +21,10 @@ import (
 
 	"cloud.google.com/go/compute/metadata"
 	"golang.org/x/oauth2"
+	"google.golang.org/api/option"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/oauth"
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -44,6 +48,7 @@ import (
 	gkeapi "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient/api"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager"
 	gkeutil "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util"
 	npc_client "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	npc_lister "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
@@ -429,4 +434,38 @@ func MustCreateNetworkMatcher(ctx context.Context, opts internalopts.Autoscaling
 		klog.Fatalf("cannot create networking lister: %v", err)
 	}
 	return networking.GetMatcher(lister)
+}
+
+const resourceManagerEndpoint = "cloudresourcemanager.googleapis.com:443"
+
+// CreateResourceManagerTagClient returns a Resource Manager TagClient when
+// opts.CloudConfig and tokenSource are configured, or nil so tag validation
+// fails open when running without a GCE cloud-config file or if client
+// creation fails. The underlying gRPC connection is closed when ctx is
+// canceled.
+func CreateResourceManagerTagClient(ctx context.Context, opts internalopts.AutoscalingOptions, tokenSource oauth2.TokenSource) resourcemanager.TagClient {
+	if opts.CloudConfig == "" || tokenSource == nil {
+		return nil
+	}
+	conn, err := grpc.NewClient(
+		resourceManagerEndpoint,
+		grpc.WithTransportCredentials(credentials.NewTLS(nil)),
+		grpc.WithPerRPCCredentials(oauth.TokenSource{TokenSource: tokenSource}),
+	)
+	if err != nil {
+		klog.Errorf("Failed to create Resource Manager gRPC connection: %v", err)
+		return nil
+	}
+	client, err := resourcemanager.NewTagClient(ctx, option.WithGRPCConn(conn))
+	if err != nil {
+		_ = conn.Close()
+		klog.Errorf("Failed to create Resource Manager tag client: %v", err)
+		return nil
+	}
+	context.AfterFunc(ctx, func() {
+		if err := client.Close(); err != nil {
+			klog.V(4).Infof("Failed to close Resource Manager tag client: %v", err)
+		}
+	})
+	return client
 }
