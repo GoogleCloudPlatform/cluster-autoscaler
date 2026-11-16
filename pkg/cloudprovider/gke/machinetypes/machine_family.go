@@ -16,6 +16,7 @@ package machinetypes
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -444,7 +445,9 @@ func (f MachineFamily) explicitlySetCustomMachineTypes(constraints Constraints) 
 	return f.supportedMachineTypes(validCustomMachineTypes, constraints)
 }
 
-// AllMachineTypes returns all predefined machine types from this family suitable for a given CPU set of constraints
+// AllMachineTypes returns all predefined machine types from this family suitable for a given CPU set of constraints.
+// It does not include custom machine types from constraints.ExplicitMachineTypes;
+// use AllMachineTypesWithCustom when custom machine types should be included.
 func (f MachineFamily) AllMachineTypes(constraints Constraints) map[string]MachineType {
 	if f.allMachineTypes == nil {
 		if len(f.autoprovisionedMachineTypes) > 0 || len(f.otherMachineTypes) > 0 {
@@ -456,6 +459,19 @@ func (f MachineFamily) AllMachineTypes(constraints Constraints) map[string]Machi
 	}
 
 	return f.supportedMachineTypes(f.allMachineTypes, constraints)
+}
+
+// AllMachineTypesWithCustom returns predefined machine types as well as custom
+// machine types from constraints.ExplicitMachineTypes in this family suitable
+// for a given set of constraints.
+func (f MachineFamily) AllMachineTypesWithCustom(constraints Constraints) map[string]MachineType {
+	machineTypes := f.AllMachineTypes(constraints)
+	if len(constraints.ExplicitMachineTypes) == 0 {
+		return machineTypes
+	}
+
+	maps.Copy(machineTypes, f.explicitlySetCustomMachineTypes(constraints))
+	return machineTypes
 }
 
 // SupportedGpuTypes returns gpu types supported by all the machine types in this family

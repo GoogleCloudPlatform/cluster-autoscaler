@@ -3456,3 +3456,89 @@ func TestZ4MMachineTypes(t *testing.T) {
 		})
 	}
 }
+
+// TestAllMachineTypesWithCustom verifies that AllMachineTypesWithCustom
+// includes matching custom machine types from ExplicitMachineTypes while
+// enforcing family and CPU platform constraints, leaving NoConstraints and
+// AllMachineTypes unchanged.
+func TestAllMachineTypesWithCustom(t *testing.T) {
+	provider := NewMachineConfigProvider(nil)
+	n2Standard4, err := provider.ToMachineType("n2-standard-4")
+	assert.NoError(t, err)
+	n2Custom, err := provider.ToMachineType("n2-custom-4-16384")
+	assert.NoError(t, err)
+	n1CustomExt, err := provider.ToMachineType("custom-4-16384-ext")
+	assert.NoError(t, err)
+
+	for _, tc := range []struct {
+		name        string
+		family      MachineFamily
+		constraints Constraints
+		wantTypes   map[string]MachineType
+	}{
+		{
+			name:   "matching_family_custom_machine_type",
+			family: N2,
+			constraints: Constraints{
+				CpuPlatform:          AnyPlatform,
+				ExplicitMachineTypes: []string{"n2-custom-4-16384"},
+			},
+			wantTypes: onboardMachineType(n2Custom),
+		},
+		{
+			name:   "n1_prefixless_extended_memory_custom_machine_type",
+			family: N1,
+			constraints: Constraints{
+				CpuPlatform:          AnyPlatform,
+				ExplicitMachineTypes: []string{"custom-4-16384-ext"},
+			},
+			wantTypes: onboardMachineType(n1CustomExt),
+		},
+		{
+			name:   "mixed_predefined_and_custom_explicit_machine_types",
+			family: N2,
+			constraints: Constraints{
+				CpuPlatform:          AnyPlatform,
+				ExplicitMachineTypes: []string{"n2-standard-4", "n2-custom-4-16384"},
+			},
+			wantTypes: onboardMachineType(n2Standard4, n2Custom),
+		},
+		{
+			name:   "non_matching_family_custom_machine_type_ignored",
+			family: N1,
+			constraints: Constraints{
+				CpuPlatform:          AnyPlatform,
+				ExplicitMachineTypes: []string{"n2-custom-4-16384"},
+			},
+			wantTypes: map[string]MachineType{},
+		},
+		{
+			name:   "cpu_platform_constraint_supported",
+			family: N2,
+			constraints: Constraints{
+				CpuPlatform:          IntelIceLake,
+				ExplicitMachineTypes: []string{"n2-custom-4-16384"},
+			},
+			wantTypes: onboardMachineType(n2Custom),
+		},
+		{
+			name:   "cpu_platform_constraint_unsupported",
+			family: N2,
+			constraints: Constraints{
+				CpuPlatform:          AmdRome,
+				ExplicitMachineTypes: []string{"n2-custom-4-16384"},
+			},
+			wantTypes: map[string]MachineType{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantTypes, tc.family.AllMachineTypesWithCustom(tc.constraints))
+		})
+	}
+	assert.NotContains(t, N2.AllMachineTypesWithCustom(NoConstraints), "n2-custom-4-16384")
+	assert.NotContains(t, N1.AllMachineTypesWithCustom(NoConstraints), "custom-4-16384-ext")
+	assert.Empty(t, N2.AllMachineTypes(Constraints{
+		CpuPlatform:          AnyPlatform,
+		ExplicitMachineTypes: []string{"n2-custom-4-16384"},
+	}))
+}

@@ -337,7 +337,7 @@ func (g *instanceConfigGenerator) deriveMachineConfigsFromRule(rule rules.Rule, 
 		if areFamiliesSequential {
 			subRank = idx
 		}
-		for _, machineTypeInfo := range filterByCoresAndMemoryRequirements(machineFamily.AllMachineTypes(*constraint), rule) {
+		for _, machineTypeInfo := range filterByCoresAndMemoryRequirements(machineFamily.AllMachineTypesWithCustom(*constraint), rule) {
 			// Note: requestedTpuCount can only be non-zero when the TPU experiment is enabled
 			// (otherwise getRuleConstraintsForMachineDerivation would return an error).
 			if requestedTpuCount != 0 {
@@ -350,6 +350,10 @@ func (g *instanceConfigGenerator) deriveMachineConfigsFromRule(rule rules.Rule, 
 			if machineFamily.Name() == "n1" {
 				instanceConfigs = append(instanceConfigs, g.instanceConfigsForMachineTypeFromN1Family(rule, machineTypeInfo, machineFamily, rank, subRank)...)
 			} else {
+				if gce.IsCustomMachine(machineTypeInfo.Name) && len(machineFamily.SupportedGpuTypes()) > 0 && machineTypeInfo.GpuType() == "" {
+					// TODO(b/586382855): populate fixed GPU metadata for GPU-attached custom shapes (e.g. g2-custom-*) in ToCustomMachineType.
+					continue
+				}
 				instanceConfigs = append(instanceConfigs, g.buildInstanceConfig(rule, machineTypeInfo, rank, subRank, nil, nil))
 			}
 		}
