@@ -3831,10 +3831,10 @@ func TestGenerateInstanceConfigs_NodePoolsMinEstimatedSpotUptime(t *testing.T) {
 	}
 }
 
-// TestGenerateInstanceConfigs_CustomMachineType records that ComputeClass
-// priorities specifying custom machine types produce zero InstanceConfigs and
-// increment ZeroConfigsGeneratedForRule, while nodepool and predefined rules
-// continue generating configs.
+// TestGenerateInstanceConfigs_CustomMachineType verifies that ComputeClass
+// priorities specifying custom machine types generate InstanceConfigs, while
+// nodepool and predefined rules continue working and unavailable custom shapes
+// return ErrMachineUnavailableInZones.
 func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 	registerOnce.Do(metrics.RegisterAll)
 
@@ -3847,16 +3847,18 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 		Build()
 
 	availableMachineTypes := map[string]set.Set[string]{
-		"n2-standard-4": set.New("us-central1-a", "us-central1-b"),
+		"n2-standard-4":       set.New("us-central1-a", "us-central1-b"),
+		"n2-custom-4-16384":   set.New("us-central1-a", "us-central1-b"),
+		"n2-custom-80-327680": set.New("us-central1-a"),
+		"custom-4-16384-ext":  set.New("us-central1-a", "us-central1-b", "us-central1-f"),
 	}
 
 	for _, tc := range []struct {
-		name                 string
-		priorityDefaults     *v1.PriorityDefaults
-		priority             v1.Priority
-		wantConfigs          map[string]*api.InstanceConfig
-		wantErrs             []error
-		wantZeroConfigsDelta float64
+		name             string
+		priorityDefaults *v1.PriorityDefaults
+		priority         v1.Priority
+		wantConfigs      map[string]*api.InstanceConfig
+		wantErrs         []error
 	}{
 		{
 			name:     "nodepools_with_custom_machine_type",
@@ -3864,7 +3866,6 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
 				api.NewInstanceConfigWithZones("n2-custom-4-16384", "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a")),
 			}),
-			wantZeroConfigsDelta: 0,
 		},
 		{
 			name:     "predefined_machine_type_rule",
@@ -3872,27 +3873,22 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
 				api.NewInstanceConfigWithZones("n2-standard-4", "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a", "us-central1-b")),
 			}),
-			wantZeroConfigsDelta: 0,
-		},
-		// TODO(b/586382855): AllMachineTypes omits custom machine types from
-		// ExplicitMachineTypes, so each rule below generates 0 configs and
-		// increments ZeroConfigsGeneratedForRule by 1.
-		{
-			// After fix: generates 1 config (zones asserted in the fix CL).
-			name:                 "custom_machine_type_rule",
-			priority:             v1.Priority{MachineType: ptr.To("n2-custom-4-16384")},
-			wantConfigs:          testInstanceConfigMap(nil),
-			wantZeroConfigsDelta: 1,
 		},
 		{
-			// After fix: generates 1 config (zones asserted in the fix CL).
-			name:                 "n2_custom_80_vcpu_rule",
-			priority:             v1.Priority{MachineType: ptr.To("n2-custom-80-327680")},
-			wantConfigs:          testInstanceConfigMap(nil),
-			wantZeroConfigsDelta: 1,
+			name:     "custom_machine_type_rule",
+			priority: v1.Priority{MachineType: ptr.To("n2-custom-4-16384")},
+			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
+				api.NewInstanceConfigWithZones("n2-custom-4-16384", "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a", "us-central1-b")),
+			}),
 		},
 		{
-			// After fix: generates 1 GPU config (zones asserted in the fix CL).
+			name:     "n2_custom_80_vcpu_rule",
+			priority: v1.Priority{MachineType: ptr.To("n2-custom-80-327680")},
+			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
+				api.NewInstanceConfigWithZones("n2-custom-80-327680", "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a")),
+			}),
+		},
+		{
 			name: "n1_custom_extended_memory_gpu_rule",
 			priority: v1.Priority{
 				MachineType: ptr.To("custom-4-16384-ext"),
@@ -3901,11 +3897,11 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 					Count: 1,
 				},
 			},
-			wantConfigs:          testInstanceConfigMap(nil),
-			wantZeroConfigsDelta: 1,
+			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
+				api.NewInstanceConfigWithZones("custom-4-16384-ext", "nvidia-tesla-t4", 1, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a", "us-central1-b", "us-central1-f")),
+			}),
 		},
 		{
-			// After fix: generates 1 Spot config with minEstimatedSpotUptimeMinutes=60 (zones asserted in the fix CL).
 			name: "spot_custom_machine_type_with_min_estimated_uptime",
 			priorityDefaults: &v1.PriorityDefaults{
 				MinEstimatedSpotUptimeMinutes: ptr.To(60),
@@ -3914,15 +3910,26 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 				MachineType: ptr.To("n2-custom-4-16384"),
 				Spot:        ptr.To(true),
 			},
-			wantConfigs:          testInstanceConfigMap(nil),
-			wantZeroConfigsDelta: 1,
+			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
+				api.NewInstanceConfigWithZones(
+					"n2-custom-4-16384",
+					"",
+					0,
+					1,
+					instanceavailability.Spot,
+					api.EmptyMaxRunDuration,
+					set.New("us-central1-a", "us-central1-b"),
+					api.WithMinEstimatedSpotUptime(60),
+				),
+			}),
 		},
 		{
-			// After fix: returns ErrMachineUnavailableInZones (metric delta 0).
-			name:                 "custom_machine_type_unavailable_in_all_zones",
-			priority:             v1.Priority{MachineType: ptr.To("n4-custom-4-16384")},
-			wantConfigs:          testInstanceConfigMap(nil),
-			wantZeroConfigsDelta: 1,
+			name:        "custom_machine_type_unavailable_in_all_zones",
+			priority:    v1.Priority{MachineType: ptr.To("n4-custom-4-16384")},
+			wantConfigs: testInstanceConfigMap(nil),
+			wantErrs: []error{
+				&ErrMachineUnavailableInZones{MachineType: "n4-custom-4-16384"},
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3949,7 +3956,61 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 			if assert.NotNil(t, generated) {
 				assert.Equal(t, tc.wantConfigs, generated.Configs)
 			}
-			assert.Equal(t, tc.wantZeroConfigsDelta, updatedMetric-initialMetric)
+			assert.Zero(t, updatedMetric-initialMetric)
+		})
+	}
+}
+
+// TestGenerateInstanceConfigs_GpuFamilyCustomMachineTypeSkipped verifies that
+// custom machine types on non-N1 GPU families without fixed GPU metadata are
+// skipped instead of emitting CPU-only InstanceConfigs.
+func TestGenerateInstanceConfigs_GpuFamilyCustomMachineTypeSkipped(t *testing.T) {
+	registerOnce.Do(metrics.RegisterAll)
+
+	zones := []string{"us-central1-a", "us-central1-b"}
+	availableMachineTypes := map[string]set.Set[string]{
+		"g2-custom-4-16384": set.New("us-central1-a", "us-central1-b"),
+	}
+
+	for _, tc := range []struct {
+		name     string
+		priority v1.Priority
+	}{
+		{
+			name: "with_gpu_request",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-4-16384"),
+				Gpu:         &v1.GPU{Type: "nvidia-l4", Count: 1},
+			},
+		},
+		{
+			name:     "without_gpu_request",
+			priority: v1.Priority{MachineType: ptr.To("g2-custom-4-16384")},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			computeClassCRD := ccc.NewCccCrd(&v1.ComputeClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "g2-custom-ccc"},
+				Spec:       v1.ComputeClassSpec{Priorities: []v1.Priority{tc.priority}},
+			}, "", false, crd.TestDefaultDataProvider(), nil)
+
+			initialMetric, err := metrics.GetFlexAdvisorGenerationErrorsCountForTest(metrics.ZeroConfigsGeneratedForRule)
+			assert.NoError(t, err)
+
+			provider := newMockInstanceConfigCloudProvider(zones, nil, machinetypes.N2, false, availableMachineTypes)
+			tracker := optstracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, experiments.NewMockManager())
+			generator := NewInstanceConfigGenerator(t.Context(), lister.NewMockCrdLister([]crd.CRD{computeClassCRD}), provider, tracker)
+
+			generated, errs := generator.generateInstanceConfigs("g2-custom-ccc")
+			updatedMetric, err := metrics.GetFlexAdvisorGenerationErrorsCountForTest(metrics.ZeroConfigsGeneratedForRule)
+			assert.NoError(t, err)
+
+			assert.Empty(t, errs)
+			if assert.NotNil(t, generated) {
+				assert.Empty(t, generated.Configs)
+			}
+			assert.Equal(t, float64(1), updatedMetric-initialMetric)
+			assert.Zero(t, provider.getMachineTypeCallsQty)
 		})
 	}
 }
