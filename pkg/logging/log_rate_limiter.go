@@ -60,11 +60,14 @@ func newLogRateLimiterWithClock(limit int, window time.Duration, c clock.Passive
 
 // Warningf attempts to log. If the token bucket is empty, it drops the log.
 func (t *LogRateLimiter) Warningf(level klog.Level, format string, args ...any) {
-	if !klog.V(level).Enabled() {
+	// Depth 1 skips this wrapper, so -vmodule is matched against the caller's
+	// file rather than log_rate_limiter.go.
+	if !klog.VDepth(1, level).Enabled() {
 		return
 	}
 
 	if t.limiter.TryAccept() {
+		// Depth 1 skips this wrapper, so the log header names the caller.
 		klog.WarningfDepth(1, format, args...)
 	} else {
 		t.dropped.Add(1)
@@ -73,12 +76,15 @@ func (t *LogRateLimiter) Warningf(level klog.Level, format string, args ...any) 
 
 // Logf attempts to log. If the token bucket is empty, it drops the log.
 func (t *LogRateLimiter) Logf(level klog.Level, format string, args ...any) {
-	if !klog.V(level).Enabled() {
+	// Depth 1 as in Warningf. Logging through v below keeps the verbosity level
+	// for logr backends.
+	v := klog.VDepth(1, level)
+	if !v.Enabled() {
 		return
 	}
 
 	if t.limiter.TryAccept() {
-		klog.Infof(format, args...)
+		v.InfofDepth(1, format, args...)
 	} else {
 		t.dropped.Add(1)
 	}
@@ -88,7 +94,8 @@ func (t *LogRateLimiter) Logf(level klog.Level, format string, args ...any) {
 func (t *LogRateLimiter) ReportDrops() uint64 {
 	d := t.dropped.Swap(0)
 	if d > 0 {
-		klog.V(1).Infof("[LogRateLimiter] Dropped %d log entries", d)
+		// Depth 1 as in Warningf: -vmodule and the log header use the caller.
+		klog.VDepth(1, 1).InfofDepth(1, "[LogRateLimiter] Dropped %d log entries", d)
 	}
 	return d
 }

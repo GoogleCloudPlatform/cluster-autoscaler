@@ -15,7 +15,9 @@
 package logging
 
 import (
+	"bytes"
 	"flag"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -177,5 +179,113 @@ func TestLogRateLimiter_ConcurrentRefill(t *testing.T) {
 			t.Fatalf("round %d: expected %d drops, got %d", r, expectedDrops, drops)
 		}
 		t.Logf("Round %d: OK (Dropped: %d)", r, drops)
+	}
+}
+
+// captureKlog sends klog output to the returned buffer until the test ends.
+func captureKlog(t *testing.T) *bytes.Buffer {
+	t.Cleanup(klog.CaptureState().Restore)
+	var buf bytes.Buffer
+	klog.LogToStderr(false)
+	klog.SetOutput(&buf)
+	return &buf
+}
+
+// The log header should name the caller of Logf, Warningf and ReportDrops,
+// not LogRateLimiter.
+func TestLogRateLimiter_HeaderNamesCaller(t *testing.T) {
+	testCases := []struct {
+		name string
+		log  func(*LogRateLimiter)
+	}{
+		{
+			name: "Logf",
+			log:  func(l *LogRateLimiter) { l.Logf(1, "message") },
+		},
+		{
+			name: "Warningf",
+			log:  func(l *LogRateLimiter) { l.Warningf(1, "message") },
+		},
+		{
+			name: "ReportDrops",
+			log:  func(l *LogRateLimiter) { l.dropped.Store(1); l.ReportDrops() },
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureKlog(t)
+			tc.log(newLogRateLimiterWithClock(1, time.Minute, clock.NewFakeClock(time.Now())))
+			got := buf.String()
+			if caller := "log_rate_limiter_test.go:"; !strings.Contains(got, caller) {
+				t.Errorf("%s logged %q, want a header naming the caller %q", tc.name, got, caller)
+			}
+			if wrapper := "log_rate_limiter.go:"; strings.Contains(got, wrapper) {
+				t.Errorf("%s logged %q, want no header naming the wrapper %q", tc.name, got, wrapper)
+			}
+		})
+	}
+}
+
+// A -vmodule entry for the calling file, not for log_rate_limiter.go, should
+// decide whether a LogRateLimiter call logs.
+func TestLogRateLimiter_VModuleAppliesToCallerFile(t *testing.T) {
+	testCases := []struct {
+		name       string
+		vmodule    string
+		log        func(*LogRateLimiter)
+		wantLogged bool
+	}{
+		{
+			name:       "Logf matches caller file",
+			vmodule:    "log_rate_limiter_test=1",
+			log:        func(l *LogRateLimiter) { l.Logf(1, "message") },
+			wantLogged: true,
+		},
+		{
+			name:       "Warningf matches caller file",
+			vmodule:    "log_rate_limiter_test=1",
+			log:        func(l *LogRateLimiter) { l.Warningf(1, "message") },
+			wantLogged: true,
+		},
+		{
+			name:       "ReportDrops matches caller file",
+			vmodule:    "log_rate_limiter_test=1",
+			log:        func(l *LogRateLimiter) { l.dropped.Store(1); l.ReportDrops() },
+			wantLogged: true,
+		},
+		{
+			name:       "Logf ignores wrapper file",
+			vmodule:    "log_rate_limiter=1",
+			log:        func(l *LogRateLimiter) { l.Logf(1, "message") },
+			wantLogged: false,
+		},
+		{
+			name:       "Warningf ignores wrapper file",
+			vmodule:    "log_rate_limiter=1",
+			log:        func(l *LogRateLimiter) { l.Warningf(1, "message") },
+			wantLogged: false,
+		},
+		{
+			name:       "ReportDrops ignores wrapper file",
+			vmodule:    "log_rate_limiter=1",
+			log:        func(l *LogRateLimiter) { l.dropped.Store(1); l.ReportDrops() },
+			wantLogged: false,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureKlog(t)
+			// init() sets -v=6 for the whole file.
+			if err := flag.Set("v", "0"); err != nil {
+				t.Fatalf("flag.Set(%q, %q) failed: %v", "v", "0", err)
+			}
+			if err := flag.Set("vmodule", tc.vmodule); err != nil {
+				t.Fatalf("flag.Set(%q, %q) failed: %v", "vmodule", tc.vmodule, err)
+			}
+			tc.log(newLogRateLimiterWithClock(1, time.Minute, clock.NewFakeClock(time.Now())))
+			if got := buf.Len() > 0; got != tc.wantLogged {
+				t.Errorf("%s (-vmodule=%s): logged = %t, want %t (klog output: %q)", tc.name, tc.vmodule, got, tc.wantLogged, buf.String())
+			}
+		})
 	}
 }
