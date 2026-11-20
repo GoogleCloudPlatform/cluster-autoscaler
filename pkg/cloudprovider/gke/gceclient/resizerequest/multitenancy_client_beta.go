@@ -45,8 +45,8 @@ type multitenancyResizeRequestClientBeta struct {
 	clusterProjectNumber int64
 	// createClientFunc creates a ResizeRequestClient for a given project.
 	createClientFunc func(projectID string, pc *multitenancy.ProviderConfig) (ResizeRequestClient, error)
-	// mutex is used for any mutations to gceClients or projectToProviderConfig.
-	mutex sync.Mutex
+	// mutex guards resizeRequestClients and projectToProviderConfig.
+	mutex sync.RWMutex
 }
 
 type MultitenancyResizeRequestClient interface {
@@ -82,7 +82,6 @@ func NewMultitenancyResizeRequestClientBeta(client *http.Client, clusterProjectI
 			}
 			return NewResizeRequestClientBeta(client, tenantProjectID, userAgent, gceEndpoint, resizeRequestMode)
 		},
-		mutex: sync.Mutex{},
 	}, nil
 }
 
@@ -194,7 +193,9 @@ func (m *multitenancyResizeRequestClientBeta) ResetFailedResizeRequestsCreation(
 }
 
 func (m *multitenancyResizeRequestClientBeta) resizeRequestClient(projectID string) (ResizeRequestClient, error) {
+	m.mutex.RLock()
 	client, exists := m.resizeRequestClients[projectID]
+	m.mutex.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("resize request client for projectID %s does not exist", projectID)
 	}

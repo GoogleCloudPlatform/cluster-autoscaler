@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1495,4 +1496,98 @@ func TestMultitenancyGceClient_CreateInstancesWithRecommendation(t *testing.T) {
 	instances, ok := createReqMap["instances"].([]interface{})
 	assert.True(t, ok)
 	assert.Equal(t, 2, len(instances))
+}
+
+func TestMTGCEClientConcurrentAccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+		res.WriteHeader(http.StatusOK)
+		_, _ = res.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+
+	const clusterProject = "cluster-project"
+	mtGCEClient := createDefaultMTGCEClientWithClusterProject(t, clusterProject, server.URL)
+	if err := mtGCEClient.AddProviderConfig(&multitenancy.ProviderConfig{
+		Name:      "cluster-pc",
+		ProjectID: clusterProject,
+	}); err != nil {
+		t.Fatalf("AddProviderConfig(%q) unexpected error: %v", clusterProject, err)
+	}
+
+	const iterations = 25
+	ctx := t.Context()
+	var wg sync.WaitGroup
+
+	// Writers concurrently add and remove tenant ProviderConfigs.
+	for w := range 2 {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			pc := &multitenancy.ProviderConfig{
+				Name:      fmt.Sprintf("tenant-pc-%d", workerID),
+				ProjectID: fmt.Sprintf("tenant-project-%d", workerID),
+			}
+			for range iterations {
+				if err := mtGCEClient.AddProviderConfig(pc); err != nil {
+					t.Errorf("AddProviderConfig(%q) unexpected error: %v", pc.Name, err)
+					return
+				}
+				if err := mtGCEClient.DeleteProviderConfig(pc); err != nil {
+					t.Errorf("DeleteProviderConfig(%q) unexpected error: %v", pc.Name, err)
+					return
+				}
+			}
+		}(w)
+	}
+
+	// Readers concurrently exercise map iteration, per-project lookup,
+	// cluster-project lookup, reservation lookup, and GetHttpTimeout.
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			if _, err := mtGCEClient.FetchAllMigs("us-central1-a"); err != nil {
+				t.Errorf("FetchAllMigs(%q) unexpected error: %v", "us-central1-a", err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			if _, err := mtGCEClient.FetchMigsWithName(ctx, "us-central1-a", nil); err != nil {
+				t.Errorf("FetchMigsWithName(%q) unexpected error: %v", "us-central1-a", err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		clusterMig := gce.GceRef{Project: clusterProject, Zone: "us-central1-a", Name: "mig"}
+		dynamicMig := gce.GceRef{Project: "tenant-project-0", Zone: "us-central1-a", Name: "mig"}
+		for range iterations {
+			if _, err := mtGCEClient.FetchMigTargetSize(ctx, clusterMig); err != nil {
+				t.Errorf("FetchMigTargetSize(%v) unexpected error: %v", clusterMig, err)
+				return
+			}
+			// Dynamic tenant may or may not exist during concurrent add/delete.
+			_, _ = mtGCEClient.FetchMigTargetSize(ctx, dynamicMig)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			if _, err := mtGCEClient.FetchZones(ctx, "us-central1"); err != nil {
+				t.Errorf("FetchZones(%q) unexpected error: %v", "us-central1", err)
+				return
+			}
+			if _, err := mtGCEClient.FetchReservationsInProject(clusterProject); err != nil {
+				t.Errorf("FetchReservationsInProject(%q) unexpected error: %v", clusterProject, err)
+				return
+			}
+			_ = mtGCEClient.GetHttpTimeout()
+		}
+	}()
+
+	wg.Wait()
 }
