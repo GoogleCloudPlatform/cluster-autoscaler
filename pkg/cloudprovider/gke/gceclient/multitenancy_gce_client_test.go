@@ -17,6 +17,7 @@ package gceclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 	"golang.org/x/oauth2"
 	gce_api_beta "google.golang.org/api/compute/v0.beta"
 	gce_api "google.golang.org/api/compute/v1"
+	"google.golang.org/api/googleapi"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
@@ -578,6 +580,115 @@ func TestMTFetchAllMigs(t *testing.T) {
 	if len(igms) != 2 {
 		t.Errorf("got: %d, want: 2", len(igms))
 		return
+	}
+}
+
+func newMTFetchAllMigsTestClient(t *testing.T, projectStatus map[string]int, configs ...*multitenancy.ProviderConfig) (*multitenancyGCEClient, func(string) int) {
+	t.Helper()
+	var mu sync.Mutex
+	calledProjects := map[string]int{}
+	server := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+		projectID := strings.Split(req.URL.Path, "/")[2]
+		mu.Lock()
+		calledProjects[projectID]++
+		mu.Unlock()
+
+		status := projectStatus[projectID]
+		if status != http.StatusOK {
+			res.WriteHeader(status)
+			_, _ = fmt.Fprintf(res, `{"error":{"code":%d,"message":"project %s error"}}`, status, projectID)
+			return
+		}
+		list := gce_api.InstanceGroupManagerList{
+			Items: []*gce_api.InstanceGroupManager{{Name: projectID + "-mig"}},
+		}
+		b, _ := json.Marshal(list)
+		res.WriteHeader(http.StatusOK)
+		_, _ = res.Write(b)
+	}))
+	t.Cleanup(server.Close)
+
+	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
+	for _, cfg := range configs {
+		if err := mtGCEClient.AddProviderConfig(cfg); err != nil {
+			t.Fatalf("AddProviderConfig(%q) unexpected error: %v", cfg.ProjectID, err)
+		}
+	}
+	return mtGCEClient, func(projectID string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calledProjects[projectID]
+	}
+}
+
+func TestMTFetchAllMigsOneProjectForbiddenReturnsHealthyMigs(t *testing.T) {
+	mtGCEClient, calls := newMTFetchAllMigsTestClient(t, map[string]int{
+		fooProviderConfig.ProjectID:    http.StatusForbidden,
+		bananaProviderConfig.ProjectID: http.StatusOK,
+	}, fooProviderConfig, bananaProviderConfig)
+
+	igms, err := mtGCEClient.FetchAllMigs("us-central1-a")
+	if err != nil {
+		t.Fatalf("FetchAllMigs(%q) unexpected error: %v", "us-central1-a", err)
+	}
+	var gotNames []string
+	for _, igm := range igms {
+		gotNames = append(gotNames, igm.Name)
+	}
+	if diff := cmp.Diff([]string{bananaProviderConfig.ProjectID + "-mig"}, gotNames); diff != "" {
+		t.Errorf("FetchAllMigs(%q) MIG names diff (-want +got):\n%s", "us-central1-a", diff)
+	}
+	for _, projectID := range []string{fooProviderConfig.ProjectID, bananaProviderConfig.ProjectID} {
+		if calls(projectID) == 0 {
+			t.Errorf("FetchAllMigs(%q) did not query project %q", "us-central1-a", projectID)
+		}
+	}
+}
+
+func TestMTFetchAllMigsSingleProjectFailPreservesWrappedError(t *testing.T) {
+	mtGCEClient, calls := newMTFetchAllMigsTestClient(t, map[string]int{
+		fooProviderConfig.ProjectID: http.StatusServiceUnavailable,
+	}, fooProviderConfig)
+
+	igms, err := mtGCEClient.FetchAllMigs("us-central1-a")
+	if igms != nil {
+		t.Errorf("FetchAllMigs(%q) = %v, want nil on total failure", "us-central1-a", igms)
+	}
+	var gErr *googleapi.Error
+	if !errors.As(err, &gErr) || gErr.Code != http.StatusServiceUnavailable {
+		t.Errorf("FetchAllMigs(%q) error = %v, want wrapped *googleapi.Error with code %d", "us-central1-a", err, http.StatusServiceUnavailable)
+	}
+	if calls(fooProviderConfig.ProjectID) == 0 {
+		t.Errorf("FetchAllMigs(%q) did not query project %q", "us-central1-a", fooProviderConfig.ProjectID)
+	}
+}
+
+func TestMTFetchAllMigsAllProjectsFailAvoidsCrossProjectErrorWrapping(t *testing.T) {
+	mtGCEClient, calls := newMTFetchAllMigsTestClient(t, map[string]int{
+		fooProviderConfig.ProjectID:    http.StatusNotFound,
+		bananaProviderConfig.ProjectID: http.StatusServiceUnavailable,
+	}, fooProviderConfig, bananaProviderConfig)
+
+	igms, err := mtGCEClient.FetchAllMigs("us-central1-a")
+	if err == nil {
+		t.Fatalf("FetchAllMigs(%q) error = nil, want non-nil error", "us-central1-a")
+	}
+	if igms != nil {
+		t.Errorf("FetchAllMigs(%q) = %v, want nil on total failure", "us-central1-a", igms)
+	}
+	var gErr *googleapi.Error
+	if errors.As(err, &gErr) {
+		t.Errorf("FetchAllMigs(%q) multi-project error unexpectedly unwrapped to *googleapi.Error %+v", "us-central1-a", gErr)
+	}
+	fooIdx := strings.Index(err.Error(), fooProviderConfig.ProjectID)
+	bananaIdx := strings.Index(err.Error(), bananaProviderConfig.ProjectID)
+	if fooIdx < 0 || bananaIdx <= fooIdx {
+		t.Errorf("FetchAllMigs(%q) error %q missing projects in sorted order (%q before %q)", "us-central1-a", err.Error(), fooProviderConfig.ProjectID, bananaProviderConfig.ProjectID)
+	}
+	for _, projectID := range []string{fooProviderConfig.ProjectID, bananaProviderConfig.ProjectID} {
+		if calls(projectID) == 0 {
+			t.Errorf("FetchAllMigs(%q) did not query project %q", "us-central1-a", projectID)
+		}
 	}
 }
 
@@ -1176,6 +1287,40 @@ func TestMTFetchMigsWithName(t *testing.T) {
 			t.Errorf("got: %s, want: %s or %s", name, fooProviderConfig.ProjectID, bananaProviderConfig.ProjectID)
 			return
 		}
+	}
+}
+
+func TestMTFetchMigsWithNameFailsFastOnProjectError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+		projectID := strings.Split(req.URL.Path, "/")[2]
+		if projectID == fooProviderConfig.ProjectID {
+			res.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprintf(res, `{"error":{"code":%d,"message":"project %s forbidden"}}`, http.StatusForbidden, projectID)
+			return
+		}
+		igl := gce_api.InstanceGroupList{
+			Items: []*gce_api.InstanceGroup{
+				{SelfLink: projectID},
+			},
+		}
+		b, _ := json.Marshal(igl)
+		res.WriteHeader(http.StatusOK)
+		_, _ = res.Write(b)
+	}))
+	defer server.Close()
+
+	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
+	addDefaultProviderConfigs(t, mtGCEClient)
+
+	got, err := mtGCEClient.FetchMigsWithName(t.Context(), "us-central1-a", nil)
+	if err == nil {
+		t.Fatalf("FetchMigsWithName(%q) error = nil, want non-nil error", "us-central1-a")
+	}
+	if got != nil {
+		t.Errorf("FetchMigsWithName(%q) = %v, want nil on error", "us-central1-a", got)
+	}
+	if !strings.Contains(err.Error(), fooProviderConfig.ProjectID) || !strings.Contains(err.Error(), "403") {
+		t.Errorf("FetchMigsWithName(%q) error = %v, want error mentioning project %q and 403", "us-central1-a", err, fooProviderConfig.ProjectID)
 	}
 }
 
