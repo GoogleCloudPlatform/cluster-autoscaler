@@ -17,7 +17,9 @@ package inplace
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -870,6 +872,149 @@ func TestOperationManager_DispatchFailureAfterForget(t *testing.T) {
 	}
 }
 
+func TestOperationManager_SynctestFakeUpdater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		updater := newFakeAsyncUpdater()
+		var mgr *OperationManager
+		var mustSubmit func(t *testing.T, plan *Plan, now time.Time) AttemptID
+		mgr, mustSubmit = newTestManager(ManagerOptions{
+			MaxInFlight: 2,
+			Dispatch: func(plan *Plan, attempt AttemptID) error {
+				updater.start(mgr, plan.NodePoolName, attempt)
+				return nil
+			},
+		})
+
+		planA := testPlan("pool-a", "v1")
+		planB := testPlan("pool-b", "v1")
+		planC := testPlan("pool-c", "v1")
+
+		// pool-a fails once after starting (retryable op failure -> 5m backoff)
+		// and succeeds on retry; pool-b succeeds on its first attempt.
+		updater.failNextOperation("pool-a", errors.New("1 of 4 nodes failed"))
+
+		mustSubmit(t, planA, time.Now())
+		mustSubmit(t, planB, time.Now())
+		// Third pool hits MaxInFlight=2 while pool-a and pool-b are running.
+		if got, want := mgr.Submit(planC, time.Now()), (Decision{Reason: ReasonInFlightLimit}); got != want {
+			t.Fatalf("Submit(%q) at MaxInFlight=2 = %+v, want %+v", planC.NodePoolName, got, want)
+		}
+
+		synctest.Wait()
+		// Both worker goroutines called MarkRunning and await the 10s op.
+		if entryA, found := mgr.State("pool-a", time.Now()); !found || entryA.State != StateRunning {
+			t.Fatalf("State(%q) mid-op = (%+v, %v), want Running", "pool-a", entryA, found)
+		}
+
+		// Advance virtual clock by 10s so both operations finish:
+		// pool-a -> StateBackoff (5m), pool-b -> StateSettling (10m).
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+
+		entryA, okA := mgr.State("pool-a", time.Now())
+		if !okA || entryA.State != StateBackoff || !entryA.AcceptedByGKE || !entryA.Predicted() {
+			t.Fatalf("State(%q) after failed op = (%+v, %v), want predicted Backoff", "pool-a", entryA, okA)
+		}
+		entryB, okB := mgr.State("pool-b", time.Now())
+		if !okB || entryB.State != StateSettling {
+			t.Fatalf("State(%q) after succeeded op = (%+v, %v), want Settling", "pool-b", entryB, okB)
+		}
+
+		// With 0 operations in flight now, pool-c can be admitted immediately.
+		mustSubmit(t, planC, time.Now())
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		mgr.Settled("pool-c", time.Now())
+
+		// Resubmitting planA while its 5m backoff is active must be rejected
+		// with ReasonBackoff and the expected RetryAt deadline.
+		if got, want := mgr.Submit(planA, time.Now()), (Decision{Reason: ReasonBackoff, RetryAt: entryA.Until}); got != want {
+			t.Fatalf("Submit(%q) during backoff = %+v, want %+v", planA.NodePoolName, got, want)
+		}
+
+		// Advance to pool-a's backoff deadline and re-submit planA; it succeeds.
+		time.Sleep(time.Until(entryA.Until))
+		synctest.Wait()
+		mustSubmit(t, planA, time.Now())
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if retryEntry, found := mgr.State("pool-a", time.Now()); !found || retryEntry.State != StateSettling {
+			t.Fatalf("State(%q) after retry succeeded = (%+v, %v), want Settling", "pool-a", retryEntry, found)
+		}
+		mgr.Settled("pool-a", time.Now())
+
+		// Advance past SettleTimeout so pool-b's unconfirmed entry expires.
+		time.Sleep(DefaultSettleTimeout)
+		synctest.Wait()
+		if entries := mgr.Entries(time.Now()); len(entries) != 0 {
+			t.Errorf("Entries() after all pools settled/expired = %+v, want empty", entries)
+		}
+	})
+}
+
+func TestOperationManager_SynctestFakeUpdaterStaleOutcomes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		updater := newFakeAsyncUpdater()
+		var mgr *OperationManager
+		var mustSubmit func(t *testing.T, plan *Plan, now time.Time) AttemptID
+		mgr, mustSubmit = newTestManager(ManagerOptions{
+			MaxInFlight: 2,
+			Dispatch: func(plan *Plan, attempt AttemptID) error {
+				updater.start(mgr, plan.NodePoolName, attempt)
+				return nil
+			},
+		})
+
+		// Case 1: Forget while a worker is mid-operation; when the worker
+		// finishes, its stale MarkSucceeded must not resurrect the entry.
+		mustSubmit(t, testPlan("pool-forget", "v1"), time.Now())
+		synctest.Wait()
+		if entry, found := mgr.State("pool-forget", time.Now()); !found || entry.State != StateRunning {
+			t.Fatalf("State(%q) mid-op = (%+v, %v), want Running", "pool-forget", entry, found)
+		}
+		mgr.Forget("pool-forget")
+
+		// Case 2: A new plan cannot replace an in-flight operation directly,
+		// and after Forget + submitting a replacement plan (running 30s), the
+		// old worker's failure at t=10s must not disturb the new attempt.
+		planV1 := testPlan("pool-change", "v1")
+		planV2 := testPlan("pool-change", "v2")
+		updater.failNextOperation("pool-change", errors.New("stale attempt failed"))
+		mustSubmit(t, planV1, time.Now())
+		synctest.Wait()
+		if got, want := mgr.Submit(planV2, time.Now()), (Decision{Reason: ReasonInFlight}); got != want {
+			t.Fatalf("Submit(%q, v2) while v1 is Running = %+v, want %+v", "pool-change", got, want)
+		}
+
+		mgr.Forget("pool-change")
+		updater.setDelay(30 * time.Second)
+		mustSubmit(t, planV2, time.Now())
+		synctest.Wait()
+		v2Running, foundV2 := mgr.State("pool-change", time.Now())
+		if !foundV2 || v2Running.State != StateRunning || v2Running.Plan != planV2 {
+			t.Fatalf("State(%q) after replacement submit = (%+v, %v), want Running planV2", "pool-change", v2Running, foundV2)
+		}
+
+		// At t=10s both old workers finish (pool-forget succeeds, pool-change
+		// v1 fails); neither stale callback may affect current state.
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if entry, found := mgr.State("pool-forget", time.Now()); found {
+			t.Errorf("State(%q) after stale worker finished = (%+v, %v), want idle", "pool-forget", entry, found)
+		}
+		if entry, found := mgr.State("pool-change", time.Now()); !found || entry.State != StateRunning || entry.Plan != planV2 || entry.Operation != v2Running.Operation {
+			t.Errorf("State(%q) after stale v1 failure = (%+v, %v), want untouched Running planV2 (%s)", "pool-change", entry, found, v2Running.Operation)
+		}
+
+		// At t=30s planV2 finishes and transitions cleanly to StateSettling.
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		if entry, found := mgr.State("pool-change", time.Now()); !found || entry.State != StateSettling || entry.Plan != planV2 {
+			t.Errorf("State(%q) after planV2 finished = (%+v, %v), want Settling planV2", "pool-change", entry, found)
+		}
+	})
+}
+
 func testPlan(nodePoolName, version string) *Plan {
 	return &Plan{
 		NodePoolName:     nodePoolName,
@@ -900,4 +1045,50 @@ func newTestManager(opts ManagerOptions) (*OperationManager, func(t *testing.T, 
 		return lastAttempt
 	}
 	return mgr, mustSubmit
+}
+
+type fakeAsyncUpdater struct {
+	mu      sync.Mutex
+	seq     int
+	opErrs  map[string]error
+	opDelay time.Duration
+}
+
+func newFakeAsyncUpdater() *fakeAsyncUpdater {
+	return &fakeAsyncUpdater{
+		opErrs:  make(map[string]error),
+		opDelay: 10 * time.Second,
+	}
+}
+
+func (u *fakeAsyncUpdater) setDelay(d time.Duration) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.opDelay = d
+}
+
+func (u *fakeAsyncUpdater) failNextOperation(nodePoolName string, err error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.opErrs[nodePoolName] = err
+}
+
+func (u *fakeAsyncUpdater) start(mgr *OperationManager, nodePoolName string, attempt AttemptID) {
+	u.mu.Lock()
+	u.seq++
+	opName := fmt.Sprintf("op-%s-%d", nodePoolName, u.seq)
+	injectedErr := u.opErrs[nodePoolName]
+	delete(u.opErrs, nodePoolName)
+	delay := u.opDelay
+	u.mu.Unlock()
+
+	go func() {
+		mgr.MarkRunning(nodePoolName, attempt, opName, time.Now())
+		time.Sleep(delay)
+		if injectedErr != nil {
+			mgr.FailOperation(nodePoolName, attempt, injectedErr, time.Now())
+			return
+		}
+		mgr.MarkSucceeded(nodePoolName, attempt, time.Now())
+	}()
 }
