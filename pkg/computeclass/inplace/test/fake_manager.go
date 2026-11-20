@@ -77,11 +77,14 @@ func (f *FakeManager) Submit(plan *inplace.Plan, now time.Time) inplace.Decision
 		case inplace.StateSettling:
 			return inplace.Decision{Reason: inplace.ReasonSettling, RetryAt: entry.Until}
 		case inplace.StateBackoff:
-			if entry.Plan.Hash() == hash {
-				return inplace.Decision{Reason: inplace.ReasonBackoff, RetryAt: entry.Until}
+			if entry.Plan != nil && entry.Plan.Hash() == hash {
+				if !entry.Until.IsZero() && now.Before(entry.Until) {
+					return inplace.Decision{Reason: inplace.ReasonBackoff, RetryAt: entry.Until}
+				}
+			} else {
+				delete(f.entries, name)
+				delete(f.acceptedHashes, name)
 			}
-			delete(f.entries, name)
-			delete(f.acceptedHashes, name)
 		case inplace.StateFailed:
 			if entry.Plan.Hash() == hash {
 				return inplace.Decision{Reason: inplace.ReasonFailed}
@@ -140,8 +143,11 @@ func (f *FakeManager) Entries(now time.Time) []inplace.Entry {
 func (f *FakeManager) Settled(nodePoolName string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if entry, found := f.entries[nodePoolName]; found && entry.State == inplace.StateSettling {
-		delete(f.entries, nodePoolName)
+	if entry, found := f.entries[nodePoolName]; found {
+		if entry.State == inplace.StateSettling || (entry.State == inplace.StateBackoff && entry.AcceptedByGKE) {
+			delete(f.entries, nodePoolName)
+			delete(f.acceptedHashes, nodePoolName)
+		}
 	}
 }
 
@@ -198,9 +204,7 @@ func (f *FakeManager) SetEntry(entry inplace.Entry) {
 		return
 	}
 	copied := entry
-	if copied.AcceptedByGKE && copied.Plan != nil {
-		f.acceptedHashes[copied.NodePoolName] = copied.Plan.Hash()
-	}
+	f.trackAcceptanceLocked(&copied)
 	f.entries[entry.NodePoolName] = &copied
 }
 
@@ -216,15 +220,14 @@ func (f *FakeManager) MarkRunning(nodePoolName, opName string, now time.Time) {
 	entry.State = inplace.StateRunning
 	entry.Operation = opName
 	entry.AcceptedByGKE = true
-	if entry.Plan != nil {
-		f.acceptedHashes[nodePoolName] = entry.Plan.Hash()
-	}
+	f.trackAcceptanceLocked(entry)
 	entry.Since = now
 	entry.Until = time.Time{}
 }
 
 // MarkSettling transitions an existing entry for nodePoolName to
-// inplace.StateSettling until the given deadline.
+// inplace.StateSettling until the given deadline. This completes the update, so
+// a later submission of the same plan starts without AcceptedByGKE.
 func (f *FakeManager) MarkSettling(nodePoolName string, now, until time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -234,9 +237,7 @@ func (f *FakeManager) MarkSettling(nodePoolName string, now, until time.Time) {
 	}
 	entry.State = inplace.StateSettling
 	entry.AcceptedByGKE = true
-	if entry.Plan != nil {
-		f.acceptedHashes[nodePoolName] = entry.Plan.Hash()
-	}
+	f.trackAcceptanceLocked(entry)
 	entry.Since = now
 	entry.Until = until
 }
@@ -295,10 +296,26 @@ func (f *FakeManager) Submitted() []*inplace.Plan {
 	return slices.Clone(f.submitted)
 }
 
+// trackAcceptanceLocked mirrors how OperationManager carries AcceptedByGKE over
+// to later submissions of the same plan: from the first operation GKE accepts
+// until the update completes and the node pool settles.
+func (f *FakeManager) trackAcceptanceLocked(entry *inplace.Entry) {
+	switch {
+	case entry.State == inplace.StateSettling:
+		delete(f.acceptedHashes, entry.NodePoolName)
+	case entry.AcceptedByGKE && entry.Plan != nil:
+		f.acceptedHashes[entry.NodePoolName] = entry.Plan.Hash()
+	}
+}
+
 func (f *FakeManager) expireLocked(now time.Time) {
 	for name, entry := range f.entries {
 		switch entry.State {
-		case inplace.StateBackoff, inplace.StateSettling:
+		case inplace.StateBackoff:
+			if !entry.Until.IsZero() && !now.Before(entry.Until) && !entry.AcceptedByGKE {
+				delete(f.entries, name)
+			}
+		case inplace.StateSettling:
 			if !entry.Until.IsZero() && !now.Before(entry.Until) {
 				delete(f.entries, name)
 			}

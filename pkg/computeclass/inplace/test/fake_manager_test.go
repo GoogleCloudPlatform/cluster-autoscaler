@@ -72,12 +72,19 @@ func TestFakeManager_AdmissionAndLifecycle(t *testing.T) {
 		t.Errorf("State(%q) after Settled = found, want idle", "pool-a")
 	}
 
-	// Backoff after MarkRunning keeps AcceptedByGKE=true (predicting pending
-	// spec without overriding existing nodes), rejects the same plan hash until
-	// Until, and expires automatically at Until.
+	// The settled update is complete, so resubmitting the same plan starts
+	// without AcceptedByGKE.
 	if got := mgr.Submit(planV1, t0); !got.Accepted {
 		t.Fatalf("Submit(planV1) after settle = %+v, want accepted", got)
 	}
+	if resubmitted, ok := mgr.State("pool-a", t0); !ok || resubmitted.AcceptedByGKE {
+		t.Errorf("State(%q) after resubmitting a settled plan = (%+v, %v), want AcceptedByGKE=false", "pool-a", resubmitted, ok)
+	}
+
+	// Backoff after MarkRunning keeps AcceptedByGKE=true (predicting pending
+	// spec without overriding existing nodes), rejects the same plan hash until
+	// Until, and stays visible past Until so Predicted() holds until re-admitted.
+	fake.MarkRunning("pool-a", "op-2", t0.Add(30*time.Second))
 	backoffUntil := t0.Add(5 * time.Minute)
 	fake.MarkBackoff("pool-a", errors.New("node failed"), 1, t0.Add(time.Minute), backoffUntil)
 	if backedOff, ok := mgr.State("pool-a", t0.Add(time.Minute)); !ok || !backedOff.AcceptedByGKE || !backedOff.Predicted() || backedOff.OverridesNodes() {
@@ -86,8 +93,13 @@ func TestFakeManager_AdmissionAndLifecycle(t *testing.T) {
 	if got, want := mgr.Submit(planV1, t0.Add(2*time.Minute)), (inplace.Decision{Reason: inplace.ReasonBackoff, RetryAt: backoffUntil}); got != want {
 		t.Errorf("Submit same plan during Backoff = %+v, want %+v", got, want)
 	}
+	if expired, ok := mgr.State("pool-a", backoffUntil); !ok || expired.State != inplace.StateBackoff || !expired.AcceptedByGKE || !expired.Predicted() {
+		t.Errorf("State(%q) at post-accept backoff expiry = (%+v, %v), want predicted StateBackoff", "pool-a", expired, ok)
+	}
+	// Settled clears a post-accept StateBackoff if the pool converged out of band.
+	mgr.Settled("pool-a")
 	if _, ok := mgr.State("pool-a", backoffUntil); ok {
-		t.Errorf("State(%q) at backoff expiry = found, want expired/idle", "pool-a")
+		t.Errorf("State(%q) after Settled on post-accept Backoff = found, want idle", "pool-a")
 	}
 
 	// Failed rejects the same plan indefinitely, while a changed plan hash
@@ -202,14 +214,17 @@ func TestFakeManager_EdgeCasesAndDirectSeeding(t *testing.T) {
 		t.Errorf("Submit(%q) after ClearRejection = %+v, want accepted", "pool-clear", got)
 	}
 
-	// Pre-start Backoff (before MarkRunning) leaves AcceptedByGKE=false and
-	// drops prediction; superseding with a new plan hash admits immediately.
+	// Pre-start Backoff (before MarkRunning) leaves AcceptedByGKE=false,
+	// drops prediction, and expires to idle at Until.
 	fake.MarkBackoff("pool-clear", errors.New("transient"), 1, t0, t0.Add(5*time.Minute))
 	if entry, ok := fake.State("pool-clear", t0); !ok || entry.AcceptedByGKE || entry.Predicted() {
 		t.Errorf("State(%q) in pre-start Backoff = (%+v, %v), want AcceptedByGKE=false and Predicted=false", "pool-clear", entry, ok)
 	}
-	if got := fake.Submit(samplePlan("pool-clear", "v2"), t0.Add(time.Minute)); !got.Accepted {
-		t.Errorf("Submit(%q, v2) superseding Backoff = %+v, want accepted", "pool-clear", got)
+	if _, ok := fake.State("pool-clear", t0.Add(5*time.Minute)); ok {
+		t.Errorf("State(%q) at pre-start backoff expiry = found, want idle", "pool-clear")
+	}
+	if got := fake.Submit(samplePlan("pool-clear", "v2"), t0.Add(5*time.Minute)); !got.Accepted {
+		t.Errorf("Submit(%q, v2) after pre-start Backoff expiry = %+v, want accepted", "pool-clear", got)
 	}
 }
 

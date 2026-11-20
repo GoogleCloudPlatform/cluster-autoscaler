@@ -34,12 +34,16 @@ const (
 	// manager is waiting for GKE's reported node pool specification to reflect
 	// the desired state.
 	StateSettling State = "Settling"
-	// StateBackoff means the last attempt failed with a retryable error; the
-	// node pool becomes idle again once Entry.Until is reached.
+	// StateBackoff means the last attempt failed with a retryable error. Once
+	// Entry.Until is reached, a pre-start backoff (!AcceptedByGKE) becomes idle,
+	// while a post-start backoff (AcceptedByGKE) remains visible so Predicted
+	// holds while retries await admission (for example under
+	// ReasonInFlightLimit or ReasonRecovering), until re-admitted, settled,
+	// superseded, forgotten, or its post-backoff retention window elapses.
 	StateBackoff State = "Backoff"
 	// StateFailed means the request was rejected before GKE started an
 	// operation; the node pool remains failed until superseded by a different
-	// plan.
+	// plan or forgotten.
 	StateFailed State = "Failed"
 	// StateBusy means an operation that CA did not start (or found running on
 	// startup recovery and has not yet adopted) is running on the node pool.
@@ -69,8 +73,10 @@ type Entry struct {
 	// Attempts is the number of failed attempts recorded for Plan.
 	Attempts int
 	// AcceptedByGKE reports whether GKE has accepted at least one operation
-	// for Plan, meaning the node pool's instance template may already carry
-	// Plan.DesiredSpec even if the latest attempt is in StateBackoff.
+	// for Plan during this update, meaning the node pool's instance template
+	// may already carry Plan.DesiredSpec even if the latest attempt is in
+	// StateBackoff. An update lasts until an operation for Plan succeeds, so
+	// a completed plan that is submitted again starts over.
 	AcceptedByGKE bool
 }
 
@@ -192,11 +198,13 @@ type Manager interface {
 	// Entries returns a copy of all non-idle entries at now, ordered by
 	// NodePoolName.
 	Entries(now time.Time) []Entry
-	// Settled marks a StateSettling node pool idle once GKE reports the
-	// specification its plan converged to. It is a no-op if the node pool is
-	// not in StateSettling.
+	// Settled marks a StateSettling node pool, or a post-start (AcceptedByGKE)
+	// StateBackoff node pool, idle once GKE reports the specification its plan
+	// converged to. It is a no-op for other states.
 	Settled(nodePoolName string)
 	// Forget removes all state and history tracked for nodePoolName, for
-	// example when the node pool has disappeared.
+	// example when the node pool has disappeared or when a ComputeClass revert
+	// leaves a StateBackoff or StateFailed node pool compliant against the
+	// current ComputeClass so the abandoned plan is no longer wanted.
 	Forget(nodePoolName string)
 }
