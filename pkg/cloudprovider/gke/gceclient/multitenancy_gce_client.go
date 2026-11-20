@@ -16,10 +16,12 @@ package gceclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -187,19 +189,37 @@ func (m *multitenancyGCEClient) FetchMachineTypes(zone string) ([]*gce_api.Machi
 }
 
 // FetchAllMigs returns all MIGs across all known projects in a MT cluster.
-// This function fails-fast if any of the GCE API calls fail, this is to
-// protect against incomplete state issues. We may relax this behaviour in
-// the future as needed.
+// Errors from individual projects are logged and skipped so a broken tenant
+// project does not break MIG discovery for healthy projects. An error is
+// returned only when every project fails.
 //
 // TODO(b/385776258): Parallelize the GCE API calls across projects.
 func (m *multitenancyGCEClient) FetchAllMigs(zone string) ([]*gce_api.InstanceGroupManager, error) {
+	clients := m.snapshot()
 	var allMigs []*gce_api.InstanceGroupManager
-	for projectID, gceService := range m.snapshot() {
-		migs, err := gceService.FetchAllMigs(zone)
+	var errs []error
+	for _, projectID := range slices.Sorted(maps.Keys(clients)) {
+		migs, err := clients[projectID].FetchAllMigs(zone)
 		if err != nil {
-			return nil, fmt.Errorf("failed to fetch all MIGs for project %s: %v", projectID, err)
+			errs = append(errs, fmt.Errorf("fetching all MIGs for project %s in zone %s: %w", projectID, zone, err))
+			continue
 		}
 		allMigs = append(allMigs, migs...)
+	}
+	if len(errs) > 0 {
+		if len(errs) == len(clients) {
+			if len(clients) == 1 {
+				return nil, errs[0]
+			}
+			// Format with %v rather than wrapping individual project errors so
+			// zone-wide callers like fillMigInfoCache do not classify one project's
+			// 404, 403, or rate-limit error against MIGs in another project. Each
+			// MIG falls back to per-MIG FetchMig with its own project's error.
+			return nil, fmt.Errorf("fetching all MIGs in zone %s failed for all %d projects: %v", zone, len(clients), errors.Join(errs...))
+		}
+		for _, err := range errs {
+			klog.Errorf("Ignoring per-project error while listing MIGs: %v", err)
+		}
 	}
 	return allMigs, nil
 }
@@ -261,13 +281,19 @@ func (m *multitenancyGCEClient) FetchMigTemplate(ctx context.Context, ref gce.Gc
 	return gceService.FetchMigTemplate(ctx, ref, templateName, regional)
 }
 
+// FetchMigsWithName returns matching MIG self-links across all known projects
+// in a MT cluster. GKE MT registers node groups via the GKE API and does not
+// call FetchMigsWithName; keep it fail-fast to preserve the AutoscalingGceClient
+// contract (gceManagerImpl.fetchAutoMigs treats omitted MIGs as deleted).
+//
 // TODO(b/385776258): Parallelize the GCE API calls across projects.
 func (m *multitenancyGCEClient) FetchMigsWithName(ctx context.Context, zone string, filter *regexp.Regexp) ([]string, error) {
+	clients := m.snapshot()
 	var foundMigs []string
-	for projectID, gceService := range m.snapshot() {
-		migs, err := gceService.FetchMigsWithName(ctx, zone, filter)
+	for _, projectID := range slices.Sorted(maps.Keys(clients)) {
+		migs, err := clients[projectID].FetchMigsWithName(ctx, zone, filter)
 		if err != nil {
-			return nil, fmt.Errorf("failed to fetch all MIGs with filter for project %s: %v", projectID, err)
+			return nil, fmt.Errorf("fetching MIGs with filter for project %s in zone %s: %w", projectID, zone, err)
 		}
 		foundMigs = append(foundMigs, migs...)
 	}
