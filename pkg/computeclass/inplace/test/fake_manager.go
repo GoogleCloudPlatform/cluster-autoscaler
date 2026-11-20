@@ -140,9 +140,10 @@ func (f *FakeManager) Entries(now time.Time) []inplace.Entry {
 }
 
 // Settled implements inplace.Manager.
-func (f *FakeManager) Settled(nodePoolName string) {
+func (f *FakeManager) Settled(nodePoolName string, now time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.expireLocked(now)
 	if entry, found := f.entries[nodePoolName]; found {
 		if entry.State == inplace.StateSettling || (entry.State == inplace.StateBackoff && entry.AcceptedByGKE) {
 			delete(f.entries, nodePoolName)

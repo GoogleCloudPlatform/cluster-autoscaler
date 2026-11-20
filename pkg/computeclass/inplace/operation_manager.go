@@ -24,9 +24,16 @@ import (
 )
 
 const (
-	// DefaultInitialBackoff is the initial retry delay when
-	// ManagerOptions.InitialBackoff is non-positive.
+	// DefaultInitialBackoff is the initial retry delay and repeat-application
+	// spacing when ManagerOptions.InitialBackoff is non-positive.
 	DefaultInitialBackoff = 5 * time.Minute
+	// DefaultMaxBackoff caps exponential backoff and repeat-application spacing
+	// when ManagerOptions.MaxBackoff is non-positive.
+	DefaultMaxBackoff = time.Hour
+	// DefaultStuckFailingThreshold is the consecutive failure or repeated
+	// application count at which OperationManager.StuckFailing reports true when
+	// ManagerOptions.StuckFailingThreshold is non-positive.
+	DefaultStuckFailingThreshold = 5
 	// DefaultSettleTimeout bounds how long a completed plan waits in
 	// StateSettling when ManagerOptions.SettleTimeout is non-positive.
 	DefaultSettleTimeout = 10 * time.Minute
@@ -45,8 +52,17 @@ type ManagerOptions struct {
 	// MaxInFlight bounds the concurrent CA-initiated operations in flight
 	// across the cluster. Values below 1 default to 1.
 	MaxInFlight int
-	// InitialBackoff is the delay after a retryable failure of a plan.
+	// InitialBackoff is the delay after the first retryable failure of a plan
+	// and the minimum spacing before re-applying an identical completed plan,
+	// counted from the end of settling. Doubles on each consecutive failure or
+	// repetition up to MaxBackoff.
 	InitialBackoff time.Duration
+	// MaxBackoff caps the exponential growth of InitialBackoff.
+	MaxBackoff time.Duration
+	// StuckFailingThreshold is the consecutive failure or repeated application
+	// count at or above which StuckFailing reports true for status and alerting
+	// visibility without stopping retries.
+	StuckFailingThreshold int
 	// SettleTimeout bounds how long a completed plan waits in StateSettling for
 	// GKE's reported specification to satisfy the plan before becoming idle.
 	SettleTimeout time.Duration
@@ -96,6 +112,11 @@ type planHistory struct {
 	// an update that has not completed yet, so that the node pool may be
 	// partially updated.
 	acceptedByGKE bool
+	// applied counts the consecutive completed applications of the plan, and
+	// lastApplied is when the latest one stopped settling. Repeat spacing is
+	// derived from both.
+	applied     int
+	lastApplied time.Time
 }
 
 // NewOperationManager returns an OperationManager configured with opts,
@@ -106,6 +127,15 @@ func NewOperationManager(opts ManagerOptions) *OperationManager {
 	}
 	if opts.InitialBackoff <= 0 {
 		opts.InitialBackoff = DefaultInitialBackoff
+	}
+	if opts.MaxBackoff <= 0 {
+		opts.MaxBackoff = DefaultMaxBackoff
+	}
+	if opts.MaxBackoff < opts.InitialBackoff {
+		opts.MaxBackoff = opts.InitialBackoff
+	}
+	if opts.StuckFailingThreshold <= 0 {
+		opts.StuckFailingThreshold = DefaultStuckFailingThreshold
 	}
 	if opts.SettleTimeout <= 0 {
 		opts.SettleTimeout = DefaultSettleTimeout
@@ -127,7 +157,9 @@ func NewOperationManager(opts ManagerOptions) *OperationManager {
 //  3. The node pool is not settling, and is not backed off or terminally failed
 //     for the same plan hash (a different plan hash supersedes StateBackoff or
 //     StateFailed).
-//  4. Active CA-initiated operations are below MaxInFlight (not
+//  4. An identical plan was not completed too recently (not
+//     ReasonRecentlyApplied).
+//  5. Active CA-initiated operations are below MaxInFlight (not
 //     ReasonInFlightLimit).
 //
 // An admitted plan is handed to ManagerOptions.Dispatch. If Dispatch fails,
@@ -172,17 +204,19 @@ func (m *OperationManager) Entries(now time.Time) []Entry {
 	return result
 }
 
-// Settled implements Manager.
-func (m *OperationManager) Settled(nodePoolName string) {
+// Settled implements Manager. Repeat spacing for the settled plan counts from
+// now.
+func (m *OperationManager) Settled(nodePoolName string, now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.expireLocked(now)
 	tracked, found := m.entries[nodePoolName]
 	if !found {
 		return
 	}
 	switch tracked.entry.State {
 	case StateSettling:
-		delete(m.entries, nodePoolName)
+		m.endSettlingLocked(&tracked.entry, now)
 	case StateBackoff:
 		if tracked.entry.AcceptedByGKE {
 			delete(m.entries, nodePoolName)
@@ -270,6 +304,7 @@ func (m *OperationManager) MarkSucceeded(nodePoolName string, attempt AttemptID,
 	history := m.historyLocked(entry.Plan)
 	history.failures = 0
 	history.acceptedByGKE = false
+	history.applied++
 	entry.State = StateSettling
 	entry.Operation = ""
 	entry.Error = nil
@@ -284,7 +319,7 @@ func (m *OperationManager) MarkSucceeded(nodePoolName string, attempt AttemptID,
 // When retryable is false and GKE has not accepted any operation for this
 // (node pool, plan hash) in the current update, the entry enters StateFailed
 // until superseded by a different plan. Otherwise the entry enters
-// StateBackoff.
+// StateBackoff with exponential delay.
 func (m *OperationManager) FailRequest(nodePoolName string, attempt AttemptID, err error, retryable bool, now time.Time) {
 	if nodePoolName == "" || attempt == 0 {
 		return
@@ -308,8 +343,8 @@ func (m *OperationManager) FailRequest(nodePoolName string, attempt AttemptID, e
 // attempt on nodePoolName.
 //
 // Failures after GKE accepted the operation never enter StateFailed: the pool
-// may be partially updated, so the entry always enters StateBackoff and retries
-// indefinitely until convergence or supersede.
+// may be partially updated, so the entry always enters StateBackoff (doubling
+// up to MaxBackoff) and retries indefinitely until convergence or supersede.
 func (m *OperationManager) FailOperation(nodePoolName string, attempt AttemptID, err error, now time.Time) {
 	if nodePoolName == "" || attempt == 0 {
 		return
@@ -370,6 +405,36 @@ func (m *OperationManager) ClearBusy(nodePoolName, opName string) {
 	delete(m.entries, nodePoolName)
 }
 
+// StuckFailing reports whether plan fails to converge on its node pool: its
+// request was rejected terminally before GKE started an operation
+// (StateFailed), its last StuckFailingThreshold or more attempts failed in a
+// row, or the same plan hash has been applied StuckFailingThreshold or more
+// times in a row without converging (for example repeated settle timeouts or
+// rapid out-of-band reverts). Repeated-application counts decay after
+// 2*MaxBackoff of idle time since settling so occasional reverts do not
+// accumulate indefinitely.
+//
+// Only plan itself is considered. A node pool is not reported for a failing
+// plan that the caller no longer wants, or that a different plan is waiting to
+// replace.
+func (m *OperationManager) StuckFailing(plan *Plan, now time.Time) bool {
+	if plan == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expireLocked(now)
+	m.decayAppliedLocked(plan.NodePoolName, now)
+	history := m.history[plan.NodePoolName]
+	if history == nil || history.hash != plan.Hash() {
+		return false
+	}
+	if tracked := m.entries[plan.NodePoolName]; tracked != nil && tracked.entry.State == StateFailed {
+		return true
+	}
+	return history.failures >= m.opts.StuckFailingThreshold || history.applied >= m.opts.StuckFailingThreshold
+}
+
 func (m *OperationManager) admit(plan *Plan, now time.Time) (Decision, AttemptID, func(*Plan, AttemptID) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -427,9 +492,16 @@ func (m *OperationManager) admit(plan *Plan, now time.Time) (Decision, AttemptID
 		}
 	}
 
+	m.decayAppliedLocked(name, now)
 	history := m.history[name]
 	if history == nil || history.hash != hash {
 		history = &planHistory{hash: hash}
+	}
+	if history.applied > 0 {
+		retryAt := history.lastApplied.Add(m.backoff(history.applied))
+		if now.Before(retryAt) {
+			return Decision{Reason: ReasonRecentlyApplied, RetryAt: retryAt}, 0, nil
+		}
 	}
 
 	if m.inFlightLocked() >= m.opts.MaxInFlight {
@@ -485,6 +557,7 @@ func (m *OperationManager) failDispatch(nodePoolName string, attempt AttemptID, 
 func (m *OperationManager) recordFailureLocked(tracked *trackedEntry, history *planHistory, err error, terminal bool, now time.Time) {
 	entry := &tracked.entry
 	history.failures++
+	history.applied = 0
 	entry.Operation = ""
 	entry.Error = err
 	entry.Attempts = history.failures
@@ -497,8 +570,9 @@ func (m *OperationManager) recordFailureLocked(tracked *trackedEntry, history *p
 		klog.Errorf("In-place update request for node pool %s rejected terminally before operation start: %v", entry.NodePoolName, err)
 		return
 	}
+	delay := m.backoff(history.failures)
 	entry.State = StateBackoff
-	entry.Until = now.Add(m.opts.InitialBackoff)
+	entry.Until = now.Add(delay)
 	if entry.AcceptedByGKE {
 		tracked.predictUntil = entry.Until.Add(m.postBackoffRetention())
 	} else {
@@ -508,7 +582,26 @@ func (m *OperationManager) recordFailureLocked(tracked *trackedEntry, history *p
 }
 
 func (m *OperationManager) postBackoffRetention() time.Duration {
-	return m.opts.SettleTimeout
+	return m.opts.MaxBackoff
+}
+
+// decayAppliedLocked resets consecutive repeat-application history once the
+// node pool has been idle for at least 2*MaxBackoff since settling. Using
+// 2*MaxBackoff (strictly above the MaxBackoff repeat spacing) keeps a
+// genuinely stuck loop above threshold without flapping while letting
+// occasional out-of-band reverts hours or months apart start fresh.
+func (m *OperationManager) decayAppliedLocked(name string, now time.Time) {
+	if _, active := m.entries[name]; active {
+		return
+	}
+	history := m.history[name]
+	if history == nil || history.applied == 0 || history.lastApplied.IsZero() {
+		return
+	}
+	if !now.Before(history.lastApplied.Add(2 * m.opts.MaxBackoff)) {
+		history.applied = 0
+		history.lastApplied = time.Time{}
+	}
 }
 
 func (m *OperationManager) refreshPostBackoffLocked(name, hash string, now time.Time) {
@@ -532,6 +625,15 @@ func (m *OperationManager) historyLocked(plan *Plan) *planHistory {
 	return history
 }
 
+// endSettlingLocked makes the settling node pool of entry idle at the given
+// time, from which the spacing of repeated identical plans is counted.
+func (m *OperationManager) endSettlingLocked(entry *Entry, at time.Time) {
+	if history := m.history[entry.NodePoolName]; history != nil {
+		history.lastApplied = at
+	}
+	delete(m.entries, entry.NodePoolName)
+}
+
 func (m *OperationManager) expireLocked(now time.Time) {
 	for name, tracked := range m.entries {
 		entry := &tracked.entry
@@ -546,7 +648,7 @@ func (m *OperationManager) expireLocked(now time.Time) {
 		case StateSettling:
 			if !entry.Until.IsZero() && !now.Before(entry.Until) {
 				klog.Warningf("GKE did not report the expected spec for node pool %s within %s; marking idle", name, m.opts.SettleTimeout)
-				delete(m.entries, name)
+				m.endSettlingLocked(entry, entry.Until)
 			}
 		}
 	}
@@ -560,4 +662,21 @@ func (m *OperationManager) inFlightLocked() int {
 		}
 	}
 	return count
+}
+
+func (m *OperationManager) backoff(count int) time.Duration {
+	if count <= 1 {
+		return m.opts.InitialBackoff
+	}
+	delay := m.opts.InitialBackoff
+	for i := 1; i < count && delay < m.opts.MaxBackoff; i++ {
+		if delay > m.opts.MaxBackoff/2 {
+			return m.opts.MaxBackoff
+		}
+		delay *= 2
+	}
+	if delay > m.opts.MaxBackoff {
+		return m.opts.MaxBackoff
+	}
+	return delay
 }

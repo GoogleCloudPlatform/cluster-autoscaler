@@ -199,9 +199,11 @@ type Manager interface {
 	// NodePoolName.
 	Entries(now time.Time) []Entry
 	// Settled marks a StateSettling node pool, or a post-start (AcceptedByGKE)
-	// StateBackoff node pool, idle once GKE reports the specification its plan
-	// converged to. It is a no-op for other states.
-	Settled(nodePoolName string)
+	// StateBackoff node pool, idle at now once GKE reports the specification
+	// its plan converged to. It is a no-op for other states. For StateSettling,
+	// the spacing of repeated identical plans (ReasonRecentlyApplied) counts
+	// from now.
+	Settled(nodePoolName string, now time.Time)
 	// Forget removes all state and history tracked for nodePoolName, for
 	// example when the node pool has disappeared or when a ComputeClass revert
 	// leaves a StateBackoff or StateFailed node pool compliant against the
