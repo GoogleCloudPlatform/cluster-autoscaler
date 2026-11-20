@@ -56,6 +56,7 @@ import (
 
 	clock "k8s.io/utils/clock/testing"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
+	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/eligibility"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/store"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/testsnapshot"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
@@ -136,12 +137,14 @@ func TestScaleDownProcess(t *testing.T) {
 		}
 		downsizePossibleSince         map[string]time.Time
 		isResizingEnabled             bool
+		allowEmptyScaleDown           bool
 		calculator                    calculator.Calculator
 		downsizeNonResizable          bool
 		nodesScaleDownAllowed         map[string]bool
 		expectedNodesScaleDownAllowed map[string]bool
 		expectedCandidates            []string
 		expectedDownsizes             []string
+		expectedDownsizePossibleSince map[string]time.Time
 		expectedTargetSizes           map[string]size.Allocatable
 		expectedPods                  map[string][]*v1.Pod
 		downsizeErr                   error
@@ -1605,6 +1608,215 @@ func TestScaleDownProcess(t *testing.T) {
 			expectedCandidates:            []string{},
 			expectedDownsizes:             []string{},
 		},
+		"empty upsizeBuffer node allows scaledown and skips downsize even with recent window sample": {
+			nodes: []*testNodeWithPodsInfo{
+				{
+					node: ekvms_test.EkNode32("node-32", 32000, 128*size.GiB),
+					pods: []*v1.Pod{
+						daemonsetPod("ds-pod", 500, 1*size.GiB),
+						balloonPod(t, "node-32", 31500, 127*size.GiB),
+					},
+				},
+			},
+			allNodesSnapshot: map[string]operationtracker.ResizableNode{
+				"node-32": {
+					MachineFamily:     machinetypes.EK.Name(),
+					DesiredSize:       resizable32MaxSize,
+					PhysicalMaxSize:   resizable32MaxSize,
+					UpsizableMaxSize:  resizable32MaxSize,
+					LastOperationTime: testStartTime.Add(-2 * time.Hour),
+				},
+			},
+			maxWindowsSamples: map[string][]struct {
+				addTime     time.Time
+				allocatable size.Allocatable
+			}{
+				"node-32": {
+					{
+						addTime:     testStartTime.Add(-10 * time.Second),
+						allocatable: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+					},
+				},
+			},
+			downsizePossibleSince:         map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+			isResizingEnabled:             true,
+			allowEmptyScaleDown:           true,
+			expectedNodesScaleDownAllowed: map[string]bool{"node-32": true},
+			expectedCandidates:            []string{"node-32"},
+			expectedDownsizes:             []string{},
+			expectedDownsizePossibleSince: map[string]time.Time{},
+		},
+		"empty opportunisticReshape node skips downsize and allows scaledown": {
+			nodes: []*testNodeWithPodsInfo{
+				{
+					node: ekvms_test.EkNode32("node-32", 16000, 64*size.GiB),
+					pods: []*v1.Pod{
+						daemonsetPod("ds-pod", 500, 1*size.GiB),
+						balloonPod(t, "node-32", 16000, 64*size.GiB),
+					},
+				},
+			},
+			allNodesSnapshot: map[string]operationtracker.ResizableNode{
+				"node-32": {
+					MachineFamily:     machinetypes.EK.Name(),
+					DesiredSize:       size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+					PhysicalMaxSize:   resizable32MaxSize,
+					UpsizableMaxSize:  resizable32MaxSize,
+					LastOperationTime: testStartTime.Add(-2 * time.Hour),
+				},
+			},
+			downsizePossibleSince:         map[string]time.Time{"node-32": testStartTime.Add(-25 * time.Minute)},
+			isResizingEnabled:             true,
+			allowEmptyScaleDown:           true,
+			expectedNodesScaleDownAllowed: map[string]bool{"node-32": true},
+			expectedCandidates:            []string{"node-32"},
+			expectedDownsizes:             []string{},
+			expectedDownsizePossibleSince: map[string]time.Time{},
+		},
+		"upsizeBuffer node with movable kube-system pod is not empty and downsizes instead": {
+			nodes: []*testNodeWithPodsInfo{
+				{
+					node: ekvms_test.EkNode32("node-32", 32000, 128*size.GiB),
+					pods: []*v1.Pod{
+						func() *v1.Pod {
+							p := systemPod("konnectivity-agent", 100, 256*size.MiB)
+							p.Annotations = map[string]string{"cluster-autoscaler.kubernetes.io/safe-to-evict": "true"}
+							return p
+						}(),
+						balloonPod(t, "node-32", 1000, 4*size.GiB),
+					},
+				},
+			},
+			allNodesSnapshot: map[string]operationtracker.ResizableNode{
+				"node-32": {
+					MachineFamily:     machinetypes.EK.Name(),
+					DesiredSize:       resizable32MaxSize,
+					PhysicalMaxSize:   resizable32MaxSize,
+					UpsizableMaxSize:  resizable32MaxSize,
+					LastOperationTime: testStartTime.Add(-2 * time.Hour),
+				},
+			},
+			downsizePossibleSince:         map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+			isResizingEnabled:             true,
+			allowEmptyScaleDown:           true,
+			expectedNodesScaleDownAllowed: map[string]bool{"node-32": false},
+			expectedCandidates:            []string{},
+			expectedDownsizes:             []string{"node-32"},
+			expectedDownsizePossibleSince: map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+		},
+		"upsizeBuffer node with user pod is not empty and downsizes instead": {
+			nodes: []*testNodeWithPodsInfo{
+				{
+					node: ekvms_test.EkNode32("node-32", 32000, 128*size.GiB),
+					pods: []*v1.Pod{
+						userPod("app-pod", 1000, 4*size.GiB),
+						balloonPod(t, "node-32", 1000, 4*size.GiB),
+					},
+				},
+			},
+			allNodesSnapshot: map[string]operationtracker.ResizableNode{
+				"node-32": {
+					MachineFamily:     machinetypes.EK.Name(),
+					DesiredSize:       resizable32MaxSize,
+					PhysicalMaxSize:   resizable32MaxSize,
+					UpsizableMaxSize:  resizable32MaxSize,
+					LastOperationTime: testStartTime.Add(-2 * time.Hour),
+				},
+			},
+			downsizePossibleSince:         map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+			isResizingEnabled:             true,
+			allowEmptyScaleDown:           true,
+			expectedNodesScaleDownAllowed: map[string]bool{"node-32": false},
+			expectedCandidates:            []string{},
+			expectedDownsizes:             []string{"node-32"},
+			expectedDownsizePossibleSince: map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+		},
+		"upsizeBuffer node with lookahead pod is not empty and downsizes instead": {
+			nodes: []*testNodeWithPodsInfo{
+				{
+					node: ekvms_test.EkNode32("node-32", 32000, 128*size.GiB),
+					pods: []*v1.Pod{
+						lookaheadPod("la-pod", 4000, 16*size.GiB),
+						balloonPod(t, "node-32", 1000, 4*size.GiB),
+					},
+				},
+			},
+			allNodesSnapshot: map[string]operationtracker.ResizableNode{
+				"node-32": {
+					MachineFamily:     machinetypes.EK.Name(),
+					DesiredSize:       resizable32MaxSize,
+					PhysicalMaxSize:   resizable32MaxSize,
+					UpsizableMaxSize:  resizable32MaxSize,
+					LastOperationTime: testStartTime.Add(-2 * time.Hour),
+				},
+			},
+			downsizePossibleSince:         map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+			isResizingEnabled:             true,
+			allowEmptyScaleDown:           true,
+			expectedNodesScaleDownAllowed: map[string]bool{"node-32": false},
+			expectedCandidates:            []string{},
+			expectedDownsizes:             []string{"node-32"},
+			expectedDownsizePossibleSince: map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+		},
+		"empty upsizeBuffer node with scale-down-disabled annotation falls back to downsize": {
+			nodes: []*testNodeWithPodsInfo{
+				{
+					node: func() *v1.Node {
+						n := ekvms_test.EkNode32("node-32", 32000, 128*size.GiB)
+						if n.Annotations == nil {
+							n.Annotations = map[string]string{}
+						}
+						n.Annotations[eligibility.ScaleDownDisabledKey] = "true"
+						return n
+					}(),
+					pods: []*v1.Pod{
+						balloonPod(t, "node-32", 1000, 4*size.GiB),
+					},
+				},
+			},
+			allNodesSnapshot: map[string]operationtracker.ResizableNode{
+				"node-32": {
+					MachineFamily:     machinetypes.EK.Name(),
+					DesiredSize:       resizable32MaxSize,
+					PhysicalMaxSize:   resizable32MaxSize,
+					UpsizableMaxSize:  resizable32MaxSize,
+					LastOperationTime: testStartTime.Add(-2 * time.Hour),
+				},
+			},
+			downsizePossibleSince:         map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+			isResizingEnabled:             true,
+			allowEmptyScaleDown:           true,
+			expectedNodesScaleDownAllowed: map[string]bool{"node-32": false},
+			expectedCandidates:            []string{},
+			expectedDownsizes:             []string{"node-32"},
+			expectedDownsizePossibleSince: map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+		},
+		"uncached empty upsizeBuffer node without allowEmptyScaleDown falls back to downsize": {
+			nodes: []*testNodeWithPodsInfo{
+				{
+					node: ekvms_test.EkNode32("node-32", 32000, 128*size.GiB),
+					pods: []*v1.Pod{
+						balloonPod(t, "node-32", 1000, 4*size.GiB),
+					},
+				},
+			},
+			allNodesSnapshot: map[string]operationtracker.ResizableNode{
+				"node-32": {
+					MachineFamily:     machinetypes.EK.Name(),
+					DesiredSize:       resizable32MaxSize,
+					PhysicalMaxSize:   resizable32MaxSize,
+					UpsizableMaxSize:  resizable32MaxSize,
+					LastOperationTime: testStartTime.Add(-2 * time.Hour),
+				},
+			},
+			downsizePossibleSince:         map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+			isResizingEnabled:             true,
+			allowEmptyScaleDown:           false,
+			expectedNodesScaleDownAllowed: map[string]bool{"node-32": false},
+			expectedCandidates:            []string{},
+			expectedDownsizes:             []string{"node-32"},
+			expectedDownsizePossibleSince: map[string]time.Time{"node-32": testStartTime.Add(-2 * time.Minute)},
+		},
 	}
 	for tn, tc := range testCases {
 		t.Run(tn, func(t *testing.T) {
@@ -1680,7 +1892,7 @@ func TestScaleDownProcess(t *testing.T) {
 				CloudProvider:   cloudProvider,
 			}
 
-			sourceCandidates, targetCandidates, newDesiredSizes := scaleDownProcessor.process(context.TODO(), ctx, candidateNodes, false)
+			sourceCandidates, targetCandidates, newDesiredSizes := scaleDownProcessor.process(context.TODO(), ctx, candidateNodes, processOptions{allowEmptyScaleDown: tc.allowEmptyScaleDown})
 
 			sourceCandidateNames := []string{}
 			for _, node := range sourceCandidates {
@@ -1732,6 +1944,9 @@ func TestScaleDownProcess(t *testing.T) {
 				if diff := cmp.Diff(tc.expectedTargetSizes, newDesiredSizes); diff != "" {
 					t.Errorf("unexpected newDesiredSizes (-want +got):\n%s", diff)
 				}
+			}
+			if tc.expectedDownsizePossibleSince != nil {
+				assert.Equal(t, tc.expectedDownsizePossibleSince, scaleDownProcessor.downsizePossibleSince)
 			}
 		})
 	}
@@ -1963,7 +2178,7 @@ func TestScaleDownProcess_DownsizeDelay(t *testing.T) {
 					scaleDownProcessor.resizableVmManager.InvalidateNodesScaleDownAllowedCache()
 				}
 
-				sourceCandidates, targetCandidates, newDesiredSizes := scaleDownProcessor.process(context.TODO(), ctx, candidateNodes, false)
+				sourceCandidates, targetCandidates, newDesiredSizes := scaleDownProcessor.process(context.TODO(), ctx, candidateNodes, processOptions{})
 				if step.expectDownsize {
 					assert.Equal(t, []*v1.Node{}, sourceCandidates)
 					assert.Equal(t, []*v1.Node{}, targetCandidates)

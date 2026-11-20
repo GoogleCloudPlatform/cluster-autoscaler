@@ -35,11 +35,13 @@ import (
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
+	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/eligibility"
 	"sigs.k8s.io/cluster-autoscaler/pkg/metrics"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/nodes"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/annotations"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/pod"
 )
 
 const (
@@ -85,13 +87,18 @@ func NewScaleDownNodeProcessor(mcp *machinetypes.MachineConfigProvider, resizabl
 	}
 }
 
+type processOptions struct {
+	allowEmptyScaleDown  bool
+	emitLookaheadMetrics bool
+}
+
 func (p *ScaleDownNodeProcessor) GetScaleDownCandidates(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, nodes []*apiv1.Node) ([]*apiv1.Node, errors.AutoscalerError) {
-	sourceCandidates, _, _ := p.process(ctx, autoscalingCtx, nodes, false)
+	sourceCandidates, _, _ := p.process(ctx, autoscalingCtx, nodes, processOptions{allowEmptyScaleDown: true})
 	return sourceCandidates, nil
 }
 
 func (p *ScaleDownNodeProcessor) GetPodDestinationCandidates(ctx *ca_context.AutoscalingContext, nodes []*apiv1.Node) ([]*apiv1.Node, errors.AutoscalerError) {
-	_, targetCandidates, _ := p.process(context.TODO(), ctx, nodes, true)
+	_, targetCandidates, _ := p.process(context.TODO(), ctx, nodes, processOptions{emitLookaheadMetrics: true})
 	return targetCandidates, nil
 }
 
@@ -105,7 +112,7 @@ func (p *ScaleDownNodeProcessor) DefragScaleDownNodeProcessor() nodes.ScaleDownN
 
 // process executes the scaledown logic: determines for each node if it should be a source/candidate
 // for scaledown, or if it should be downsized.
-func (p *ScaleDownNodeProcessor) process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, nodes []*apiv1.Node, emitLookaheadMetrics bool) (sourceCandidates, targetCandidates []*apiv1.Node, newDesiredSizes map[string]size.Allocatable) {
+func (p *ScaleDownNodeProcessor) process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, nodes []*apiv1.Node, opts processOptions) (sourceCandidates, targetCandidates []*apiv1.Node, newDesiredSizes map[string]size.Allocatable) {
 	resizableFamilies := p.mcp.AllResizableMachineFamilies()
 	if !isAnyResizingEnabled(p.resizableVmManager, resizableFamilies) {
 		return nodes, nodes, nil
@@ -123,10 +130,10 @@ func (p *ScaleDownNodeProcessor) process(ctx context.Context, autoscalingCtx *ca
 	downsizeConfigs := p.downsizeConfigProvider.Provide()
 	p.updateRequestedResources(autoscalingCtx, downsizeConfigs, nodes, resizableSnapshot)
 
-	sourceCandidates, targetCandidates, newDesiredSizes = p.classifyNodes(autoscalingCtx.ClusterSnapshot, downsizeConfigs, nodes, resizableSnapshot)
+	sourceCandidates, targetCandidates, newDesiredSizes = p.classifyNodes(autoscalingCtx.ClusterSnapshot, downsizeConfigs, nodes, resizableSnapshot, opts.allowEmptyScaleDown)
 	p.adjustBalloonPods(autoscalingCtx, newDesiredSizes)
 
-	if emitLookaheadMetrics {
+	if opts.emitLookaheadMetrics {
 		p.emitLookaheadMetrics(autoscalingCtx)
 	}
 
@@ -221,7 +228,7 @@ func (p *ScaleDownNodeProcessor) updateRequestedResources(ctx *ca_context.Autosc
 
 // classifyNodes decides if a resizable node is a suitable (source/target) scaledown candidate, and if the node should be downsized.
 // For nodes with decision to downsize it creates and enqueues a resize operation.
-func (p *ScaleDownNodeProcessor) classifyNodes(nodeInfos nodeInfoLister, downsizeConfigs map[string]*processor_proto.DownsizeConfig, nodes []*apiv1.Node, resizableSnapshot operationtracker.ResizableNodesSnapshot) (sourceCandidates, targetCandidates []*apiv1.Node, newDesiredSizes map[string]size.Allocatable) {
+func (p *ScaleDownNodeProcessor) classifyNodes(nodeInfos nodeInfoLister, downsizeConfigs map[string]*processor_proto.DownsizeConfig, nodes []*apiv1.Node, resizableSnapshot operationtracker.ResizableNodesSnapshot, allowEmptyScaleDown bool) (sourceCandidates, targetCandidates []*apiv1.Node, newDesiredSizes map[string]size.Allocatable) {
 	nodesWithSurge, err := p.nodesWithSurge()
 	if err != nil {
 		klog.Infof("Getting resizable nodes with surge failed : %v", err)
@@ -242,7 +249,7 @@ func (p *ScaleDownNodeProcessor) classifyNodes(nodeInfos nodeInfoLister, downsiz
 			allowedForScaledown = allowed
 		} else {
 			// If not found in the cache, determine the node's scale-down eligibility and desired size.
-			allowedForScaledown, newDesiredSize = p.classifyNode(resizableSnapshot, nodeInfos, nodesWithSurge, downsizeConfigs, node)
+			allowedForScaledown, newDesiredSize = p.classifyNode(resizableSnapshot, nodeInfos, nodesWithSurge, downsizeConfigs, node, allowEmptyScaleDown)
 			// Cache the calculated scale-down status for future use.
 			nodesScaleDownAllowed[node.Name] = allowedForScaledown
 		}
@@ -296,7 +303,7 @@ func (p *ScaleDownNodeProcessor) nodesWithSurge() (map[string]bool, error) {
 // is enqueued in resizable manager. classifyNode also decides if a node should be a scaledown candidate,
 // based on a downsize config selected according to the node desired size, and the result of
 // downsize operation enqueuing.
-func (p *ScaleDownNodeProcessor) classifyNode(resizableSnapshot operationtracker.ResizableNodesSnapshot, nodeInfos nodeInfoLister, nodesWithSurge map[string]bool, downsizeConfigs map[string]*processor_proto.DownsizeConfig, node *apiv1.Node) (allowedForScaledown bool, newDesiredSize *size.Allocatable) {
+func (p *ScaleDownNodeProcessor) classifyNode(resizableSnapshot operationtracker.ResizableNodesSnapshot, nodeInfos nodeInfoLister, nodesWithSurge map[string]bool, downsizeConfigs map[string]*processor_proto.DownsizeConfig, node *apiv1.Node, allowEmptyScaleDown bool) (allowedForScaledown bool, newDesiredSize *size.Allocatable) {
 	allowedForScaledown = true
 	newDesiredSize = nil
 
@@ -342,6 +349,17 @@ func (p *ScaleDownNodeProcessor) classifyNode(resizableSnapshot operationtracker
 		return
 	}
 
+	nodeInfo, err := nodeInfos.GetNodeInfo(node.Name)
+	if err != nil {
+		klog.Warningf("Getting node info for node %q failed: %v", node.Name, err)
+		return allowedForScaledown, nil
+	}
+
+	if allowEmptyScaleDown && !eligibility.HasNoScaleDownAnnotation(node) && isStrictlyEmptyNode(nodeInfo) {
+		delete(p.downsizePossibleSince, node.Name)
+		return true, nil
+	}
+
 	targetMilliCpus, err := requestedResourcesMaxWindow.MaxMilliCpus()
 	if err != nil {
 		klog.Warningf("Getting maxMilliCpus for node %q failed: %v", node.Name, err)
@@ -364,11 +382,6 @@ func (p *ScaleDownNodeProcessor) classifyNode(resizableSnapshot operationtracker
 	}
 
 	rawTargetDesiredSize := size.Allocatable{MilliCpus: targetMilliCpus, KBytes: targetKBytes}
-	nodeInfo, err := nodeInfos.GetNodeInfo(node.Name)
-	if err != nil {
-		klog.Warningf("Getting node info for node %q failed: %v", node.Name, err)
-		return
-	}
 	targetDesiredSize, err := p.sizeCalculator.RoundUp(nodeInfo.Node(), rawTargetDesiredSize)
 	if err != nil {
 		klog.Warningf("Rounding up target desired size for node %q failed: %v", node.Name, err)
@@ -421,4 +434,15 @@ func (p *ScaleDownNodeProcessor) getNodesScaleDownAllowedFromCache(nodes []*apiv
 		nodeNames[i] = node.Name
 	}
 	return p.resizableVmManager.GetNodesScaleDownAllowedFromCache(nodeNames)
+}
+
+func isStrictlyEmptyNode(nodeInfo *framework.NodeInfo) bool {
+	if nodeInfo == nil || HasLookaheadPods(nodeInfo) {
+		return false
+	}
+	pods := make([]*apiv1.Pod, 0, len(nodeInfo.Pods()))
+	for _, podInfo := range nodeInfo.Pods() {
+		pods = append(pods, podInfo.Pod)
+	}
+	return len(pod.FilterRecreatablePods(pods)) == 0
 }
