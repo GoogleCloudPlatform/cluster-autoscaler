@@ -17,7 +17,9 @@ package resizerequestclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -546,4 +548,64 @@ func TestMultitenancyResizeRequestClient_RegisterFailedResizeRequestsCreation(t 
 	unknownMigRef := gce.GceRef{Project: "unknown-project", Zone: "us-central1-a", Name: "mig-2"}
 	mtClient.RegisterFailedResizeRequestsCreation(unknownMigRef, creationErr, 2)
 	assert.Nil(t, mtClient.ResetFailedResizeRequestsCreation(unknownMigRef))
+}
+
+func TestMultitenancyResizeRequestClientConcurrentAccess(t *testing.T) {
+	t.Parallel()
+
+	const clusterProject = "cluster-project"
+	mtClient := &multitenancyResizeRequestClientBeta{
+		resizeRequestClients: map[string]ResizeRequestClient{
+			clusterProject: &fakeResizeRequestClient{projectID: clusterProject},
+		},
+		projectToProviderConfig: map[string]sets.Set[string]{},
+		clusterProjectID:        clusterProject,
+		createClientFunc: func(projectID string, pc *multitenancy.ProviderConfig) (ResizeRequestClient, error) {
+			return &fakeResizeRequestClient{projectID: projectID}, nil
+		},
+	}
+
+	const iterations = 100
+	ctx := t.Context()
+	var wg sync.WaitGroup
+
+	for w := range 2 {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			pc := &multitenancy.ProviderConfig{
+				Name:      fmt.Sprintf("tenant-pc-%d", workerID),
+				ProjectID: fmt.Sprintf("tenant-project-%d", workerID),
+			}
+			for range iterations {
+				if err := mtClient.AddProviderConfig(pc); err != nil {
+					t.Errorf("AddProviderConfig(%q) unexpected error: %v", pc.Name, err)
+					return
+				}
+				if err := mtClient.DeleteProviderConfig(pc); err != nil {
+					t.Errorf("DeleteProviderConfig(%q) unexpected error: %v", pc.Name, err)
+					return
+				}
+			}
+		}(w)
+	}
+
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			clusterRef := gce.GceRef{Project: clusterProject, Zone: "us-central1-a", Name: "mig"}
+			dynamicRef := gce.GceRef{Project: "tenant-project-0", Zone: "us-central1-a", Name: "mig"}
+			for range iterations {
+				if err := mtClient.CreateResizeRequest(ctx, clusterRef, ResizeRequestCreateRequest{}); err != nil {
+					t.Errorf("CreateResizeRequest(%v) unexpected error: %v", clusterRef, err)
+					return
+				}
+				// Dynamic tenant may or may not exist during concurrent add/delete.
+				_ = mtClient.CreateResizeRequest(ctx, dynamicRef, ResizeRequestCreateRequest{})
+			}
+		}()
+	}
+
+	wg.Wait()
 }

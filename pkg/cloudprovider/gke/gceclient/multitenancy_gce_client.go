@@ -17,6 +17,7 @@ package gceclient
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"sync"
@@ -55,8 +56,8 @@ type multitenancyGCEClient struct {
 	experimentsManager   experiments.Manager
 	// createClientFunc creates a AutoscalingInternalGceClient for a given project.
 	createClientFunc func(projectID string, pc *multitenancy.ProviderConfig) (AutoscalingInternalGceClient, error)
-	// mutex is used for any mutations to gceClients or projectToProviderConfig.
-	mutex sync.Mutex
+	// mutex guards gceClients and projectToProviderConfig.
+	mutex sync.RWMutex
 }
 
 func (m *multitenancyGCEClient) SetRecommendationApplier(applier RecommendationApplier) {
@@ -91,7 +92,6 @@ func NewMultitenancyGCEClient(client *http.Client, migInfoProvider MigInfoProvid
 		gceClients:              gceClientsMap,
 		experimentsManager:      experimentsManager,
 		projectToProviderConfig: map[string]sets.Set[string]{},
-		mutex:                   sync.Mutex{},
 		createClientFunc: func(tenantProjectID string, pc *multitenancy.ProviderConfig) (AutoscalingInternalGceClient, error) {
 			if experimentsManager != nil && experimentsManager.DirectLaunchBoolFlag(experiments.MultitenancyEnablePerTenantP4SAFlag) {
 				return NewPerTenantAutoscalingInternalGceClient(client, migInfoProvider, tenantProjectID, clusterProjectNumber, clusterName, userAgent, waitTimeout, pollInterval, experimentsManager, pc, filterMigsByClusterNameEnabled)
@@ -194,7 +194,7 @@ func (m *multitenancyGCEClient) FetchMachineTypes(zone string) ([]*gce_api.Machi
 // TODO(b/385776258): Parallelize the GCE API calls across projects.
 func (m *multitenancyGCEClient) FetchAllMigs(zone string) ([]*gce_api.InstanceGroupManager, error) {
 	var allMigs []*gce_api.InstanceGroupManager
-	for projectID, gceService := range m.gceClients {
+	for projectID, gceService := range m.snapshot() {
 		migs, err := gceService.FetchAllMigs(zone)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch all MIGs for project %s: %v", projectID, err)
@@ -264,7 +264,7 @@ func (m *multitenancyGCEClient) FetchMigTemplate(ctx context.Context, ref gce.Gc
 // TODO(b/385776258): Parallelize the GCE API calls across projects.
 func (m *multitenancyGCEClient) FetchMigsWithName(ctx context.Context, zone string, filter *regexp.Regexp) ([]string, error) {
 	var foundMigs []string
-	for projectID, gceService := range m.gceClients {
+	for projectID, gceService := range m.snapshot() {
 		migs, err := gceService.FetchMigsWithName(ctx, zone, filter)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch all MIGs with filter for project %s: %v", projectID, err)
@@ -441,8 +441,16 @@ func (m *multitenancyGCEClient) FetchNetwork(projectId, name string) (*gce_api.N
 	return gceClient.FetchNetwork(projectId, name)
 }
 
+func (m *multitenancyGCEClient) snapshot() map[string]AutoscalingInternalGceClient {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+	return maps.Clone(m.gceClients)
+}
+
 func (m *multitenancyGCEClient) gceService(projectID string) (AutoscalingInternalGceClient, error) {
+	m.mutex.RLock()
 	gceService, exists := m.gceClients[projectID]
+	m.mutex.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("unable to find GCE client for projectID: %s", projectID)
 	}
@@ -450,28 +458,36 @@ func (m *multitenancyGCEClient) gceService(projectID string) (AutoscalingInterna
 }
 
 func (m *multitenancyGCEClient) reservationGceService(projectID string) (AutoscalingInternalGceClient, error) {
+	m.mutex.RLock()
+	gceService, exists := m.gceClients[projectID]
+	m.mutex.RUnlock()
+	if exists {
+		return gceService, nil
+	}
+
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-	gceService, exists := m.gceClients[projectID]
-	if !exists {
-		if m.experimentsManager != nil && m.experimentsManager.DirectLaunchBoolFlag(experiments.MultitenancyEnableLazyReservationGCEClientFlag) {
-			klog.Infof("Lazily creating GCE client for reservation operations in project %s", projectID)
-			service, err := m.createClientFunc(projectID, nil)
-			if err != nil {
-				return nil, fmt.Errorf("unable to lazily create GCE client for reservation projectID %s: %v", projectID, err)
-			}
-			m.gceClients[projectID] = service
-			return service, nil
-		}
-		return nil, fmt.Errorf("unable to find GCE client for projectID: %s", projectID)
+	if gceService, exists = m.gceClients[projectID]; exists {
+		return gceService, nil
 	}
-	return gceService, nil
+	if m.experimentsManager != nil && m.experimentsManager.DirectLaunchBoolFlag(experiments.MultitenancyEnableLazyReservationGCEClientFlag) {
+		klog.Infof("Lazily creating GCE client for reservation operations in project %s", projectID)
+		service, err := m.createClientFunc(projectID, nil)
+		if err != nil {
+			return nil, fmt.Errorf("unable to lazily create GCE client for reservation projectID %s: %v", projectID, err)
+		}
+		m.gceClients[projectID] = service
+		return service, nil
+	}
+	return nil, fmt.Errorf("unable to find GCE client for projectID: %s", projectID)
 }
 
 // clusterProjectGCEService returns the GCE service for the GKE cluster project.
 // This is useful for making certain types of calls where only a single project suffices and dispatch isn't required.
 func (m *multitenancyGCEClient) clusterProjectGCEService() (AutoscalingInternalGceClient, error) {
+	m.mutex.RLock()
 	gceService, exists := m.gceClients[m.clusterProjectID]
+	m.mutex.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("unable to find GCE client for m.clusterProjectID: %s", m.clusterProjectID)
 	}
@@ -479,7 +495,13 @@ func (m *multitenancyGCEClient) clusterProjectGCEService() (AutoscalingInternalG
 }
 
 func (m *multitenancyGCEClient) GetHttpTimeout() time.Duration {
-	return m.gceClients[m.clusterProjectID].GetHttpTimeout()
+	m.mutex.RLock()
+	gceService := m.gceClients[m.clusterProjectID]
+	m.mutex.RUnlock()
+	if gceService == nil {
+		return 0
+	}
+	return gceService.GetHttpTimeout()
 }
 
 func (m *multitenancyGCEClient) FetchStandardZones(region string) ([]string, error) {
