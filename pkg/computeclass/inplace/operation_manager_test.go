@@ -39,6 +39,7 @@ func TestOperationManager_RejectionReasons(t *testing.T) {
 	planSettling := testPlan("pool-settling", "v1")
 	planBackoff := testPlan("pool-backoff", "v1")
 	planFailed := testPlan("pool-failed", "v1")
+	planSpaced := testPlan("pool-spaced", "v1")
 	planOverCap := testPlan("pool-over-cap", "v1")
 
 	// 1. Recovering gate takes precedence over everything else.
@@ -57,6 +58,11 @@ func TestOperationManager_RejectionReasons(t *testing.T) {
 	mgr.MarkRunning("pool-settling", settlingAttempt, "op-settle", t0)
 	mgr.MarkSucceeded("pool-settling", settlingAttempt, t0)
 
+	spacedAttempt := mustSubmit(t, planSpaced, t0)
+	mgr.MarkRunning("pool-spaced", spacedAttempt, "op-spaced", t0)
+	mgr.MarkSucceeded("pool-spaced", spacedAttempt, t0)
+	mgr.Settled("pool-spaced", t0)
+
 	backoffAttempt := mustSubmit(t, planBackoff, t0)
 	mgr.FailRequest("pool-backoff", backoffAttempt, errors.New("conflict"), true, t0)
 
@@ -68,8 +74,8 @@ func TestOperationManager_RejectionReasons(t *testing.T) {
 	mgr.MarkRunning("pool-running", runningAttempt, "op-run", t0)
 
 	// Note MaxInFlight=2 is now full: pool-settling, pool-backoff, pool-failed,
-	// and pool-busy must still report their own pool-specific reason ahead of
-	// ReasonInFlightLimit.
+	// pool-busy, and pool-spaced must still report their own pool-specific
+	// reason ahead of ReasonInFlightLimit.
 	tests := []struct {
 		name string
 		plan *Plan
@@ -120,6 +126,14 @@ func TestOperationManager_RejectionReasons(t *testing.T) {
 			name: "failed_same_hash",
 			plan: planFailed,
 			want: Decision{Reason: ReasonFailed},
+		},
+		{
+			name: "recently_applied_same_hash",
+			plan: planSpaced,
+			want: Decision{
+				Reason:  ReasonRecentlyApplied,
+				RetryAt: t0.Add(DefaultInitialBackoff),
+			},
 		},
 		{
 			name: "in_flight_limit_reached",
@@ -218,13 +232,17 @@ func TestOperationManager_FailedNeverReachedAfterAcceptance(t *testing.T) {
 		t.Errorf("State(%q) after retryable pre-start FailRequest = (%+v, %v), want unpredicted StateBackoff", "pool-prestart-retry", retryEntry, found)
 	}
 
-	// Case 1b: Pre-start non-retryable failure enters StateFailed immediately.
+	// Case 1b: Pre-start non-retryable failure enters StateFailed and is stuck
+	// failing immediately.
 	preStartPlan := testPlan("pool-prestart", "v1")
 	preStartAttempt := mustSubmit(t, preStartPlan, t0)
 	mgr.FailRequest("pool-prestart", preStartAttempt, errors.New("managed label rejected"), false, t0)
 	entry, found := mgr.State("pool-prestart", t0.Add(24*time.Hour))
 	if !found || entry.State != StateFailed {
 		t.Errorf("State(%q) after non-retryable FailRequest = (%+v, %v), want StateFailed", "pool-prestart", entry, found)
+	}
+	if !mgr.StuckFailing(preStartPlan, t0) {
+		t.Errorf("StuckFailing(%q, %s) = false, want true for StateFailed", "pool-prestart", t0)
 	}
 
 	// Case 2: Once GKE has accepted an operation for (pool, hash), neither
@@ -256,6 +274,10 @@ func TestOperationManager_FailedNeverReachedAfterAcceptance(t *testing.T) {
 		}
 		if got.Attempts != attempt {
 			t.Errorf("attempt %d: Attempts = %d, want %d", attempt, got.Attempts, attempt)
+		}
+		delay := got.Until.Sub(now)
+		if attempt >= 5 && delay != DefaultMaxBackoff {
+			t.Fatalf("attempt %d: backoff delay = %s, want capped %s", attempt, delay, DefaultMaxBackoff)
 		}
 		now = got.Until
 	}
@@ -289,13 +311,13 @@ func TestOperationManager_AcceptedByGKEPreservedAfterBackoffExpiry(t *testing.T)
 
 	// Occupy MaxInFlight=1 with pool-b so pool-a's retries are rejected with
 	// ReasonInFlightLimit; each rejected retry refreshes the retention window,
-	// keeping pool-a predicted even past the original SettleTimeout grace.
+	// keeping pool-a predicted even past the original MaxBackoff grace.
 	mustSubmit(t, testPlan("pool-b", "v1"), tExpired)
-	tRetry := tExpired.Add(DefaultSettleTimeout - time.Minute)
+	tRetry := tExpired.Add(DefaultMaxBackoff - time.Minute)
 	if got, want := mgr.Submit(planA, tRetry), (Decision{Reason: ReasonInFlightLimit}); got != want {
 		t.Fatalf("Submit(%q, %s) at MaxInFlight=1 = %+v, want %+v", "pool-a", tRetry, got, want)
 	}
-	tPastInitialGrace := tExpired.Add(DefaultSettleTimeout + time.Minute)
+	tPastInitialGrace := tExpired.Add(DefaultMaxBackoff + time.Minute)
 	entry, found = mgr.State("pool-a", tPastInitialGrace)
 	if !found || entry.State != StateBackoff || !entry.AcceptedByGKE || !entry.Predicted() {
 		t.Fatalf("State(%q, %s) after refreshed InFlightLimit rejection = (%+v, %v), want predicted StateBackoff", "pool-a", tPastInitialGrace, entry, found)
@@ -314,7 +336,7 @@ func TestOperationManager_AcceptedByGKEPreservedAfterBackoffExpiry(t *testing.T)
 	tPartial := tPastInitialGrace.Add(time.Minute)
 	mgr.MarkRunning("pool-a", id2, "op-a-2", tPartial)
 	mgr.FailOperation("pool-a", id2, errors.New("partial"), tPartial)
-	mgr.Settled("pool-a")
+	mgr.Settled("pool-a", tPartial)
 	if _, ok := mgr.State("pool-a", tPartial); ok {
 		t.Fatalf("State(%q, %s) after Settled on post-start Backoff = found, want idle", "pool-a", tPartial)
 	}
@@ -332,7 +354,7 @@ func TestOperationManager_AcceptedByGKEPreservedAfterBackoffExpiry(t *testing.T)
 	abandonedID := mustSubmit(t, planAbandoned, t0)
 	mgr.MarkRunning("pool-abandoned", abandonedID, "op-ab-1", t0)
 	mgr.FailOperation("pool-abandoned", abandonedID, errors.New("partial"), t0)
-	tAbandonedGraceEnd := t0.Add(DefaultInitialBackoff + DefaultSettleTimeout)
+	tAbandonedGraceEnd := t0.Add(DefaultInitialBackoff + DefaultMaxBackoff)
 	if _, ok := mgr.State("pool-abandoned", tAbandonedGraceEnd.Add(-time.Nanosecond)); !ok {
 		t.Errorf("State(%q) just before retention expiry = idle, want StateBackoff", "pool-abandoned")
 	}
@@ -403,8 +425,8 @@ func TestOperationManager_CompletedPlanStartsOver(t *testing.T) {
 		mgr.MarkRunning(plan.NodePoolName, id, "op-"+plan.NodePoolName, t0)
 		mgr.MarkSucceeded(plan.NodePoolName, id, t0)
 	}
-	mgr.Settled("pool-settled-fatal")
-	mgr.Settled("pool-settled-retryable")
+	mgr.Settled("pool-settled-fatal", t0)
+	mgr.Settled("pool-settled-retryable", t0)
 
 	// Later the node pools are reverted out of band, so the same plans are
 	// submitted again. This time every request fails before GKE starts an
@@ -433,30 +455,230 @@ func TestOperationManager_CompletedPlanStartsOver(t *testing.T) {
 	}
 }
 
+func TestOperationManager_BackoffGrowthStuckFailingAndRepeatSpacing(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	mgr, mustSubmit := newTestManager(ManagerOptions{})
+	plan := testPlan("pool-a", "v1")
+
+	wantDelays := []time.Duration{
+		5 * time.Minute,
+		10 * time.Minute,
+		20 * time.Minute,
+		40 * time.Minute,
+		time.Hour,
+		time.Hour,
+	}
+
+	now := t0
+	for i, wantDelay := range wantDelays {
+		attempt := i + 1
+		id := mustSubmit(t, plan, now)
+		// The plan stays stuck failing across retry admission once the
+		// threshold (5) is reached.
+		wantStuckBeforeAttempt := attempt > DefaultStuckFailingThreshold
+		if got := mgr.StuckFailing(plan, now); got != wantStuckBeforeAttempt {
+			t.Errorf("attempt %d (while Accepted): StuckFailing(%q, %s) = %v, want %v", attempt, plan.NodePoolName, now, got, wantStuckBeforeAttempt)
+		}
+
+		mgr.MarkRunning("pool-a", id, fmt.Sprintf("op-%d", attempt), now)
+		mgr.FailOperation("pool-a", id, errors.New("transient failure"), now)
+
+		entry, found := mgr.State("pool-a", now)
+		if !found || entry.State != StateBackoff {
+			t.Fatalf("attempt %d: State(%q) = (%+v, %v), want StateBackoff", attempt, "pool-a", entry, found)
+		}
+		if gotDelay := entry.Until.Sub(now); gotDelay != wantDelay {
+			t.Errorf("attempt %d: backoff = %s, want %s", attempt, gotDelay, wantDelay)
+		}
+		wantStuck := attempt >= DefaultStuckFailingThreshold
+		if got := mgr.StuckFailing(plan, now); got != wantStuck {
+			t.Errorf("attempt %d (in Backoff): StuckFailing(%q, %s) = %v, want %v", attempt, plan.NodePoolName, now, got, wantStuck)
+		}
+		// Advance to backoff expiry; the signal must not flap to false while
+		// waiting between retries.
+		now = entry.Until
+		if got := mgr.StuckFailing(plan, now); got != wantStuck {
+			t.Errorf("attempt %d (at expiry): StuckFailing(%q, %s) = %v, want %v", attempt, plan.NodePoolName, now, got, wantStuck)
+		}
+	}
+
+	// Successful completion resets failures, so the plan is no longer stuck
+	// failing until repeated identical applications themselves reach
+	// DefaultStuckFailingThreshold (5). Repeated catch-up submissions are
+	// spaced from the time each application settles (5m -> 10m -> ... -> 1h).
+	for i, wantSpacing := range wantDelays {
+		id := mustSubmit(t, plan, now)
+		mgr.MarkRunning("pool-a", id, "op-ok", now)
+		finishAt := now.Add(30 * time.Second)
+		mgr.MarkSucceeded("pool-a", id, finishAt)
+		wantRepeatStuck := i+1 >= DefaultStuckFailingThreshold
+		if got := mgr.StuckFailing(plan, finishAt); got != wantRepeatStuck {
+			t.Errorf("application %d: StuckFailing(%q, %s) after MarkSucceeded = %v, want %v", i+1, plan.NodePoolName, finishAt, got, wantRepeatStuck)
+		}
+		settledAt := finishAt.Add(time.Minute)
+		mgr.Settled("pool-a", settledAt)
+
+		wantRetryAt := settledAt.Add(wantSpacing)
+		got := mgr.Submit(plan, settledAt.Add(time.Second))
+		want := Decision{Reason: ReasonRecentlyApplied, RetryAt: wantRetryAt}
+		if got != want {
+			t.Fatalf("application %d: Submit(%q, %s) = %+v, want %+v", i+1, plan.NodePoolName, settledAt.Add(time.Second), got, want)
+		}
+		now = wantRetryAt
+	}
+}
+
+func TestOperationManager_StuckFailingFollowsThePlan(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	mgr, mustSubmit := newTestManager(ManagerOptions{
+		MaxInFlight:           1,
+		StuckFailingThreshold: 1,
+	})
+	failing := testPlan("pool-a", "v1")
+	replacement := testPlan("pool-a", "v2")
+
+	// The plan is stuck failing, and its backoff expires.
+	id := mustSubmit(t, failing, t0)
+	mgr.FailRequest("pool-a", id, errors.New("quota exceeded"), true, t0)
+	idleAt := t0.Add(DefaultInitialBackoff)
+	if !mgr.StuckFailing(failing, idleAt) {
+		t.Fatalf("StuckFailing(failing, %s) between retries = false, want true", idleAt)
+	}
+
+	// The ComputeClass changes, but the replacement plan has to wait for a
+	// slot. The node pool is not reported for the replacement, nor when no
+	// plan is wanted at all.
+	mustSubmit(t, testPlan("pool-b", "v1"), idleAt)
+	if got, want := mgr.Submit(replacement, idleAt), (Decision{Reason: ReasonInFlightLimit}); got != want {
+		t.Fatalf("Submit(replacement, %s) while MaxInFlight is full = %+v, want %+v", idleAt, got, want)
+	}
+	if mgr.StuckFailing(replacement, idleAt) {
+		t.Errorf("StuckFailing(replacement, %s) while it waits for a slot = true, want false", idleAt)
+	}
+	if mgr.StuckFailing(nil, idleAt) {
+		t.Errorf("StuckFailing(nil, %s) = true, want false", idleAt)
+	}
+}
+
+func TestOperationManager_RepeatSpacingAfterSettleTimeout(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	mgr, mustSubmit := newTestManager(ManagerOptions{
+		StuckFailingThreshold: 2,
+	})
+	plan := testPlan("pool-a", "v1")
+
+	id1 := mustSubmit(t, plan, t0)
+	mgr.MarkRunning("pool-a", id1, "op-1", t0)
+	mgr.MarkSucceeded("pool-a", id1, t0)
+
+	// GKE never reports the expected spec, so settling ends by timeout. The
+	// spacing counts from that moment rather than from MarkSucceeded, which
+	// lies a full SettleTimeout in the past by then.
+	settleEnd := t0.Add(DefaultSettleTimeout)
+	retryAt := settleEnd.Add(DefaultInitialBackoff)
+	if got, want := mgr.Submit(plan, settleEnd), (Decision{Reason: ReasonRecentlyApplied, RetryAt: retryAt}); got != want {
+		t.Errorf("Submit(%q, %s) right after the settle timeout = %+v, want %+v", "pool-a", settleEnd, got, want)
+	}
+	if mgr.StuckFailing(plan, retryAt) {
+		t.Errorf("StuckFailing(%q, %s) after 1 settle timeout = true, want false", "pool-a", retryAt)
+	}
+
+	// A second unconfirmed application reaches StuckFailingThreshold=2, so
+	// StuckFailing reports true even though every GKE operation succeeded.
+	id2 := mustSubmit(t, plan, retryAt)
+	mgr.MarkRunning("pool-a", id2, "op-2", retryAt)
+	mgr.MarkSucceeded("pool-a", id2, retryAt)
+	settleEnd2 := retryAt.Add(DefaultSettleTimeout)
+	if !mgr.StuckFailing(plan, settleEnd2) {
+		t.Errorf("StuckFailing(%q, %s) after 2 settle timeouts = false, want true", "pool-a", settleEnd2)
+	}
+	if mgr.StuckFailing(testPlan("pool-a", "v2"), settleEnd2) {
+		t.Errorf("StuckFailing(v2, %s) for replacement plan = true, want false", settleEnd2)
+	}
+}
+
+func TestOperationManager_RepeatApplicationDecaysWhenIdle(t *testing.T) {
+	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	mgr, mustSubmit := newTestManager(ManagerOptions{
+		StuckFailingThreshold: 2,
+	})
+	plan := testPlan("pool-occasional", "v1")
+
+	// Legitimate out-of-band reverts spaced at least 2*MaxBackoff apart decay
+	// the repeat counter back to 0: StuckFailing never fires and repeat spacing
+	// stays at InitialBackoff rather than escalating to MaxBackoff.
+	now := t0
+	for i := range 5 {
+		id := mustSubmit(t, plan, now)
+		mgr.MarkRunning("pool-occasional", id, fmt.Sprintf("op-%d", i+1), now)
+		mgr.MarkSucceeded("pool-occasional", id, now)
+		mgr.Settled("pool-occasional", now)
+
+		if mgr.StuckFailing(plan, now) {
+			t.Errorf("revert %d: StuckFailing(%q, %s) = true, want false", i+1, "pool-occasional", now)
+		}
+		wantRetryAt := now.Add(DefaultInitialBackoff)
+		if got, want := mgr.Submit(plan, now.Add(time.Second)), (Decision{Reason: ReasonRecentlyApplied, RetryAt: wantRetryAt}); got != want {
+			t.Fatalf("revert %d: Submit(%q) immediately after settle = %+v, want %+v", i+1, "pool-occasional", got, want)
+		}
+		now = now.Add(2 * DefaultMaxBackoff)
+	}
+
+	// A genuinely stuck loop retrying at MaxBackoff + 10s (loop jitter) stays
+	// above threshold without flapping, then clears once idle for 2*MaxBackoff.
+	stuckPlan := testPlan("pool-stuck", "v1")
+	tStuck := t0
+	for i := range 3 {
+		id := mustSubmit(t, stuckPlan, tStuck)
+		mgr.MarkRunning("pool-stuck", id, fmt.Sprintf("op-stuck-%d", i+1), tStuck)
+		mgr.MarkSucceeded("pool-stuck", id, tStuck)
+		mgr.Settled("pool-stuck", tStuck)
+		if i >= 1 && !mgr.StuckFailing(stuckPlan, tStuck) {
+			t.Errorf("stuck apply %d: StuckFailing(%q, %s) = false, want true", i+1, "pool-stuck", tStuck)
+		}
+		tStuck = tStuck.Add(DefaultMaxBackoff + 10*time.Second)
+		if i >= 1 && !mgr.StuckFailing(stuckPlan, tStuck) {
+			t.Errorf("stuck apply %d before next retry: StuckFailing(%q, %s) = false, want true", i+1, "pool-stuck", tStuck)
+		}
+	}
+	tIdle := tStuck.Add(2 * DefaultMaxBackoff)
+	if mgr.StuckFailing(stuckPlan, tIdle) {
+		t.Errorf("StuckFailing(%q, %s) after 2*MaxBackoff idle = true, want false", "pool-stuck", tIdle)
+	}
+}
+
 func TestOperationManager_SupersedeForgetAndForeignBusy(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	mgr, mustSubmit := newTestManager(ManagerOptions{
-		MaxInFlight: 1,
+		MaxInFlight:           1,
+		StuckFailingThreshold: 2,
 	})
 
 	planV1 := testPlan("pool-a", "v1")
 	planV2 := testPlan("pool-a", "v2")
 	planV3 := testPlan("pool-a", "v3")
 
-	// Drive pool-a into StateBackoff on planV1.
+	// Drive pool-a into StateBackoff on planV1, with planV1 stuck failing.
 	id1 := mustSubmit(t, planV1, t0)
 	mgr.FailRequest("pool-a", id1, errors.New("conflict-1"), true, t0)
 	t1 := t0.Add(DefaultInitialBackoff)
 	id2 := mustSubmit(t, planV1, t1)
 	mgr.FailRequest("pool-a", id2, errors.New("conflict-2"), true, t1)
+	if !mgr.StuckFailing(planV1, t1) {
+		t.Fatalf("StuckFailing(planV1, %s) after 2 failures = false, want true", t1)
+	}
 
 	// Occupy MaxInFlight=1 with pool-b, then submit planV2 on pool-a: planV2
-	// supersedes the obsolete backed-off planV1 even while admission of planV2
-	// awaits ReasonInFlightLimit.
+	// supersedes the obsolete backed-off planV1 (clearing its entry and
+	// failure history) even while admission of planV2 awaits
+	// ReasonInFlightLimit.
 	planPoolB := testPlan("pool-b", "v1")
 	mustSubmit(t, planPoolB, t1)
 	if got, want := mgr.Submit(planV2, t1.Add(time.Minute)), (Decision{Reason: ReasonInFlightLimit}); got != want {
 		t.Fatalf("Submit(planV2) while MaxInFlight full = %+v, want %+v", got, want)
+	}
+	if mgr.StuckFailing(planV1, t1.Add(time.Minute)) {
+		t.Errorf("StuckFailing(planV1, %s) after supersede by planV2 = true, want false", t1.Add(time.Minute))
 	}
 	mgr.Forget("pool-b")
 

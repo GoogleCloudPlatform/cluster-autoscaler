@@ -67,7 +67,7 @@ func TestFakeManager_AdmissionAndLifecycle(t *testing.T) {
 	if got, want := mgr.Submit(planV1, t0.Add(3*time.Second)), (inplace.Decision{Reason: inplace.ReasonSettling, RetryAt: settleUntil}); got != want {
 		t.Errorf("Submit while Settling = %+v, want %+v", got, want)
 	}
-	mgr.Settled("pool-a")
+	mgr.Settled("pool-a", t0.Add(3*time.Second))
 	if _, ok := mgr.State("pool-a", t0.Add(4*time.Second)); ok {
 		t.Errorf("State(%q) after Settled = found, want idle", "pool-a")
 	}
@@ -97,7 +97,7 @@ func TestFakeManager_AdmissionAndLifecycle(t *testing.T) {
 		t.Errorf("State(%q) at post-accept backoff expiry = (%+v, %v), want predicted StateBackoff", "pool-a", expired, ok)
 	}
 	// Settled clears a post-accept StateBackoff if the pool converged out of band.
-	mgr.Settled("pool-a")
+	mgr.Settled("pool-a", backoffUntil)
 	if _, ok := mgr.State("pool-a", backoffUntil); ok {
 		t.Errorf("State(%q) after Settled on post-accept Backoff = found, want idle", "pool-a")
 	}
@@ -194,7 +194,7 @@ func TestFakeManager_EdgeCasesAndDirectSeeding(t *testing.T) {
 	// AcceptedByGKE, and Settled is a no-op while the pool is still Running.
 	plan := samplePlan("pool-seeded", "v1")
 	fake.SetEntry(inplace.Entry{Plan: plan, State: inplace.StateRunning, Operation: "op-seeded", AcceptedByGKE: true, Since: t0})
-	fake.Settled("pool-seeded")
+	fake.Settled("pool-seeded", t0)
 	if entry, found := fake.State("pool-seeded", t0); !found || entry.State != inplace.StateRunning || !entry.AcceptedByGKE {
 		t.Errorf("State(%q) after Settled on Running entry = (%+v, %v), want Running with AcceptedByGKE=true", "pool-seeded", entry, found)
 	}
@@ -243,7 +243,7 @@ func TestFakeManager_ConcurrentAccess(t *testing.T) {
 			fake.State(pool, t0)
 			fake.MarkSettling(pool, t0, t0.Add(time.Minute))
 			fake.Entries(t0)
-			fake.Settled(pool)
+			fake.Settled(pool, t0)
 			fake.Forget(pool)
 		}()
 	}
