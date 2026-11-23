@@ -686,6 +686,14 @@ func WithScaleDownUnneededTime(d time.Duration) Option[*config.AutoscalingOption
 	}
 }
 
+// WithIgnoreDaemonSetsUtilization overrides IgnoreDaemonSetsUtilization in NodeGroupDefaults.
+func WithIgnoreDaemonSetsUtilization(ignore bool) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.NodeGroupDefaults.IgnoreDaemonSetsUtilization = ignore
+		return o
+	}
+}
+
 // WithMaxNodeProvisionTime overrides the MaxNodeProvisionTime in NodeGroupDefaults.
 func WithMaxNodeProvisionTime(d time.Duration) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
