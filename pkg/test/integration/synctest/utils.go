@@ -77,6 +77,29 @@ func MustFailRunOnceAfter(ctx context.Context, t *testing.T, autoscaler core.Aut
 	}
 }
 
+// WaitUntil advances the virtual clock in step increments up to timeout until
+// cond returns true, failing the test immediately if timeout expires first.
+func WaitUntil(t *testing.T, timeout, step time.Duration, cond func() bool) {
+	t.Helper()
+	if step <= 0 {
+		t.Fatalf("WaitUntil step must be positive, got %v", step)
+	}
+	synctest.Wait()
+	if cond() {
+		return
+	}
+	for elapsed := time.Duration(0); elapsed < timeout; {
+		sleep := min(step, timeout-elapsed)
+		time.Sleep(sleep)
+		elapsed += sleep
+		synctest.Wait()
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("condition not met within %v", timeout)
+}
+
 // TearDown is a helper to tear down the context and drain the synctest bubble.
 func TearDown(cancel context.CancelFunc) {
 	cancel()

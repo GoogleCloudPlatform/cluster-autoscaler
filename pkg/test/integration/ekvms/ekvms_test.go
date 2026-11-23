@@ -40,7 +40,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	integration_synctest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/synctest"
-	"k8s.io/kubernetes/pkg/util/taints"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-autoscaler/pkg/core"
 	kube_test "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
@@ -183,56 +182,17 @@ func staticRecommenderFactory(maxSize ekvmsize.VmSize) nodesizerecommender.Recom
 }
 
 func ekNodePool(name string, initialCount, maxCount int, extraLabels map[string]string) *gke_api_beta.NodePool {
-	lbls := map[string]string{
-		apiv1.LabelInstanceTypeStable: "ek-standard-8",
-		gkelabels.MachineFamilyLabel:  "ek",
-	}
-	for k, v := range extraLabels {
-		lbls[k] = v
-	}
-	return integration.DefaultNodePoolBuilder(name).
-		WithMachineType("ek-standard-8").
-		WithSize(int64(initialCount)).
-		WithMin(1).
-		WithMax(int64(maxCount)).
-		WithLocations("us-central1-a").
-		WithLabels(lbls).
-		Build()
+	return ekNodePoolWithOpts(name, nodePoolOpts{
+		min:         1,
+		initial:     initialCount,
+		max:         maxCount,
+		extraLabels: extraLabels,
+	})
 }
 
 func waitForEkNodeReady(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, autoscaler core.Autoscaler, recommender *staticNodeSizeRecommender) string {
 	t.Helper()
-	var balloonNodeName string
-	var nodeReady bool
-	for range 10 {
-		time.Sleep(50 * time.Millisecond)
-		synctest.Wait()
-		pods, err := infra.Fakes.KubeClient.CoreV1().Pods("kube-system").List(ctx, metav1.ListOptions{})
-		if err != nil {
-			continue
-		}
-		for i := range pods.Items {
-			if operationtracker.IsBalloonPod(&pods.Items[i]) && pods.Items[i].Spec.NodeName != "" && pods.Items[i].Spec.NodeName != "unmanaged-ek-node" {
-				balloonNodeName = pods.Items[i].Spec.NodeName
-				break
-			}
-		}
-		if balloonNodeName != "" {
-			node, err := infra.Fakes.KubeClient.CoreV1().Nodes().Get(ctx, balloonNodeName, metav1.GetOptions{})
-			if err == nil && !taints.TaintExists(node.Spec.Taints, ekvmtypes.BPResizeTaint) {
-				nodeReady = true
-				break
-			}
-		}
-	}
-	if !nodeReady {
-		t.Fatalf("OperationTracker did not initialize EK node and remove BPResizeTaint")
-	}
-	integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Millisecond)
-	if !recommender.hasSeenNode(balloonNodeName) {
-		t.Fatalf("ScaleUpNodeProcessor did not register EK node %s with recommender", balloonNodeName)
-	}
-	return balloonNodeName
+	return waitForEkNodesReady(ctx, t, infra, autoscaler, 1, recommender.hasSeenNode)[0]
 }
 
 func findNodeBalloonPod(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, nodeName string) *apiv1.Pod {
