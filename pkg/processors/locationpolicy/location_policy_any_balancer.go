@@ -64,7 +64,7 @@ func (b *locationPolicyAnyBalancer) Balance(gkeNodeGroups []gke.NodeGroup, newNo
 	templateLink := ""
 	if gkeNodeGroup.IsUpcoming() {
 		// Upcoming gkeNodeGroup has no template link
-		instanceProperties = instanceTemplatePropertiesFromGkeNodeGroup(gkeNodeGroup)
+		instanceProperties = instanceTemplatePropertiesFromGkeNodeGroup(gkeNodeGroup, b.provider.IsAutopilotEnabled())
 	}
 	if instanceProperties == nil {
 		templateLink, err = b.provider.GetMigInstanceTemplateSelfLink(gkeNodeGroup.GetMig())

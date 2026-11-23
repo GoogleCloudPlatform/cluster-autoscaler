@@ -17,6 +17,7 @@ package gkeclient
 import (
 	"flag"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -207,6 +208,59 @@ func (c Cluster) MetadataServerEnabled() bool {
 
 func (c Cluster) NetdEnabled() bool {
 	return c.DataplaneV2Enabled || c.WorkloadIdentityEnabled
+}
+
+// CloneAutoprovisioningNodePoolDefaults returns a deep copy of defaults, or nil
+// if defaults is nil.
+func CloneAutoprovisioningNodePoolDefaults(defaults *gke_api_beta.AutoprovisioningNodePoolDefaults) *gke_api_beta.AutoprovisioningNodePoolDefaults {
+	if defaults == nil {
+		return nil
+	}
+	clone := *defaults
+	clone.OauthScopes = slices.Clone(defaults.OauthScopes)
+	clone.ForceSendFields = slices.Clone(defaults.ForceSendFields)
+	clone.NullFields = slices.Clone(defaults.NullFields)
+	if defaults.Management != nil {
+		management := *defaults.Management
+		management.ForceSendFields = slices.Clone(defaults.Management.ForceSendFields)
+		management.NullFields = slices.Clone(defaults.Management.NullFields)
+		if defaults.Management.UpgradeOptions != nil {
+			upgradeOptions := *defaults.Management.UpgradeOptions
+			upgradeOptions.ForceSendFields = slices.Clone(defaults.Management.UpgradeOptions.ForceSendFields)
+			upgradeOptions.NullFields = slices.Clone(defaults.Management.UpgradeOptions.NullFields)
+			management.UpgradeOptions = &upgradeOptions
+		}
+		clone.Management = &management
+	}
+	if defaults.ShieldedInstanceConfig != nil {
+		shielded := *defaults.ShieldedInstanceConfig
+		shielded.ForceSendFields = slices.Clone(defaults.ShieldedInstanceConfig.ForceSendFields)
+		shielded.NullFields = slices.Clone(defaults.ShieldedInstanceConfig.NullFields)
+		clone.ShieldedInstanceConfig = &shielded
+	}
+	if defaults.UpgradeSettings != nil {
+		upgrade := *defaults.UpgradeSettings
+		upgrade.ForceSendFields = slices.Clone(defaults.UpgradeSettings.ForceSendFields)
+		upgrade.NullFields = slices.Clone(defaults.UpgradeSettings.NullFields)
+		if defaults.UpgradeSettings.BlueGreenSettings != nil {
+			blueGreen := *defaults.UpgradeSettings.BlueGreenSettings
+			blueGreen.ForceSendFields = slices.Clone(defaults.UpgradeSettings.BlueGreenSettings.ForceSendFields)
+			blueGreen.NullFields = slices.Clone(defaults.UpgradeSettings.BlueGreenSettings.NullFields)
+			if defaults.UpgradeSettings.BlueGreenSettings.AutoscaledRolloutPolicy != nil {
+				autoscaled := *defaults.UpgradeSettings.BlueGreenSettings.AutoscaledRolloutPolicy
+				blueGreen.AutoscaledRolloutPolicy = &autoscaled
+			}
+			if defaults.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy != nil {
+				standard := *defaults.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy
+				standard.ForceSendFields = slices.Clone(defaults.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy.ForceSendFields)
+				standard.NullFields = slices.Clone(defaults.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy.NullFields)
+				blueGreen.StandardRolloutPolicy = &standard
+			}
+			upgrade.BlueGreenSettings = &blueGreen
+		}
+		clone.UpgradeSettings = &upgrade
+	}
+	return &clone
 }
 
 // NodePoolSpec contains the information needed to create a new node pool

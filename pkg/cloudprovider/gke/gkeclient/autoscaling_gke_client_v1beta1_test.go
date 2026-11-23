@@ -124,8 +124,6 @@ func TestCreateNodePoolRequest(t *testing.T) {
 		experimentsManager experiments.Manager
 		wantRequest        gke_api_beta.CreateNodePoolRequest
 		wantError          bool
-		// wantDefaults, if set, is the expected spec.Defaults after the request is created.
-		wantDefaults *gke_api_beta.AutoprovisioningNodePoolDefaults
 	}{
 		{
 			name:      "nil NodePoolSpec results in error",
@@ -1060,9 +1058,6 @@ func TestCreateNodePoolRequest(t *testing.T) {
 					},
 				},
 			},
-			wantDefaults: &gke_api_beta.AutoprovisioningNodePoolDefaults{
-				UpgradeSettings: napDefaultUpgradeSettings(),
-			},
 		},
 		{
 			name: "Autopilot managed preserves AcceleratorSliceGenerator upgrade settings",
@@ -1110,9 +1105,6 @@ func TestCreateNodePoolRequest(t *testing.T) {
 					},
 				},
 			},
-			wantDefaults: &gke_api_beta.AutoprovisioningNodePoolDefaults{
-				UpgradeSettings: napDefaultUpgradeSettings(),
-			},
 		},
 		{
 			name: "Autopilot managed preserves SHORT_LIVED upgrade settings for FlexStart and QueuedProvisioning",
@@ -1159,9 +1151,6 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						Enabled: true,
 					},
 				},
-			},
-			wantDefaults: &gke_api_beta.AutoprovisioningNodePoolDefaults{
-				UpgradeSettings: napDefaultUpgradeSettings(),
 			},
 		},
 		{
@@ -1212,13 +1201,6 @@ func TestCreateNodePoolRequest(t *testing.T) {
 					AutopilotConfig: &gke_api_beta.AutopilotConfig{
 						Enabled: true,
 					},
-				},
-			},
-			wantDefaults: &gke_api_beta.AutoprovisioningNodePoolDefaults{
-				UpgradeSettings: &gke_api_beta.UpgradeSettings{
-					Strategy:       "SURGE",
-					MaxSurge:       0,
-					MaxUnavailable: 1,
 				},
 			},
 		},
@@ -1273,9 +1255,6 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						Enabled: true,
 					},
 				},
-			},
-			wantDefaults: &gke_api_beta.AutoprovisioningNodePoolDefaults{
-				UpgradeSettings: napDefaultUpgradeSettings(),
 			},
 		},
 		{
@@ -2816,6 +2795,111 @@ func TestCreateNodePoolRequest(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "self_service_shielded_overrides_preserve_nap_defaults",
+			spec: &NodePoolSpec{
+				SelfServiceMetadata: selfservice.Metadata{
+					"ShieldedInstanceConfigEnableSecureBoot":          "true",
+					"ShieldedInstanceConfigEnableIntegrityMonitoring": "false",
+				},
+				Defaults: &gke_api_beta.AutoprovisioningNodePoolDefaults{
+					OauthScopes: []string{"scope-a"},
+					Management: &gke_api_beta.NodeManagement{
+						AutoRepair:  false,
+						AutoUpgrade: false,
+					},
+					ShieldedInstanceConfig: &gke_api_beta.ShieldedInstanceConfig{
+						EnableSecureBoot:          false,
+						EnableIntegrityMonitoring: true,
+					},
+					UpgradeSettings: &gke_api_beta.UpgradeSettings{
+						Strategy: "BLUE_GREEN",
+					},
+				},
+			},
+			wantRequest: gke_api_beta.CreateNodePoolRequest{
+				NodePool: &gke_api_beta.NodePool{
+					Autoscaling: &gke_api_beta.NodePoolAutoscaling{
+						Autoprovisioned: true,
+						Enabled:         true,
+						MaxNodeCount:    napMaxNodes,
+					},
+					Config: &gke_api_beta.NodeConfig{
+						OauthScopes: []string{"scope-a"},
+						ShieldedInstanceConfig: &gke_api_beta.ShieldedInstanceConfig{
+							EnableSecureBoot:          true,
+							EnableIntegrityMonitoring: false,
+							ForceSendFields:           []string{"EnableSecureBoot", "EnableIntegrityMonitoring"},
+						},
+					},
+					Name:          nodePoolName,
+					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
+					PlacementPolicy: &gke_api_beta.PlacementPolicy{
+						Type: "TYPE_UNSPECIFIED",
+					},
+					Management: &gke_api_beta.NodeManagement{
+						AutoRepair:  false,
+						AutoUpgrade: false,
+					},
+					UpgradeSettings: &gke_api_beta.UpgradeSettings{
+						Strategy: "BLUE_GREEN",
+					},
+				},
+			},
+		},
+		{
+			name: "autopilot_managed_overrides_preserve_nap_defaults",
+			spec: &NodePoolSpec{
+				AutopilotManaged: true,
+				Defaults: &gke_api_beta.AutoprovisioningNodePoolDefaults{
+					OauthScopes: []string{"scope-a"},
+					Management: &gke_api_beta.NodeManagement{
+						AutoRepair:  false,
+						AutoUpgrade: false,
+					},
+					ShieldedInstanceConfig: &gke_api_beta.ShieldedInstanceConfig{
+						EnableSecureBoot:          false,
+						EnableIntegrityMonitoring: true,
+					},
+					UpgradeSettings: &gke_api_beta.UpgradeSettings{
+						Strategy: "BLUE_GREEN",
+					},
+				},
+			},
+			wantRequest: gke_api_beta.CreateNodePoolRequest{
+				NodePool: &gke_api_beta.NodePool{
+					Autoscaling: &gke_api_beta.NodePoolAutoscaling{
+						Autoprovisioned: true,
+						Enabled:         true,
+						MaxNodeCount:    napMaxNodes,
+					},
+					Config: &gke_api_beta.NodeConfig{
+						OauthScopes: []string{"scope-a"},
+						ShieldedInstanceConfig: &gke_api_beta.ShieldedInstanceConfig{
+							EnableSecureBoot:          true,
+							EnableIntegrityMonitoring: true,
+						},
+						ImageType: string(gce.OperatingSystemImageCOSContainerd),
+					},
+					AutopilotConfig: &gke_api_beta.AutopilotConfig{
+						Enabled: true,
+					},
+					Name:          nodePoolName,
+					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
+					PlacementPolicy: &gke_api_beta.PlacementPolicy{
+						Type: "TYPE_UNSPECIFIED",
+					},
+					Management: &gke_api_beta.NodeManagement{
+						AutoRepair:  true,
+						AutoUpgrade: true,
+					},
+					UpgradeSettings: &gke_api_beta.UpgradeSettings{
+						Strategy: strategySurge,
+						MaxSurge: 1,
+					},
+				},
+			},
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2823,14 +2907,27 @@ func TestCreateNodePoolRequest(t *testing.T) {
 			if tc.experimentsManager != nil {
 				g.experimentsManager = tc.experimentsManager
 			}
+			var origDefaults *gke_api_beta.AutoprovisioningNodePoolDefaults
+			var origUpgradeSettings *gke_api_beta.UpgradeSettings
+			if tc.spec != nil {
+				origDefaults = CloneAutoprovisioningNodePoolDefaults(tc.spec.Defaults)
+				origUpgradeSettings = CloneAutoprovisioningNodePoolDefaults(&gke_api_beta.AutoprovisioningNodePoolDefaults{
+					UpgradeSettings: tc.spec.UpgradeSettings,
+				}).UpgradeSettings
+			}
 			request, err := g.createNodePoolRequest(nodePoolName, tc.spec)
 			if tc.wantError {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
 				assert.Equal(t, tc.wantRequest, request)
-				if tc.wantDefaults != nil {
-					assert.Equal(t, tc.wantDefaults, tc.spec.Defaults)
+			}
+			if tc.spec != nil {
+				if diff := cmp.Diff(origDefaults, tc.spec.Defaults); diff != "" {
+					t.Errorf("createNodePoolRequest(%q, spec[%q]) modified spec.Defaults (-want +got):\n%s", nodePoolName, tc.name, diff)
+				}
+				if diff := cmp.Diff(origUpgradeSettings, tc.spec.UpgradeSettings); diff != "" {
+					t.Errorf("createNodePoolRequest(%q, spec[%q]) modified spec.UpgradeSettings (-want +got):\n%s", nodePoolName, tc.name, diff)
 				}
 			}
 		})

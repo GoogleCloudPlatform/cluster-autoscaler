@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"google.golang.org/api/container/v1beta1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
@@ -26,7 +28,7 @@ import (
 
 // instanceTemplatePropertiesFromGkeNodeGroup creates InstanceProperties for the purpose of
 // Recommend Location API. It fills in required fields that are documented at go/rla-for-ht-nap.
-func instanceTemplatePropertiesFromGkeNodeGroup(gkeNodeGroup gke.NodeGroup) *gceclient.InstanceProperties {
+func instanceTemplatePropertiesFromGkeNodeGroup(gkeNodeGroup gke.NodeGroup, isAutopilot bool) *gceclient.InstanceProperties {
 	if gkeNodeGroup == nil || gkeNodeGroup.Spec() == nil {
 		return nil
 	}
@@ -42,6 +44,7 @@ func instanceTemplatePropertiesFromGkeNodeGroup(gkeNodeGroup gke.NodeGroup) *gce
 	fillScheduling(gkeNodeGroup, &props)
 	fillReservationAffinity(gkeNodeGroup, &props)
 	fillConfidentialInstance(gkeNodeGroup, &props)
+	fillShieldedInstance(spec, isAutopilot, &props)
 	return &props
 }
 
@@ -170,5 +173,39 @@ func fillConfidentialInstance(gkeNodeGroup gke.NodeGroup, props *gceclient.Insta
 		props.ConfidentialInstanceConfig = &gceclient.ConfidentialInstanceConfig{
 			ConfidentialInstanceType: spec.ConfidentialNodeType,
 		}
+	}
+}
+
+// fillShieldedInstance sets the Shielded VM settings that the node pool will
+// get when GKE creates it, so that RLA accepts the request in projects that
+// enforce constraints/compute.requireShieldedVm.
+//
+// It follows createNodePoolRequest and GKE's Autopilot defaults: NAP defaults,
+// then self-service overrides, then the settings forced on Autopilot clusters
+// and Autopilot-managed node pools. Like GKE, it always enables vTPM.
+func fillShieldedInstance(spec *gkeclient.NodePoolSpec, isAutopilot bool, props *gceclient.InstanceProperties) {
+	if spec == nil {
+		return
+	}
+	if isAutopilot || spec.AutopilotManaged {
+		props.ShieldedInstanceConfig = &gceclient.ShieldedInstanceConfig{
+			EnableSecureBoot:          true,
+			EnableVTPM:                true,
+			EnableIntegrityMonitoring: true,
+		}
+		return
+	}
+	var napDefaults *container.ShieldedInstanceConfig
+	if spec.Defaults != nil {
+		napDefaults = spec.Defaults.ShieldedInstanceConfig
+	}
+	config := selfservice.ShieldedInstanceConfig(napDefaults, spec.SelfServiceMetadata)
+	if config == nil {
+		return
+	}
+	props.ShieldedInstanceConfig = &gceclient.ShieldedInstanceConfig{
+		EnableSecureBoot:          config.EnableSecureBoot,
+		EnableVTPM:                true,
+		EnableIntegrityMonitoring: config.EnableIntegrityMonitoring,
 	}
 }

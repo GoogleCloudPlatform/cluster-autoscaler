@@ -84,6 +84,7 @@ type GkeCloudProvider interface {
 	GetMigInstanceTemplateSelfLink(*gke.GkeMig) (string, error)
 	RecommendLocations(ctx context.Context, request gceclient.RecommendLocationsRequest) (*gceclient.RecommendLocationsResponse, error)
 	GetAllZones() ([]string, error)
+	IsAutopilotEnabled() bool
 }
 
 // Orchestrator implements scaleup.Orchestrator interface for Provisioning Request.

@@ -385,11 +385,13 @@ func (m *asyncGkeManager) createUpcomingNodePool(
 	if len(nodePoolSpec.Locations) == 0 {
 		return nil, fmt.Errorf("no locations found for a new node pool. Skipping async node-pool creation for: %s (triggeringMig: %s)", mig.NodePoolName(), mig.Id())
 	}
-	// upcoming spec must be enriched with network details for RLA request
+	// The upcoming spec must be enriched with network details and NAP defaults
+	// for the RLA request.
 	// clone by value
 	upcomingSpec := *mig.Spec()
 	upcomingSpec.ClusterNetworkPath = nodePoolSpec.ClusterNetworkPath
 	upcomingSpec.ClusterSubnetworkPath = nodePoolSpec.ClusterSubnetworkPath
+	upcomingSpec.Defaults = gkeclient.CloneAutoprovisioningNodePoolDefaults(nodePoolSpec.Defaults)
 	var migs []*GkeMig
 	var mainMig *GkeMig
 	for i, location := range nodePoolSpec.Locations {

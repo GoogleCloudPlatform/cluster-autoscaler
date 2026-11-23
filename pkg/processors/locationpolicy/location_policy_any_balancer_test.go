@@ -113,6 +113,7 @@ func TestLocationPolicyAnyBalancer(t *testing.T) {
 				},
 				instanceProperties: instanceTemplatePropertiesFromGkeNodeGroup(
 					gke.NewTestGkeMigBuilder().SetSpec(&gkeclient.NodePoolSpec{MachineType: "e2-standard-4"}).Build(),
+					true,
 				),
 				recommendationID: "test-rla-rec-id",
 				specKey:          "test-rla-spec-key",

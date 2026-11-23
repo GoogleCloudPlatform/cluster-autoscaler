@@ -24,7 +24,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"google.golang.org/api/container/v1beta1"
 
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -119,6 +121,13 @@ func TestAsyncMgr_AsyncNodePoolCreationSetsNodePoolSpecInUpcomingMigs(t *testing
 		assert.Equal(t, pool.Name, spec.Labels[labels.GkeNodePoolLabel])
 		assert.NotEmpty(t, spec.ClusterNetworkPath)
 		assert.NotEmpty(t, spec.ClusterSubnetworkPath)
+		if diff := cmp.Diff(pool.Spec.Defaults, spec.Defaults); diff != "" {
+			t.Fatalf("CreateNodePoolAsync(%q) upcoming spec.Defaults diff (-want +got):\n%s", mig.Id(), diff)
+		}
+		pool.Spec.Defaults.ShieldedInstanceConfig.EnableSecureBoot = false
+		if !spec.Defaults.ShieldedInstanceConfig.EnableSecureBoot {
+			t.Errorf("CreateNodePoolAsync(%q) upcoming spec.Defaults.ShieldedInstanceConfig.EnableSecureBoot = false after mutating source defaults, want true", mig.Id())
+		}
 	})
 }
 
@@ -1180,6 +1189,9 @@ func (c *asyncGkeManagerTestContext) sampleMigWithNodePool() (*GkeMig, *gkeclien
 	nodePoolSpec := &gkeclient.NodePoolSpec{
 		ClusterNetworkPath:    "projects/test-gke-dev/global/networks/test-network",
 		ClusterSubnetworkPath: "projects/mendelski-gke-dev/regions/us-central1/subnetworks/test-subnet",
+		Defaults: &container.AutoprovisioningNodePoolDefaults{
+			ShieldedInstanceConfig: &container.ShieldedInstanceConfig{EnableSecureBoot: true},
+		},
 		Locations: []string{
 			"test-zone-a",
 			"test-zone-b",
