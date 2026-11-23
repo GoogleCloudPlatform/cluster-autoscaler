@@ -113,6 +113,7 @@ type InstanceProperties struct {
 	Scheduling                 *Scheduling
 	ReservationAffinity        *ReservationAffinity
 	ConfidentialInstanceConfig *ConfidentialInstanceConfig
+	ShieldedInstanceConfig     *ShieldedInstanceConfig
 	ResourcePolicies           []string
 }
 
@@ -123,6 +124,13 @@ type AcceleratorConfig struct {
 
 type ConfidentialInstanceConfig struct {
 	ConfidentialInstanceType string
+}
+
+// ShieldedInstanceConfig contains the Shielded VM settings of the instances.
+type ShieldedInstanceConfig struct {
+	EnableSecureBoot          bool
+	EnableVTPM                bool
+	EnableIntegrityMonitoring bool
 }
 
 type NetworkInterface struct {

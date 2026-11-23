@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"k8s.io/utils/ptr"
 
@@ -164,5 +165,70 @@ func TestSpecConsolidationDelay(t *testing.T) {
 				assert.NoError(t, err)
 			}
 		})
+	}
+}
+
+func TestCloneAutoprovisioningNodePoolDefaults(t *testing.T) {
+	if got := CloneAutoprovisioningNodePoolDefaults(nil); got != nil {
+		t.Errorf("CloneAutoprovisioningNodePoolDefaults(nil) returned diff (-want +got):\n%s", cmp.Diff((*gke_api_beta.AutoprovisioningNodePoolDefaults)(nil), got))
+	}
+
+	orig := &gke_api_beta.AutoprovisioningNodePoolDefaults{
+		OauthScopes: []string{"scope-a"},
+		Management: &gke_api_beta.NodeManagement{
+			AutoRepair:     true,
+			UpgradeOptions: &gke_api_beta.AutoUpgradeOptions{Description: "orig"},
+		},
+		ShieldedInstanceConfig: &gke_api_beta.ShieldedInstanceConfig{
+			EnableSecureBoot:          true,
+			EnableIntegrityMonitoring: true,
+			ForceSendFields:           []string{"EnableSecureBoot"},
+		},
+		UpgradeSettings: &gke_api_beta.UpgradeSettings{
+			Strategy: "BLUE_GREEN",
+			BlueGreenSettings: &gke_api_beta.BlueGreenSettings{
+				NodePoolSoakDuration:    "60s",
+				AutoscaledRolloutPolicy: &gke_api_beta.AutoscaledRolloutPolicy{},
+				StandardRolloutPolicy:   &gke_api_beta.StandardRolloutPolicy{BatchNodeCount: 1},
+			},
+		},
+	}
+	want := &gke_api_beta.AutoprovisioningNodePoolDefaults{
+		OauthScopes: []string{"scope-a"},
+		Management: &gke_api_beta.NodeManagement{
+			AutoRepair:     true,
+			UpgradeOptions: &gke_api_beta.AutoUpgradeOptions{Description: "orig"},
+		},
+		ShieldedInstanceConfig: &gke_api_beta.ShieldedInstanceConfig{
+			EnableSecureBoot:          true,
+			EnableIntegrityMonitoring: true,
+			ForceSendFields:           []string{"EnableSecureBoot"},
+		},
+		UpgradeSettings: &gke_api_beta.UpgradeSettings{
+			Strategy: "BLUE_GREEN",
+			BlueGreenSettings: &gke_api_beta.BlueGreenSettings{
+				NodePoolSoakDuration:    "60s",
+				AutoscaledRolloutPolicy: &gke_api_beta.AutoscaledRolloutPolicy{},
+				StandardRolloutPolicy:   &gke_api_beta.StandardRolloutPolicy{BatchNodeCount: 1},
+			},
+		},
+	}
+
+	cloned := CloneAutoprovisioningNodePoolDefaults(orig)
+	if diff := cmp.Diff(want, cloned); diff != "" {
+		t.Fatalf("CloneAutoprovisioningNodePoolDefaults(orig) returned diff (-want +got):\n%s", diff)
+	}
+
+	cloned.OauthScopes[0] = "scope-b"
+	cloned.Management.AutoRepair = false
+	cloned.Management.UpgradeOptions.Description = "mutated"
+	cloned.ShieldedInstanceConfig.EnableSecureBoot = false
+	cloned.ShieldedInstanceConfig.ForceSendFields[0] = "EnableIntegrityMonitoring"
+	cloned.UpgradeSettings.Strategy = "SURGE"
+	cloned.UpgradeSettings.BlueGreenSettings.NodePoolSoakDuration = "120s"
+	cloned.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy.BatchNodeCount = 5
+
+	if diff := cmp.Diff(want, orig); diff != "" {
+		t.Errorf("mutating CloneAutoprovisioningNodePoolDefaults(orig) modified orig (-want +got):\n%s", diff)
 	}
 }

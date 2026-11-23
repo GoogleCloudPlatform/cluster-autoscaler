@@ -17,6 +17,7 @@ package locationpolicy
 import (
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	container "google.golang.org/api/container/v1beta1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
@@ -409,6 +410,96 @@ func TestFillScheduling(t *testing.T) {
 	}
 }
 
+func TestFillShieldedInstance(t *testing.T) {
+	secureBootDefaults := &container.AutoprovisioningNodePoolDefaults{
+		ShieldedInstanceConfig: &container.ShieldedInstanceConfig{EnableSecureBoot: true, EnableIntegrityMonitoring: true},
+	}
+	testCases := []struct {
+		name        string
+		spec        *gkeclient.NodePoolSpec
+		isAutopilot bool
+		want        *gceclient.ShieldedInstanceConfig
+	}{
+		{
+			name: "nil_spec",
+			spec: nil,
+			want: nil,
+		},
+		{
+			name: "no_nap_defaults_no_overrides",
+			spec: &gkeclient.NodePoolSpec{},
+			want: nil,
+		},
+		{
+			name: "nap_defaults_without_shielded_config",
+			spec: &gkeclient.NodePoolSpec{Defaults: &container.AutoprovisioningNodePoolDefaults{}},
+			want: nil,
+		},
+		{
+			name: "nap_defaults_with_secure_boot",
+			spec: &gkeclient.NodePoolSpec{Defaults: secureBootDefaults},
+			want: &gceclient.ShieldedInstanceConfig{EnableSecureBoot: true, EnableVTPM: true, EnableIntegrityMonitoring: true},
+		},
+		{
+			name: "compute_class_secure_boot_without_nap_defaults",
+			spec: &gkeclient.NodePoolSpec{
+				SelfServiceMetadata: map[string]string{"ShieldedInstanceConfigEnableSecureBoot": "true"},
+			},
+			want: &gceclient.ShieldedInstanceConfig{EnableSecureBoot: true, EnableVTPM: true},
+		},
+		{
+			name: "compute_class_overrides_nap_defaults",
+			spec: &gkeclient.NodePoolSpec{
+				Defaults: secureBootDefaults,
+				SelfServiceMetadata: map[string]string{
+					"ShieldedInstanceConfigEnableSecureBoot":          "false",
+					"ShieldedInstanceConfigEnableIntegrityMonitoring": "false",
+				},
+			},
+			want: &gceclient.ShieldedInstanceConfig{EnableSecureBoot: false, EnableVTPM: true, EnableIntegrityMonitoring: false},
+		},
+		{
+			name: "autopilot_managed_overrides_compute_class",
+			spec: &gkeclient.NodePoolSpec{
+				AutopilotManaged: true,
+				SelfServiceMetadata: map[string]string{
+					"ShieldedInstanceConfigEnableSecureBoot":          "false",
+					"ShieldedInstanceConfigEnableIntegrityMonitoring": "false",
+				},
+			},
+			want: &gceclient.ShieldedInstanceConfig{EnableSecureBoot: true, EnableVTPM: true, EnableIntegrityMonitoring: true},
+		},
+		{
+			name:        "autopilot_cluster_enables_secure_boot_and_integrity_monitoring",
+			spec:        &gkeclient.NodePoolSpec{},
+			isAutopilot: true,
+			want:        &gceclient.ShieldedInstanceConfig{EnableSecureBoot: true, EnableVTPM: true, EnableIntegrityMonitoring: true},
+		},
+		{
+			name: "autopilot_cluster_overrides_compute_class",
+			spec: &gkeclient.NodePoolSpec{
+				SelfServiceMetadata: map[string]string{
+					"ShieldedInstanceConfigEnableSecureBoot":          "false",
+					"ShieldedInstanceConfigEnableIntegrityMonitoring": "false",
+				},
+			},
+			isAutopilot: true,
+			want:        &gceclient.ShieldedInstanceConfig{EnableSecureBoot: true, EnableVTPM: true, EnableIntegrityMonitoring: true},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			props := &gceclient.InstanceProperties{}
+
+			fillShieldedInstance(tc.spec, tc.isAutopilot, props)
+
+			if diff := cmp.Diff(tc.want, props.ShieldedInstanceConfig); diff != "" {
+				t.Errorf("fillShieldedInstance(%q, isAutopilot=%v) set ShieldedInstanceConfig with diff (-want +got):\n%s", tc.name, tc.isAutopilot, diff)
+			}
+		})
+	}
+}
+
 func TestInstanceTemplatePropertiesFromMig(t *testing.T) {
 	testCases := []struct {
 		name  string
@@ -438,6 +529,9 @@ func TestInstanceTemplatePropertiesFromMig(t *testing.T) {
 				MachineType:             "machine-type-1",
 				MinCpuPlatform:          "intel",
 				ConfidentialNodeType:    "TDX",
+				Defaults: &container.AutoprovisioningNodePoolDefaults{
+					ShieldedInstanceConfig: &container.ShieldedInstanceConfig{EnableSecureBoot: true},
+				},
 			},
 			want: &gceclient.InstanceProperties{
 				GuestAccelerators: []*gceclient.AcceleratorConfig{
@@ -484,6 +578,10 @@ func TestInstanceTemplatePropertiesFromMig(t *testing.T) {
 				ConfidentialInstanceConfig: &gceclient.ConfidentialInstanceConfig{
 					ConfidentialInstanceType: "TDX",
 				},
+				ShieldedInstanceConfig: &gceclient.ShieldedInstanceConfig{
+					EnableSecureBoot: true,
+					EnableVTPM:       true,
+				},
 			},
 		},
 		{
@@ -519,7 +617,7 @@ func TestInstanceTemplatePropertiesFromMig(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			mig := gke.NewTestGkeMigBuilder().SetExist(tc.exist).SetSpec(tc.spec).Build()
-			props := instanceTemplatePropertiesFromGkeNodeGroup(mig)
+			props := instanceTemplatePropertiesFromGkeNodeGroup(mig, false)
 			assert.Equal(t, tc.want, props)
 		})
 	}

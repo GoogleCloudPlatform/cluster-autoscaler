@@ -28,6 +28,7 @@ type gkeCloudProvider interface {
 	GetMigInstanceTemplateSelfLink(*gke.GkeMig) (string, error)
 	RecommendLocations(ctx context.Context, request gceclient.RecommendLocationsRequest) (*gceclient.RecommendLocationsResponse, error)
 	GetAllZones() ([]string, error)
+	IsAutopilotEnabled() bool
 }
 
 // RecommendZoneForQueuing returs a single zone suggested by the RecommendLocations API for queuing instances.
@@ -75,7 +76,7 @@ func recommendQueueRequest(provider gkeCloudProvider, maxRunDuration *time.Durat
 		TargetShape: "",
 	}
 	if selectedMig.IsUpcoming() {
-		rlaReq.InstanceProperties = instanceTemplatePropertiesFromGkeNodeGroup(selectedMig)
+		rlaReq.InstanceProperties = instanceTemplatePropertiesFromGkeNodeGroup(selectedMig, provider.IsAutopilotEnabled())
 	} else {
 		rlaReq.SourceInstanceTemplate, err = provider.GetMigInstanceTemplateSelfLink(selectedMig)
 		if err != nil {

@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1455,61 +1454,10 @@ func (m *gkeManagerImpl) NewNodePoolSpec(mig *GkeMig) (*gkeclient.NodePoolSpec, 
 func (m *gkeManagerImpl) applyClusterConfig(nodePoolSpec *gkeclient.NodePoolSpec) {
 	m.configMu.RLock()
 	defer m.configMu.RUnlock()
-	nodePoolSpec.Defaults = cloneAutoprovisioningNodePoolDefaults(m.autoprovisioningNodePoolDefaults)
+	nodePoolSpec.Defaults = gkeclient.CloneAutoprovisioningNodePoolDefaults(m.autoprovisioningNodePoolDefaults)
 	nodePoolSpec.ClusterNetworkPath = m.networkPath
 	nodePoolSpec.ClusterSubnetworkPath = m.subnetworkPath
 	nodePoolSpec.ClusterSubnetwork = m.subnetwork
-}
-
-func cloneAutoprovisioningNodePoolDefaults(src *gke_api_beta.AutoprovisioningNodePoolDefaults) *gke_api_beta.AutoprovisioningNodePoolDefaults {
-	if src == nil {
-		return nil
-	}
-	dst := *src
-	dst.OauthScopes = slices.Clone(src.OauthScopes)
-	dst.ForceSendFields = slices.Clone(src.ForceSendFields)
-	dst.NullFields = slices.Clone(src.NullFields)
-	if src.Management != nil {
-		mgmt := *src.Management
-		mgmt.ForceSendFields = slices.Clone(src.Management.ForceSendFields)
-		mgmt.NullFields = slices.Clone(src.Management.NullFields)
-		if src.Management.UpgradeOptions != nil {
-			uo := *src.Management.UpgradeOptions
-			uo.ForceSendFields = slices.Clone(src.Management.UpgradeOptions.ForceSendFields)
-			uo.NullFields = slices.Clone(src.Management.UpgradeOptions.NullFields)
-			mgmt.UpgradeOptions = &uo
-		}
-		dst.Management = &mgmt
-	}
-	if src.ShieldedInstanceConfig != nil {
-		sic := *src.ShieldedInstanceConfig
-		sic.ForceSendFields = slices.Clone(src.ShieldedInstanceConfig.ForceSendFields)
-		sic.NullFields = slices.Clone(src.ShieldedInstanceConfig.NullFields)
-		dst.ShieldedInstanceConfig = &sic
-	}
-	if src.UpgradeSettings != nil {
-		us := *src.UpgradeSettings
-		us.ForceSendFields = slices.Clone(src.UpgradeSettings.ForceSendFields)
-		us.NullFields = slices.Clone(src.UpgradeSettings.NullFields)
-		if src.UpgradeSettings.BlueGreenSettings != nil {
-			bg := *src.UpgradeSettings.BlueGreenSettings
-			bg.ForceSendFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.ForceSendFields)
-			bg.NullFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.NullFields)
-			if src.UpgradeSettings.BlueGreenSettings.AutoscaledRolloutPolicy != nil {
-				arp := *src.UpgradeSettings.BlueGreenSettings.AutoscaledRolloutPolicy
-				bg.AutoscaledRolloutPolicy = &arp
-			}
-			if src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy != nil {
-				srp := *src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy
-				srp.ForceSendFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy.ForceSendFields)
-				srp.NullFields = slices.Clone(src.UpgradeSettings.BlueGreenSettings.StandardRolloutPolicy.NullFields)
-				bg.StandardRolloutPolicy = &srp
-			}
-			us.BlueGreenSettings = &bg
-		}
-		dst.UpgradeSettings = &us
-	}
-	return &dst
 }
 
 // CreateNodePoolNoRefresh initiates node pool creation, but does not wait for node pools to be created and registered in GKE.

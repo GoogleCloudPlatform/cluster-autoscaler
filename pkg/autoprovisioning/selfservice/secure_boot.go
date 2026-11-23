@@ -15,6 +15,7 @@
 package selfservice
 
 import (
+	"slices"
 	"strconv"
 
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
@@ -26,6 +27,40 @@ const (
 	secureBootMetadataKey          = "ShieldedInstanceConfigEnableSecureBoot"
 	integrityMonitoringMetadataKey = "ShieldedInstanceConfigEnableIntegrityMonitoring"
 )
+
+// ShieldedInstanceConfig returns base with the Secure Boot and Integrity
+// Monitoring settings from metadata applied. It returns nil if both base and
+// the settings are unset.
+//
+// base is not modified.
+func ShieldedInstanceConfig(base *gke_api_beta.ShieldedInstanceConfig, metadata Metadata) *gke_api_beta.ShieldedInstanceConfig {
+	secureBoot, hasSecureBoot := metadata[secureBootMetadataKey]
+	integrityMonitoring, hasIntegrityMonitoring := metadata[integrityMonitoringMetadataKey]
+	if base == nil && !hasSecureBoot && !hasIntegrityMonitoring {
+		return nil
+	}
+
+	var result gke_api_beta.ShieldedInstanceConfig
+	if base != nil {
+		result = *base
+		result.ForceSendFields = slices.Clone(base.ForceSendFields)
+		result.NullFields = slices.Clone(base.NullFields)
+	}
+	if !hasSecureBoot && !hasIntegrityMonitoring {
+		return &result
+	}
+
+	result.ForceSendFields = nil
+	if hasSecureBoot {
+		result.EnableSecureBoot = secureBoot == "true"
+		result.ForceSendFields = append(result.ForceSendFields, "EnableSecureBoot")
+	}
+	if hasIntegrityMonitoring {
+		result.EnableIntegrityMonitoring = integrityMonitoring == "true"
+		result.ForceSendFields = append(result.ForceSendFields, "EnableIntegrityMonitoring")
+	}
+	return &result
+}
 
 // secureBootFeature is a self-service feature that enables ShieldedInstanceConfig
 // for NAP-created node pools.
@@ -66,30 +101,18 @@ func (w *secureBootFeature) FromCccSpec(spec v1.ComputeClassSpec) Metadata {
 }
 
 func (w *secureBootFeature) ToNodepool(pool *gke_api_beta.NodePool, metadata Metadata) {
-	enableSBVal, hasSB := metadata[secureBootMetadataKey]
-	enableIMVal, hasIM := metadata[integrityMonitoringMetadataKey]
-
-	if !hasSB && !hasIM {
+	var base *gke_api_beta.ShieldedInstanceConfig
+	if pool.Config != nil {
+		base = pool.Config.ShieldedInstanceConfig
+	}
+	config := ShieldedInstanceConfig(base, metadata)
+	if config == nil {
 		return
 	}
-
 	if pool.Config == nil {
 		pool.Config = &gke_api_beta.NodeConfig{}
 	}
-	if pool.Config.ShieldedInstanceConfig == nil {
-		pool.Config.ShieldedInstanceConfig = &gke_api_beta.ShieldedInstanceConfig{}
-	}
-
-	var forceSend []string
-	if hasSB {
-		pool.Config.ShieldedInstanceConfig.EnableSecureBoot = enableSBVal == "true"
-		forceSend = append(forceSend, "EnableSecureBoot")
-	}
-	if hasIM {
-		pool.Config.ShieldedInstanceConfig.EnableIntegrityMonitoring = enableIMVal == "true"
-		forceSend = append(forceSend, "EnableIntegrityMonitoring")
-	}
-	pool.Config.ShieldedInstanceConfig.ForceSendFields = forceSend
+	pool.Config.ShieldedInstanceConfig = config
 }
 
 func (w *secureBootFeature) FromPriority(p v1.Priority) Metadata {

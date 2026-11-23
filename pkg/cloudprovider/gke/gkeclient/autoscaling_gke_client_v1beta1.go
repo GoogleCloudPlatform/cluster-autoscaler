@@ -899,18 +899,21 @@ func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *N
 		PolicyName: spec.PlacementGroup.Policy,
 	}
 
+	defaults := CloneAutoprovisioningNodePoolDefaults(spec.Defaults)
+
 	useAutopilotSurgeSettings := m.experimentsManager != nil && m.experimentsManager.DirectLaunchBoolFlag(experiments.AutopilotManagedNodePoolDefaultSurgeSettingsFlag)
 	// Standard clusters can set NAP default upgrade settings, but
 	// Autopilot-managed node pools default to Autopilot's surge settings
 	// unless a generator (e.g. AcceleratorSliceGenerator or
 	// FlexStartGenerator) already configured UpgradeSettings on the spec.
-	if spec.UpgradeSettings == nil {
+	specCopy := *spec
+	if specCopy.UpgradeSettings == nil {
 		if spec.AutopilotManaged && useAutopilotSurgeSettings {
-			spec.UpgradeSettings = autopilotManagedUpgradeSettings()
-		} else if spec.Defaults != nil {
+			specCopy.UpgradeSettings = autopilotManagedUpgradeSettings()
+		} else if defaults != nil {
 			// TODO(b/468235302): check whether UpgradeSettings
 			// should be set from Defaults for all machines.
-			spec.UpgradeSettings = spec.Defaults.UpgradeSettings
+			specCopy.UpgradeSettings = defaults.UpgradeSettings
 		}
 	}
 
@@ -926,7 +929,7 @@ func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *N
 		placementPolicy.TpuTopology = spec.TpuTopology
 	}
 
-	maxNodes, err := calculateMaxSizeForNewNodePools(m.machineConfigProvider, m.napMaxNodes, spec)
+	maxNodes, err := calculateMaxSizeForNewNodePools(m.machineConfigProvider, m.napMaxNodes, &specCopy)
 	if err != nil {
 		return gke_api_beta.CreateNodePoolRequest{}, caerrors.NewAutoscalerError(caerrors.ConfigurationError, err.Error())
 	}
@@ -961,7 +964,7 @@ func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *N
 		},
 		QueuedProvisioning: queuedProvisioning,
 		AutopilotConfig:    autopilotConfig,
-		UpgradeSettings:    spec.UpgradeSettings,
+		UpgradeSettings:    specCopy.UpgradeSettings,
 		Management: &gke_api_beta.NodeManagement{
 			// Both fields are set to true by default.
 
@@ -985,7 +988,7 @@ func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *N
 		NodePool: pool,
 	}
 
-	m.applyDefaults(&createRequest, spec.Defaults)
+	m.applyDefaults(&createRequest, defaults)
 
 	selfservice.UpdateNodepool(pool, spec.SelfServiceMetadata)
 

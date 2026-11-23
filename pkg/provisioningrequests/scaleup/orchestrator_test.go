@@ -2596,6 +2596,10 @@ func (p *alphabeticRecommender) GetAllZones() ([]string, error) {
 	return p.zones, nil
 }
 
+func (p *alphabeticRecommender) IsAutopilotEnabled() bool {
+	return false
+}
+
 func simplifyExpanderOptions(options []expander.Option) []GroupSizeChange {
 	groupSizeChanges := make([]GroupSizeChange, 0, len(options))
 	for _, option := range options {
