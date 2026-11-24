@@ -27,6 +27,10 @@ import (
 // call methods without mux only on value copies or entries removed from the
 // maps.
 type podStateData struct {
+	// namespace and name identify the pod, so that it can be looked up again
+	// to check whether this CA instance still owns it.
+	namespace          string
+	name               string
 	systemPod          bool
 	hasPVC             bool
 	hasCSI             bool
