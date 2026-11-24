@@ -1416,6 +1416,126 @@ func TestToMachineFamilyObject_ExplicitRequestOnly(t *testing.T) {
 	}
 }
 
+func TestToMachineFamilyObject_AcceleratorSliceConfig(t *testing.T) {
+	testCases := []struct {
+		name                   string
+		acceleratorSliceConfig *mcv1.AcceleratorSliceConfig
+		want                   bool
+	}{
+		{name: "config unset", acceleratorSliceConfig: nil, want: false},
+		{name: "supported unset", acceleratorSliceConfig: &mcv1.AcceleratorSliceConfig{}, want: false},
+		{name: "not supported", acceleratorSliceConfig: &mcv1.AcceleratorSliceConfig{Supported: ptr.To(false)}, want: false},
+		{name: "supported", acceleratorSliceConfig: &mcv1.AcceleratorSliceConfig{Supported: ptr.To(true)}, want: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &mcv1.MachineFamily{
+				Name:                   "test-family",
+				AcceleratorSliceConfig: tc.acceleratorSliceConfig,
+			}
+
+			got, gradedErr := ToMachineFamilyObject(input, cpSource, false)
+			if gradedErr.Err != nil {
+				t.Fatalf("ToMachineFamilyObject(%q) unexpected error = %v", tc.name, gradedErr.Err)
+			}
+
+			if got.IsAcceleratorSliceSupported() != tc.want {
+				t.Errorf("ToMachineFamilyObject(%q).IsAcceleratorSliceSupported() = %v, want %v", tc.name, got.IsAcceleratorSliceSupported(), tc.want)
+			}
+		})
+	}
+}
+
+func TestToMachineFamilyObject_DWSDisabled(t *testing.T) {
+	testCases := []struct {
+		name               string
+		defaultDWSDisabled *bool
+		machineTypes       []mcv1.MachineType
+		wantFamilyDisabled bool
+		wantNotInDWS       map[string]bool
+	}{
+		{
+			name:               "family disabled by default",
+			defaultDWSDisabled: ptr.To(true),
+			machineTypes: []mcv1.MachineType{
+				{Name: "t1", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}},
+				{Name: "t2", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}, Properties: &mcv1.MachineProperties{}},
+			},
+			wantFamilyDisabled: true,
+			wantNotInDWS:       map[string]bool{"t1": true, "t2": true},
+		},
+		{
+			name:               "machine type overrides family disabled by default",
+			defaultDWSDisabled: ptr.To(true),
+			machineTypes: []mcv1.MachineType{
+				{Name: "t1", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}},
+				{Name: "t2", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}, Properties: &mcv1.MachineProperties{DWSDisabled: ptr.To(false)}},
+			},
+			wantFamilyDisabled: false,
+			wantNotInDWS:       map[string]bool{"t1": true, "t2": false},
+		},
+		{
+			name:               "single machine type disabled",
+			defaultDWSDisabled: nil,
+			machineTypes: []mcv1.MachineType{
+				{Name: "t1", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}},
+				{Name: "t2", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}, Properties: &mcv1.MachineProperties{DWSDisabled: ptr.To(true)}},
+			},
+			wantFamilyDisabled: false,
+			wantNotInDWS:       map[string]bool{"t1": false, "t2": true},
+		},
+		{
+			name:               "every machine type disabled",
+			defaultDWSDisabled: ptr.To(false),
+			machineTypes: []mcv1.MachineType{
+				{Name: "t1", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}, Properties: &mcv1.MachineProperties{DWSDisabled: ptr.To(true)}},
+				{Name: "t2", Resources: mcv1.MachineResources{CPUs: 1, Memory: 1024}, Properties: &mcv1.MachineProperties{DWSDisabled: ptr.To(true)}},
+			},
+			wantFamilyDisabled: true,
+			wantNotInDWS:       map[string]bool{"t1": true, "t2": true},
+		},
+		{
+			name:               "family disabled by default without machine types",
+			defaultDWSDisabled: ptr.To(true),
+			wantFamilyDisabled: true,
+		},
+		{
+			name:               "family enabled by default without machine types",
+			defaultDWSDisabled: nil,
+			wantFamilyDisabled: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &mcv1.MachineFamily{
+				Name: "test-family",
+				DefaultProperties: mcv1.MachineProperties{
+					DWSDisabled: tc.defaultDWSDisabled,
+				},
+				MachineTypes: tc.machineTypes,
+			}
+
+			got, gradedErr := ToMachineFamilyObject(input, cpSource, false)
+			if gradedErr.Err != nil {
+				t.Fatalf("ToMachineFamilyObject(%q) unexpected error = %v", tc.name, gradedErr.Err)
+			}
+
+			if got.IsDwsDisabled() != tc.wantFamilyDisabled {
+				t.Errorf("ToMachineFamilyObject(%q).IsDwsDisabled() = %v, want %v", tc.name, got.IsDwsDisabled(), tc.wantFamilyDisabled)
+			}
+			gotNotInDWS := make(map[string]bool)
+			for name, mt := range got.allMachineTypes {
+				gotNotInDWS[name] = mt.notInDWS
+			}
+			if diff := cmp.Diff(tc.wantNotInDWS, gotNotInDWS, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("ToMachineFamilyObject(%q) notInDWS of machine types mismatch (-want +got):\n%s", tc.name, diff)
+			}
+		})
+	}
+}
+
 func TestToMachineFamilyObject_MachineTypeWeights(t *testing.T) {
 	testCases := []struct {
 		name    string
