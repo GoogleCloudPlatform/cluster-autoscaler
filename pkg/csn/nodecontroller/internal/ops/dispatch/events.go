@@ -42,24 +42,17 @@ const (
 	maxEventNodeNames = 5
 )
 
-// StateManager provides access to the CapacityBuffer assignments of tracked CSN nodes.
-type StateManager interface {
-	GetAssignedBuffers(nodeNames ...string) map[string]*v1beta1.CapacityBuffer
-}
-
 // EventEmitter emits Kubernetes events on CapacityBuffers when CSN node operations
 // succeed or permanently fail.
 type EventEmitter struct {
 	recorder           kube_record.EventRecorder
-	stateManager       StateManager
 	experimentsManager experiments.Manager
 }
 
 // NewEventEmitter creates a new EventEmitter.
-func NewEventEmitter(recorder kube_record.EventRecorder, sm StateManager, em experiments.Manager) *EventEmitter {
+func NewEventEmitter(recorder kube_record.EventRecorder, em experiments.Manager) *EventEmitter {
 	return &EventEmitter{
 		recorder:           recorder,
-		stateManager:       sm,
 		experimentsManager: em,
 	}
 }
@@ -68,12 +61,13 @@ func (e *EventEmitter) isEnabled(nodeNames set.Set[string]) bool {
 	return e != nil &&
 		len(nodeNames) > 0 &&
 		e.recorder != nil &&
-		e.stateManager != nil &&
 		e.experimentsManager != nil &&
 		e.experimentsManager.DirectLaunchBoolFlag(experiments.ColdStandbyNodesEmitNodeControllerEventsFlag)
 }
 
-func (e *EventEmitter) emitSuccess(opType ops.OperationType, nodeNames set.Set[string]) {
+// emitSuccess emits one success event per CapacityBuffer of nodeNames, with
+// the buffers in nodeToBuffer.
+func (e *EventEmitter) emitSuccess(opType ops.OperationType, nodeNames set.Set[string], nodeToBuffer map[string]*v1beta1.CapacityBuffer) {
 	if !e.isEnabled(nodeNames) {
 		return
 	}
@@ -86,12 +80,14 @@ func (e *EventEmitter) emitSuccess(opType ops.OperationType, nodeNames set.Set[s
 	default:
 		return
 	}
-	for _, group := range e.groupNodesByBuffer(nodeNames) {
+	for _, group := range groupNodesByBuffer(nodeNames, nodeToBuffer) {
 		e.recorder.Event(group.buffer, v1.EventTypeNormal, reason, formatSuccessMessage(opType, group.nodes))
 	}
 }
 
-func (e *EventEmitter) emitFailure(opType ops.OperationType, failedNodes set.Set[string], errs map[string]error) {
+// emitFailure emits one failure event per CapacityBuffer of failedNodes, with
+// the buffers in nodeToBuffer.
+func (e *EventEmitter) emitFailure(opType ops.OperationType, failedNodes set.Set[string], errs map[string]error, nodeToBuffer map[string]*v1beta1.CapacityBuffer) {
 	if !e.isEnabled(failedNodes) {
 		return
 	}
@@ -104,7 +100,7 @@ func (e *EventEmitter) emitFailure(opType ops.OperationType, failedNodes set.Set
 	default:
 		return
 	}
-	for _, group := range e.groupNodesByBuffer(failedNodes) {
+	for _, group := range groupNodesByBuffer(failedNodes, nodeToBuffer) {
 		msg := formatFailureMessage(opType, group.nodes, errs)
 		if msg == "" {
 			continue
@@ -144,9 +140,8 @@ type bufferNodesGroup struct {
 	nodes  []string
 }
 
-func (e *EventEmitter) groupNodesByBuffer(nodeNames set.Set[string]) map[types.NamespacedName]bufferNodesGroup {
+func groupNodesByBuffer(nodeNames set.Set[string], nodeToBuffer map[string]*v1beta1.CapacityBuffer) map[types.NamespacedName]bufferNodesGroup {
 	sortedNodes := nodeNames.SortedList()
-	nodeToBuffer := e.stateManager.GetAssignedBuffers(sortedNodes...)
 	loggingQuota := klogx.NodesLoggingQuota()
 	groups := make(map[types.NamespacedName]bufferNodesGroup)
 	for _, nodeName := range sortedNodes {

@@ -139,6 +139,7 @@ const ColdStandbyNodesMinCAVersionGuardForCAFlag = "ColdStandbyNodes::MinCAVersi
 const ColdStandbyNodesWaitForInstanceStatus = "ColdStandbyNodes::WaitForInstanceStatus"                                           // Direct launch.
 const ColdStandbyNodesWaitForNodeReadiness = "ColdStandbyNodes::WaitForNodeReadiness"                                             // Direct launch.
 const ColdStandbyNodesRemoveSuspensionSchedulingConstraintsEarly = "ColdStandbyNodes::RemoveSuspensionSchedulingConstraintsEarly" // Direct launch.
+const ColdStandbyNodesReleaseNodesEarly = "ColdStandbyNodes::ReleaseNodesEarly"                                                   // Direct launch.
 const ColdStandbyNodesBackoffMinCAVersionFlag = "ColdStandbyNodes::BackoffMinCAVersion"
 const ColdStandbyNodesPodAgeFallbackThresholdSecondsFlag = "ColdStandbyNodes::PodAgeFallbackThresholdSeconds"
 const ColdStandbyNodesResumeTimeoutSecondsFlag = "ColdStandbyNodes::ResumeTimeoutSeconds"
