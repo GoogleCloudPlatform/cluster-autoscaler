@@ -63,6 +63,7 @@ func TestSuspendHandler_Handle(t *testing.T) {
 		cloudProvider           *test.MockCloudProvider
 		k8sClient               *test.MockK8sClient
 		enqueueErr              error
+		enqueueDrops            set.Set[string] // removed by enqueue from the op it gets, as the queue does
 		expectError             bool
 		expectedSuccessfulNodes set.Set[string]
 		expectedFailedNodes     set.Set[string]
@@ -94,6 +95,46 @@ func TestSuspendHandler_Handle(t *testing.T) {
 					consumedNode.Name: true,
 				},
 			},
+			expectedSuccessfulNodes: set.New(chillingNode.Name, consumedNode.Name),
+			expectedSuspended: []test.SuspendCall{{
+				MIG:       testMIG,
+				Instances: []gce.GceRef{chillingNodeRef},
+				Force:     false,
+			}},
+			expectedPolled: []test.PollUntilCall{{Action: gceclient.ActionSuspending, MIG: testMIG, Instances: []gce.GceRef{chillingNodeRef}}},
+			expectedPatched: []test.PatchCall{
+				{Node: chillingNode, State: csn.NodeStateSuspended},
+				{Node: consumedNode, State: csn.NodeStateSuspended},
+			},
+			expectedEnqueued: []ops.Operation{{
+				MIG:       testMIG,
+				Type:      ops.ConsumeOp,
+				NodeNames: set.New(consumedNode.Name),
+			}},
+		},
+		{
+			// The queue drops the nodes it can't mark pending from the operation it
+			// gets. The reverted node is still reported, as the handler hands the
+			// queue a copy of its set.
+			name: "mixed_nodes_one_safe_one_unsafe_dropped_by_enqueue",
+			op: ops.Operation{
+				MIG:       testMIG,
+				Type:      ops.SuspendOp,
+				NodeNames: set.New(chillingNode.Name, consumedNode.Name),
+			},
+			stateManager: &statetest.MockStateManager{
+				Nodes: map[string]state.TrackedNode{
+					chillingNode.Name: {Node: chillingNode, State: csn.NodeStateChilling},
+					consumedNode.Name: {Node: consumedNode, State: csn.NodeStateConsumed},
+				},
+			},
+			k8sClient: &test.MockK8sClient{
+				SuspensionBlocked: map[string]bool{
+					chillingNode.Name: false,
+					consumedNode.Name: true,
+				},
+			},
+			enqueueDrops:            set.New(consumedNode.Name),
 			expectedSuccessfulNodes: set.New(chillingNode.Name, consumedNode.Name),
 			expectedSuspended: []test.SuspendCall{{
 				MIG:       testMIG,
@@ -267,7 +308,12 @@ func TestSuspendHandler_Handle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var enqueued []ops.Operation
 			enqueue := func(op ops.Operation) error {
-				enqueued = append(enqueued, op)
+				recorded := op
+				recorded.NodeNames = op.NodeNames.Clone()
+				enqueued = append(enqueued, recorded)
+				for nodeName := range tc.enqueueDrops {
+					op.NodeNames.Delete(nodeName)
+				}
 				return tc.enqueueErr
 			}
 			cloudProvider := tc.cloudProvider

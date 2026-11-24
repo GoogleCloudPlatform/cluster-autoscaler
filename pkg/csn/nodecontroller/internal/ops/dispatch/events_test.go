@@ -27,7 +27,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/ops"
-	statetest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/state/test"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/utils/set"
 )
@@ -135,9 +134,6 @@ func TestEventEmitter_EmitSuccess(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &fakeEventRecorder{}
-			sm := &statetest.MockStateManager{
-				NodeNameToBuffer: tc.nodeNameToBuffer,
-			}
 			em := experiments.NewMockManagerWithOptions(
 				version.Version{},
 				map[string]bool{
@@ -145,9 +141,9 @@ func TestEventEmitter_EmitSuccess(t *testing.T) {
 				},
 				nil,
 			)
-			emitter := NewEventEmitter(recorder, sm, em)
+			emitter := NewEventEmitter(recorder, em)
 
-			emitter.emitSuccess(tc.opType, tc.nodeNames)
+			emitter.emitSuccess(tc.opType, tc.nodeNames, tc.nodeNameToBuffer)
 
 			assert.ElementsMatch(t, tc.expectedEvents, recorder.events)
 		})
@@ -279,9 +275,6 @@ func TestEventEmitter_EmitFailure(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &fakeEventRecorder{}
-			sm := &statetest.MockStateManager{
-				NodeNameToBuffer: tc.nodeNameToBuffer,
-			}
 			em := experiments.NewMockManagerWithOptions(
 				version.Version{},
 				map[string]bool{
@@ -289,9 +282,9 @@ func TestEventEmitter_EmitFailure(t *testing.T) {
 				},
 				nil,
 			)
-			emitter := NewEventEmitter(recorder, sm, em)
+			emitter := NewEventEmitter(recorder, em)
 
-			emitter.emitFailure(tc.opType, tc.failedNodes, tc.errs)
+			emitter.emitFailure(tc.opType, tc.failedNodes, tc.errs, tc.nodeNameToBuffer)
 
 			assert.ElementsMatch(t, tc.expectedEvents, recorder.events)
 		})
@@ -309,7 +302,6 @@ func TestEventEmitter_DisabledGuards(t *testing.T) {
 		nodeNameToBuffer   map[string]*v1beta1.CapacityBuffer
 		nilEmitter         bool
 		nilRecorder        bool
-		nilStateManager    bool
 		nilExperimentsMgr  bool
 		experimentDisabled bool
 	}{
@@ -328,11 +320,6 @@ func TestEventEmitter_DisabledGuards(t *testing.T) {
 			nodeNames:        set.New("node-1"),
 			nodeNameToBuffer: map[string]*v1beta1.CapacityBuffer{"node-1": buf1},
 			nilRecorder:      true,
-		},
-		{
-			name:            "nil_state_manager",
-			nodeNames:       set.New("node-1"),
-			nilStateManager: true,
 		},
 		{
 			name:              "nil_experiments_manager",
@@ -362,12 +349,6 @@ func TestEventEmitter_DisabledGuards(t *testing.T) {
 				if tc.nilRecorder {
 					rec = nil
 				}
-				var sm StateManager = &statetest.MockStateManager{
-					NodeNameToBuffer: tc.nodeNameToBuffer,
-				}
-				if tc.nilStateManager {
-					sm = nil
-				}
 				var em experiments.Manager
 				if !tc.nilExperimentsMgr {
 					em = experiments.NewMockManagerWithOptions(
@@ -378,11 +359,11 @@ func TestEventEmitter_DisabledGuards(t *testing.T) {
 						nil,
 					)
 				}
-				emitter = NewEventEmitter(rec, sm, em)
+				emitter = NewEventEmitter(rec, em)
 			}
 
-			emitter.emitSuccess(ops.ConsumeOp, tc.nodeNames)
-			emitter.emitFailure(ops.ConsumeOp, tc.nodeNames, map[string]error{"node-1": errors.New("err")})
+			emitter.emitSuccess(ops.ConsumeOp, tc.nodeNames, tc.nodeNameToBuffer)
+			emitter.emitFailure(ops.ConsumeOp, tc.nodeNames, map[string]error{"node-1": errors.New("err")}, tc.nodeNameToBuffer)
 
 			assert.Empty(t, recorder.events)
 		})

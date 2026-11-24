@@ -209,6 +209,8 @@ func TestDispatcherMetrics(t *testing.T) {
 				},
 				nil,
 				nil,
+				nil,
+				nil,
 			)
 
 			handler := &fakeHandler{

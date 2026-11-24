@@ -103,11 +103,13 @@ func (h *SuspendHandler) Handle(ctx context.Context, op ops.Operation) (ops.Resu
 	// Consume nodes for which suspension is blocked.
 	if names := nodes.ToConsume; names.Len() > 0 {
 		klog.Infof("%s found %d nodes to consume (e.g. because they have pods scheduled): %v", suspendHandlerLogPrefix, names.Len(), names.UnsortedList())
-		// Enqueue consumption for these nodes
+		// Enqueue consumption for these nodes. enqueue drops the nodes it can't mark
+		// pending from NodeNames, so it gets a copy: every node in names must still
+		// be reported below.
 		err := h.enqueue(ops.Operation{
 			MIG:       op.MIG,
 			Type:      ops.ConsumeOp,
-			NodeNames: names,
+			NodeNames: names.Clone(),
 		})
 		if err != nil {
 			result.AddErrForNodeSet(fmt.Errorf("failed to enqueue consume op for reverted nodes: %w", err), names)

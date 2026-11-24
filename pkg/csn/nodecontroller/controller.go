@@ -168,7 +168,7 @@ func NewCSNNodeController(
 		}); err != nil {
 			klog.Errorf("%s failed to enqueue FailNodeOp on permanent failure of %s: %v", logPrefix, op, err)
 		}
-	}, dispatch.NewEventEmitter(recorder, nsm, experimentsManager))
+	}, nsm.GetAssignedBuffers, dispatch.NewEventEmitter(recorder, experimentsManager), experimentsManager)
 	tracker := taints.NewTracker(wq)
 	nsm.AddEventHandler(tracker.HandleNodeEvent)
 	k8sAdapter := k8s.NewClientAdapter(clientSet)
