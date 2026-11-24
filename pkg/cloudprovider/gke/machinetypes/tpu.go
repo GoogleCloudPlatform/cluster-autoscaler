@@ -37,6 +37,9 @@ func parseTopologyString(topology string) ([]int, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid topology string: %s (cannot convert %v to integer)", topology, dim)
 		}
+		if val <= 0 {
+			return nil, fmt.Errorf("invalid topology string: %s (dimension %d is not positive)", topology, val)
+		}
 		dimensionValues = append(dimensionValues, val)
 	}
 	return dimensionValues, nil

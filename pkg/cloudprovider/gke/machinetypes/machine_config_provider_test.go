@@ -137,6 +137,16 @@ func TestNumNodesFromTopology(t *testing.T) {
 			topology:    "xxx",
 			wantErr:     true,
 		},
+		"zero dimension in topology '2x0'": {
+			machineType: tpu4chipMachine,
+			topology:    "2x0",
+			wantErr:     true,
+		},
+		"negative dimensions in topology '-2x-2'": {
+			machineType: tpu4chipMachine,
+			topology:    "-2x-2",
+			wantErr:     true,
+		},
 		"Valid 2d topology '2x4'": {
 			machineType:  tpu4chipMachine,
 			topology:     "2x4",
