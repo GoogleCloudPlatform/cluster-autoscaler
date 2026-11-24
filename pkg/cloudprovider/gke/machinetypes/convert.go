@@ -175,6 +175,8 @@ func extractCore(result *MachineFamily, mf *mcv1.MachineFamily, cpSource *cpuPla
 	result.supportHugepageSize1g = extractSupportHugepageSize1g(mf.PageType)
 	result.numaAlignmentUnsupported = mf.DefaultProperties.NumaAlignmentUnsupported
 	result.supportNestedVirtualization = ptr.Deref(mf.DefaultProperties.SupportsNestedVirtualization, false)
+	result.supportsAcceleratorSlice = extractAcceleratorSliceSupported(mf.AcceleratorSliceConfig)
+	result.dwsDisabled = isDWSDisabledForAllMachineTypes(mf)
 
 	return warnings, nil
 }
@@ -366,6 +368,37 @@ func validateCompactPlacementConfig(compactPlacementConfig *mcv1.CompactPlacemen
 	return nil
 }
 
+func extractAcceleratorSliceSupported(acceleratorSliceConfig *mcv1.AcceleratorSliceConfig) bool {
+	if acceleratorSliceConfig == nil {
+		return false
+	}
+	return ptr.Deref(acceleratorSliceConfig.Supported, false)
+}
+
+// isDWSDisabledForAllMachineTypes reports whether DWS is disabled for every
+// machine type of the family, or by DefaultProperties if it has none.
+func isDWSDisabledForAllMachineTypes(mf *mcv1.MachineFamily) bool {
+	familyDefault := ptr.Deref(mf.DefaultProperties.DWSDisabled, false)
+	if len(mf.MachineTypes) == 0 {
+		return familyDefault
+	}
+	for _, mt := range mf.MachineTypes {
+		if !isDWSDisabled(mt.Properties, familyDefault) {
+			return false
+		}
+	}
+	return true
+}
+
+// isDWSDisabled returns the DWSDisabled value of a machine type, which inherits
+// familyDefault if unset.
+func isDWSDisabled(properties *mcv1.MachineProperties, familyDefault bool) bool {
+	if properties == nil {
+		return familyDefault
+	}
+	return ptr.Deref(properties.DWSDisabled, familyDefault)
+}
+
 func extractCompactPlacementEnabled(compactPlacementConfig *mcv1.CompactPlacementConfig) bool {
 	if compactPlacementConfig == nil {
 		return false
@@ -510,9 +543,10 @@ func ToMachineTypeObject(
 		}
 	}
 
-	var explicitReqOnly bool
+	var explicitReqOnly, familyDWSDisabled bool
 	if mf != nil {
 		explicitReqOnly = ptr.Deref(mf.DefaultProperties.ExplicitRequestOnly, false)
+		familyDWSDisabled = ptr.Deref(mf.DefaultProperties.DWSDisabled, false)
 	}
 	if mt.Properties != nil {
 		explicitReqOnly = ptr.Deref(mt.Properties.ExplicitRequestOnly, explicitReqOnly)
@@ -526,6 +560,7 @@ func ToMachineTypeObject(
 		},
 		confidentialNodeCfg:  confidentialNodeCfg,
 		explicitReqOnly:      explicitReqOnly,
+		notInDWS:             isDWSDisabled(mt.Properties, familyDWSDisabled),
 		ephemeralLocalSsdCfg: extractSsdConfig(mt.Resources.LocalSSDConfig),
 	}
 
