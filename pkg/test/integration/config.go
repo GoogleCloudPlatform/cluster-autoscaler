@@ -970,6 +970,14 @@ func WithCurrentEmulatedVersion(version string) Option[*gke_api_beta.Cluster] {
 	}
 }
 
+// WithKubernetesAlphaEnabled marks the cluster as a Kubernetes alpha cluster.
+func WithKubernetesAlphaEnabled() Option[*gke_api_beta.Cluster] {
+	return func(c *gke_api_beta.Cluster) *gke_api_beta.Cluster {
+		c.EnableKubernetesAlpha = true
+		return c
+	}
+}
+
 // --- Node Pool Option Overrides ---
 
 // WithNodePoolName sets the name for the pool.

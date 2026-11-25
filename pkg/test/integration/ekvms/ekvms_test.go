@@ -17,17 +17,26 @@ package ekvms
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	cccv1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	apiv1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	k8stesting "k8s.io/client-go/testing"
+	osconfig "k8s.io/gke-autoscaling/cluster-autoscaler/config"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/resizablevms"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
@@ -35,6 +44,7 @@ import (
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/nodesizerecommender"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/operationtracker"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/preemption"
 	ekvmsize "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
@@ -469,4 +479,163 @@ func TestEkvmsWithUnmanagedNodeAndComputeClassDoesNotPanic(t *testing.T) {
 		assert.True(t, recommender.hasSeenNode(unmanagedNode.Name), "expected unmanaged-ek-node to be processed without panic")
 		assert.GreaterOrEqual(t, len(rvClient.getResizeCalls()), 1, "expected managed ek-ccc-pool node to be upsized")
 	})
+}
+
+func TestEkvmsDisableResizePreemptionKillSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer integration_synctest.TearDown(cancel)
+
+		infra := integration.SetupInfrastructure(ctx, t)
+		eval := newResizePreemptionEvaluator()
+
+		stdPool := stdNodePoolWithOpts("std-pool", nodePoolOpts{min: 1, initial: 1, max: 3})
+		cfg := newResizePreemptionTestConfig(eval, stdPool)
+
+		// Pre-seed a non-ready EK node carrying another owner's entry; keeping
+		// it non-ready prevents OperationTracker from adding a balloon pod
+		// that would match waitForEkNodesReady's lookup.
+		ekOtherOwner := kube_test.BuildTestNode("ek-other-owner", 8000, 32*1024*1024*1024)
+		ekOtherOwner.Labels = map[string]string{
+			apiv1.LabelInstanceTypeStable: "ek-standard-8",
+			gkelabels.MachineFamilyLabel:  "ek",
+		}
+		ekOtherOwner.Spec.PodPreemptionPolicy = &apiv1.NodePodPreemptionPolicy{
+			DisableResizePreemption: []string{"other.io/owner"},
+		}
+		infra.Fakes.K8s.AddNode(ekOtherOwner)
+
+		builder, err := integration.DefaultAutoscalingBuilder(ctx, t, cfg, infra)
+		require.NoError(t, err)
+		autoscaler, _, err := builder.Build(ctx, infra.Snapshotter, osconfig.OsReservedContent)
+		require.NoError(t, err)
+
+		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
+		assert.Equal(t, []string{"other.io/owner", preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekOtherOwner.Name))
+
+		stdNodes := stdPoolNodeNames(infra, []string{ekNodeName, ekOtherOwner.Name})
+		require.Len(t, stdNodes, 1)
+		stdNode, err := infra.Fakes.KubeClient.CoreV1().Nodes().Get(ctx, stdNodes[0], metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Nil(t, stdNode.Spec.PodPreemptionPolicy)
+
+		// Flip the kill switch off and trigger OptionsTracker
+		// recomputation (done per main loop iteration in prod), then
+		// advance past the 30s reconcile interval.
+		eval.enabled.Store(false)
+		require.NoError(t, builder.GetOptionsTracker().RecomputeOptions())
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+
+		assert.Nil(t, preemptionOwners(ctx, t, infra, ekNodeName))
+		assert.Equal(t, []string{"other.io/owner"}, preemptionOwners(ctx, t, infra, ekOtherOwner.Name))
+	})
+}
+
+func TestEkvmsDisableResizePreemptionGateCooldown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer integration_synctest.TearDown(cancel)
+
+		infra := integration.SetupInfrastructure(ctx, t)
+
+		var gateEnabled atomic.Bool
+		var policyPatchAttempts atomic.Int32
+		infra.Fakes.KubeClient.PrependReactor("patch", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			patchAction, ok := action.(k8stesting.PatchAction)
+			if !ok {
+				return false, nil, nil
+			}
+			if strings.Contains(string(patchAction.GetPatch()), "podPreemptionPolicy") {
+				policyPatchAttempts.Add(1)
+				if !gateEnabled.Load() {
+					return true, nil, apierrors.NewInvalid(
+						schema.GroupKind{Kind: "Node"},
+						patchAction.GetName(),
+						field.ErrorList{field.Forbidden(field.NewPath("spec", "podPreemptionPolicy"), "")},
+					)
+				}
+			}
+			return false, nil, nil
+		})
+
+		eval := newResizePreemptionEvaluator()
+		cfg := newResizePreemptionTestConfig(eval)
+
+		autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
+		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
+
+		// Initial pass attempted 1 patch and entered 1m cooldown (no
+		// patch storm across the 30s reconcile tick).
+		time.Sleep(45 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, int32(1), policyPatchAttempts.Load())
+
+		// Enable gate and advance past the 1m cooldown so the probe
+		// succeeds.
+		gateEnabled.Store(true)
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, int32(2), policyPatchAttempts.Load())
+		assert.Equal(t, []string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
+	})
+}
+
+// resizePreemptionEvaluator turns on the ResizableVmUpsizeBeforeIpprPreemption
+// experiment and lets tests turn its kill switch off at runtime.
+type resizePreemptionEvaluator struct {
+	enabled atomic.Bool
+}
+
+func newResizePreemptionEvaluator() *resizePreemptionEvaluator {
+	e := &resizePreemptionEvaluator{}
+	e.enabled.Store(true)
+	return e
+}
+
+func (e *resizePreemptionEvaluator) UpdateReleaseChannel(string)              {}
+func (e *resizePreemptionEvaluator) SubscribeToUpdate(experiments.Subscriber) {}
+
+func (e *resizePreemptionEvaluator) EvaluateStringFlagOrFailsafe(flag, failsafe string) string {
+	if flag == experiments.ResizableVmUpsizeBeforeIpprPreemptionMinCAVersionFlag {
+		return "0.0.0"
+	}
+	return failsafe
+}
+
+func (e *resizePreemptionEvaluator) EvaluateBoolFlagOrFailsafe(flag string, failsafe bool) bool {
+	if flag == experiments.ResizableVmUpsizeBeforeIpprPreemptionEnabledFlag {
+		return e.enabled.Load()
+	}
+	return failsafe
+}
+
+func (e *resizePreemptionEvaluator) DirectLaunchBoolFlag(string) bool {
+	return true
+}
+
+func newResizePreemptionTestConfig(eval experiments.Evaluator, extraPools ...*gke_api_beta.NodePool) *integration.TestConfig {
+	pools := append([]*gke_api_beta.NodePool{ekNodePool("ek-pool", 1, 3, nil)}, extraPools...)
+	cfg := integration.NewTestConfig().
+		WithNodePools(pools...).
+		WithOverrides(integration.WithEkvmsEnabled(true)).
+		WithClusterOverrides(integration.WithKubernetesAlphaEnabled())
+	cfg.ExperimentEvaluator = eval
+	return cfg
+}
+
+// preemptionOwners returns the node's disableResizePreemption owners.
+func preemptionOwners(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, nodeName string) []string {
+	t.Helper()
+	node, err := infra.Fakes.KubeClient.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	require.NoError(t, err)
+	if node.Spec.PodPreemptionPolicy == nil {
+		return nil
+	}
+	return node.Spec.PodPreemptionPolicy.DisableResizePreemption
 }
