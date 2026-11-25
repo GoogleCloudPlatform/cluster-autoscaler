@@ -200,6 +200,9 @@ type Cluster struct {
 	EnablePrivateNodes               bool
 	DataplaneV2Enabled               bool
 	DefaultCCCEnabled                bool
+	// KubernetesAlphaEnabled is true for alpha clusters, which have all
+	// Kubernetes alpha feature gates enabled.
+	KubernetesAlphaEnabled bool
 }
 
 func (c Cluster) MetadataServerEnabled() bool {

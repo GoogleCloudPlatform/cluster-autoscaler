@@ -351,6 +351,7 @@ func (m *autoscalingGkeClientV1beta1) GetCluster() (Cluster, error) {
 		EnablePrivateNodes:               enablePrivateNodes,
 		DataplaneV2Enabled:               dataplaneV2Enabled,
 		DefaultCCCEnabled:                defaultCCCEnabled,
+		KubernetesAlphaEnabled:           clusterResponse.EnableKubernetesAlpha,
 		NetworkPath:                      clusterNetworkPath,
 		SubnetworkPath:                   clusterSubnetworkPath,
 		Subnetwork:                       clusterResponse.Subnetwork,

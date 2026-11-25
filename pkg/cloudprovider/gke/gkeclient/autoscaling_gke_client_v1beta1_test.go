@@ -7005,6 +7005,50 @@ func TestEmulatedClusterVersionSetFromClusterProto(t *testing.T) {
 	}
 }
 
+func TestKubernetesAlphaEnabledSetFromClusterProto(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		apiClusterResponse         string
+		wantKubernetesAlphaEnabled bool
+	}{
+		{
+			name: "omitted enableKubernetesAlpha",
+			apiClusterResponse: `{
+				"createTime": "2017-10-24T12:20:00+00:00"
+			}`,
+		},
+		{
+			name: "enableKubernetesAlpha false",
+			apiClusterResponse: `{
+				"enableKubernetesAlpha": false,
+				"createTime": "2017-10-24T12:20:00+00:00"
+			}`,
+		},
+		{
+			name: "enableKubernetesAlpha true",
+			apiClusterResponse: `{
+				"enableKubernetesAlpha": true,
+				"createTime": "2017-10-24T12:20:00+00:00"
+			}`,
+			wantKubernetesAlphaEnabled: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := test_util.NewHttpServerMock()
+			defer server.Close()
+			server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster-1").Return(tc.apiClusterResponse).Once()
+			client := newTestAutoscalingGkeClientV1beta1(t, "project1", "us-central1-b", "cluster-1", server.URL)
+			cluster, err := client.GetCluster()
+			if err != nil {
+				t.Errorf("GetCluster unexpected error: %v, %v", cluster, err)
+			}
+			if tc.wantKubernetesAlphaEnabled != cluster.KubernetesAlphaEnabled {
+				t.Errorf("Incorrect KubernetesAlphaEnabled, want %v, got %v", tc.wantKubernetesAlphaEnabled, cluster.KubernetesAlphaEnabled)
+			}
+		})
+	}
+}
+
 func TestDowngradableVersionSetFromClusterProto(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string

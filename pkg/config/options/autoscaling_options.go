@@ -170,6 +170,7 @@ type InternalOptions struct {
 	PodWatchFieldSelector                        string
 	DaemonSetMutationEnabled                     bool
 	BalloonPodIpprResizeEnabled                  bool
+	ResizableVmUpsizeBeforeIpprPreemptionEnabled bool
 	CapacityBuffersMetricsEndpointEnabled        bool
 	ClusterDefaultAllocationStrategy             ClusterDefaultAllocationStrategy
 	ExperimentsConfigMap                         string

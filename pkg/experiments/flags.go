@@ -439,3 +439,6 @@ const ClusterTargetNodeVersionEnableFlag = "ClusterTargetNodeVersion::Enable"
 // whether empty autoprovisioned node pools of deleted ComputeClasses are cleaned up
 // when cluster-level NAP is disabled.
 const DeletedCccNodePoolCleanupFlag = "DeletedCccNodePoolCleanup::Enabled" // Direct launch.
+
+const ResizableVmUpsizeBeforeIpprPreemptionEnabledFlag = "ResizableVmUpsizeBeforeIpprPreemption::Enabled"
+const ResizableVmUpsizeBeforeIpprPreemptionMinCAVersionFlag = "ResizableVmUpsizeBeforeIpprPreemption::MinCAVersion"

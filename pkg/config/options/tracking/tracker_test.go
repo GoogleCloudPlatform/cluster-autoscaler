@@ -228,6 +228,51 @@ func TestOptionsTrackerFieldsIntegration(t *testing.T) {
 			wantRestart: false,
 		},
 		{
+			testName: "ResizableVmUpsizeBeforeIpprPreemptionEnabled_defaults_to_disabled_when_no_experiment_is_defined",
+			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.ResizableVmUpsizeBeforeIpprPreemptionEnabled = false
+			},
+			wantRestart: false,
+		},
+		{
+			testName: "ResizableVmUpsizeBeforeIpprPreemptionEnabled_is_tracked_when_MinCAVersion_enables_it_on_alpha_cluster",
+			setFlagValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.EkvmsFixerEnabled = true
+			},
+			experimentValues: map[string]bool{experiments.ResizableVmUpsizeBeforeIpprPreemptionMinCAVersionFlag: true},
+			clusterProto:     gkeclient.Cluster{KubernetesAlphaEnabled: true},
+			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.ResizableVmUpsizeBeforeIpprPreemptionEnabled = true
+			},
+			wantRestart: false,
+		},
+		{
+			testName: "ResizableVmUpsizeBeforeIpprPreemptionEnabled_stays_disabled_on_non_alpha_cluster",
+			setFlagValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.EkvmsFixerEnabled = true
+			},
+			experimentValues: map[string]bool{experiments.ResizableVmUpsizeBeforeIpprPreemptionMinCAVersionFlag: true},
+			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.ResizableVmUpsizeBeforeIpprPreemptionEnabled = false
+			},
+			wantRestart: false,
+		},
+		{
+			testName: "ResizableVmUpsizeBeforeIpprPreemptionEnabled_is_tracked_when_Enabled_disables_it",
+			setFlagValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.EkvmsFixerEnabled = true
+			},
+			experimentValues: map[string]bool{
+				experiments.ResizableVmUpsizeBeforeIpprPreemptionMinCAVersionFlag: true,
+				experiments.ResizableVmUpsizeBeforeIpprPreemptionEnabledFlag:      false,
+			},
+			clusterProto: gkeclient.Cluster{KubernetesAlphaEnabled: true},
+			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.ResizableVmUpsizeBeforeIpprPreemptionEnabled = false
+			},
+			wantRestart: false,
+		},
+		{
 			testName: "CapacityBuffersMetricsEndpointEnabled_defaults_to_enabled_when_no_experiment_is_defined",
 			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
 				opts.CapacityBuffersMetricsEndpointEnabled = true
