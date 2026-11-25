@@ -102,6 +102,7 @@ import (
 	lookaheadbuffer_strategy "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	ekvms_recommender "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/nodesizerecommender"
 	ekvms_operationtracker "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/operationtracker"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/preemption"
 	ekvms_processor "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/processor"
 	ekvms_providers "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/providers"
 	ekvms_size "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
@@ -685,9 +686,12 @@ func (b *Builder) setUpProcessors(
 			EmptyClusterEligibility: emptyClusterEligibility,
 		})
 
+		preemptionReconciler := preemption.NewReconciler(kubeClient, informerFactory, provider, optionsTracker)
+
 		go resizableVmBackoffManager.Run(context)
 		go resizableVmManager.Run(context)
 		go resizableVmAutoprovisioningProvider.Run(context)
+		go preemptionReconciler.Run(context)
 	}
 
 	if options.ScaleDownDelayTypeLocal {
