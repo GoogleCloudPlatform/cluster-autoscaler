@@ -38,6 +38,9 @@ const (
 	GracefulDegradationFeatureName = "graceful_degradation_enabled"
 	// BalloonPodIpprResizeFeatureName is the name of the BalloonPodIpprResize feature.
 	BalloonPodIpprResizeFeatureName = "balloon_pod_ippr_resize"
+	// ResizableVmUpsizeBeforeIpprPreemptionFeatureName is the name of the
+	// ResizableVmUpsizeBeforeIpprPreemption feature.
+	ResizableVmUpsizeBeforeIpprPreemptionFeatureName = "resizable_vm_upsize_before_ippr_preemption"
 	// FilterMigsByClusterNameFeatureName is the name of the mig filter by cluster name feature.
 	FilterMigsByClusterNameFeatureName = "filter_migs_by_cluster_name"
 	// HighThroughputScaledownFeatureName is the name of the HighThroughputScaledown feature.

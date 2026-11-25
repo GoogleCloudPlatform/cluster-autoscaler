@@ -79,6 +79,7 @@ var allTrackedFields = []trackedField{
 	defaultReservedResourcesV2EnabledField,
 	provisioningErrorDetailsEnabledField,
 	balloonPodIpprResizeEnabledField,
+	resizableVmUpsizeBeforeIpprPreemptionEnabledField,
 	ekvmsIncrementStepField,
 	specificTypeReservationMatchEnabledField,
 	specificTypeReservationWithoutMatchEnabledField,

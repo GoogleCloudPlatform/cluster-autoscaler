@@ -79,6 +79,18 @@ func TestUpdateFeatureEnabled(t *testing.T) {
 			enabled:     false,
 			expected:    0,
 		},
+		{
+			name:        "Resizable VM Upsize Before IPPR Preemption Enabled",
+			featureName: ResizableVmUpsizeBeforeIpprPreemptionFeatureName,
+			enabled:     true,
+			expected:    1,
+		},
+		{
+			name:        "Resizable VM Upsize Before IPPR Preemption Disabled",
+			featureName: ResizableVmUpsizeBeforeIpprPreemptionFeatureName,
+			enabled:     false,
+			expected:    0,
+		},
 	}
 
 	for _, tc := range testCases {

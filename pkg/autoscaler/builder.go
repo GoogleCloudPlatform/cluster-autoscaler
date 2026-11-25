@@ -1341,6 +1341,7 @@ func recordFeaturesEnablementMetrics(options internalopts.AutoscalingOptions) {
 	logAndRecordFeatureMetric(internalmetrics.IncreasedNapMaxNodesFeatureName, "IncreasedNapMaxNodes", options.NapMaxNodes > optstracking.DecreasedNapMaxNodesCount)
 	logAndRecordFeatureMetric(internalmetrics.GracefulDegradationFeatureName, "Graceful Degradation", options.GracefulDegradationEnabled)
 	logAndRecordFeatureMetric(internalmetrics.BalloonPodIpprResizeFeatureName, "BalloonPodIpprResize", options.BalloonPodIpprResizeEnabled)
+	logAndRecordFeatureMetric(internalmetrics.ResizableVmUpsizeBeforeIpprPreemptionFeatureName, "ResizableVmUpsizeBeforeIpprPreemption", options.ResizableVmUpsizeBeforeIpprPreemptionEnabled)
 	logAndRecordFeatureMetric(internalmetrics.FilterMigsByClusterNameFeatureName, "Filter migs by cluster name", options.FilterMigsByClusterNameEnabled)
 	logAndRecordFeatureMetric(
 		internalmetrics.HighThroughputScaledownFeatureName,
