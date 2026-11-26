@@ -51,6 +51,9 @@ type readinessWatcher struct {
 	timeout      time.Duration
 	pollInterval time.Duration
 	logPrefix    string
+	// onDone is called once for each watched node that is done, i.e. seen ready
+	// or deleted. Nodes given up on don't call it: they end up in notReady.
+	onDone func(nodeName string)
 
 	// mu guards the fields below, which the polling goroutine and the goroutine
 	// handing over nodes both touch.
@@ -67,15 +70,19 @@ type readinessWatcher struct {
 	stopCause error
 }
 
-func newReadinessWatcher(nodeLister NodeLister, maxNodes int, logPrefix string) *readinessWatcher {
+func newReadinessWatcher(nodeLister NodeLister, maxNodes int, logPrefix string, onDone func(nodeName string)) *readinessWatcher {
 	if logPrefix != "" {
 		logPrefix += " "
 	}
 	logPrefix += nodeReadinessPrefix
+	if onDone == nil {
+		onDone = func(string) {}
+	}
 	return &readinessWatcher{
 		nodeLister:   nodeLister,
 		timeout:      nodeReadinessTimeout,
 		pollInterval: nodeReadinessPollInterval,
+		onDone:       onDone,
 		waitingSince: make(map[string]time.Time, maxNodes),
 		notReady:     make(map[string]error),
 		logPrefix:    logPrefix,
@@ -89,6 +96,7 @@ func (w *readinessWatcher) watch(nodeName string) {
 		// The node was already back by the time it was handed over, so it never
 		// waited at all.
 		observeReadinessWait(status, 0)
+		w.onDone(nodeName)
 		return
 	}
 	w.mu.Lock()
@@ -115,11 +123,22 @@ func (w *readinessWatcher) keepOnly(consumed set.Set[string]) {
 
 // poll looks up every watched node, letting go of the ones that are back and
 // giving up on the ones that have run out of time, and reports how many are
-// left.
+// left. onDone is called for the nodes that are back, outside the lock, so a
+// callback that blocks or calls back into the watcher can't stall or deadlock
+// it.
 //
 // The lookups are made under the lock. They read an informer cache, so lookups
 // are fast.
 func (w *readinessWatcher) poll(now time.Time) (left int) {
+	back, left := w.sweep(now)
+	for _, nodeName := range back {
+		w.onDone(nodeName)
+	}
+	return left
+}
+
+// sweep does the work of poll under mu, and returns the nodes that are back.
+func (w *readinessWatcher) sweep(now time.Time) (back []string, left int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for nodeName, startedAt := range w.waitingSince {
@@ -127,12 +146,13 @@ func (w *readinessWatcher) poll(now time.Time) (left int) {
 		switch {
 		case done:
 			w.stopWaiting(nodeName, startedAt, now, status)
+			back = append(back, nodeName)
 		case !now.Before(startedAt.Add(w.timeout)):
 			w.notReady[nodeName] = w.notReadyError(nodeName, context.DeadlineExceeded)
 			w.stopWaiting(nodeName, startedAt, now, readinessTimedOut)
 		}
 	}
-	return len(w.waitingSince)
+	return back, len(w.waitingSince)
 }
 
 // giveUp gives up on every node still being waited for and on any node handed

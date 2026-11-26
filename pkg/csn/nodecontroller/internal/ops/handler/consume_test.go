@@ -335,6 +335,7 @@ func TestConsumeHandler_ReportsResumptionErrors(t *testing.T) {
 
 func TestConsumeHandler_WaitsForResumedNodesToBecomeReady(t *testing.T) {
 	suspendedNode := test.CreateNode("suspended-node", test.StateOpt(csn.NodeStateSuspended))
+	otherSuspendedNode := test.CreateNode("other-suspended-node", test.StateOpt(csn.NodeStateSuspended))
 	runningNode := test.CreateNode("running-node", test.StateOpt(csn.NodeStateChilling))
 
 	tests := []struct {
@@ -367,6 +368,11 @@ func TestConsumeHandler_WaitsForResumedNodesToBecomeReady(t *testing.T) {
 		// which reads the same as a wait of no time at all, as both add nothing to
 		// the sum the status holds.
 		expectedObservedWait map[string]time.Duration
+		// expectedStreamedAfter is when each successful node is streamed, on the
+		// same fake clock. A node streamed before expectedWait wasn't held back by
+		// the rest of the batch. Only checked when set: with a single node, it
+		// always matches expectedWait.
+		expectedStreamedAfter map[string]time.Duration
 		// expectedErr is looked for in the error of every failed node.
 		expectedErr string
 	}{
@@ -489,7 +495,58 @@ func TestConsumeHandler_WaitsForResumedNodesToBecomeReady(t *testing.T) {
 			expectedObservedWait: map[string]time.Duration{
 				readinessTimedOut: nodeReadinessTimeout,
 			},
-			expectedErr: "gave up waiting for node",
+			expectedStreamedAfter: map[string]time.Duration{runningNode.Name: 0},
+			expectedErr:           "gave up waiting for node",
+		},
+		{
+			// Two resumed nodes: the one that is already ready is streamed right away,
+			// without waiting for its peer to time out.
+			name:  "streams_the_resumed_node_that_is_back_without_waiting_for_its_peer",
+			nodes: []*v1.Node{suspendedNode, otherSuspendedNode},
+			nodeLister: &test.MockNodeLister{
+				GetFunc: func(nodeName string) (*v1.Node, error) {
+					return test.CreateNode(nodeName, test.ReadyOpt(nodeName == suspendedNode.Name)), nil
+				},
+			},
+			expectedSuccess:  []string{suspendedNode.Name},
+			expectedFailed:   []string{otherSuspendedNode.Name},
+			expectedPatched:  []string{suspendedNode.Name, otherSuspendedNode.Name},
+			expectedLookedUp: []string{suspendedNode.Name, otherSuspendedNode.Name},
+			expectedWait:     nodeReadinessTimeout,
+			expectedObservedWait: map[string]time.Duration{
+				readinessTimedOut: nodeReadinessTimeout,
+			},
+			expectedStreamedAfter: map[string]time.Duration{suspendedNode.Name: 0},
+			expectedErr:           "gave up waiting for node",
+		},
+		{
+			// Two resumed nodes: the one that turns ready on a later poll is streamed
+			// then, while its peer is still not ready.
+			name:  "streams_the_resumed_node_that_turns_ready_later_without_waiting_for_its_peer",
+			nodes: []*v1.Node{suspendedNode, otherSuspendedNode},
+			nodeLister: func() *test.MockNodeLister {
+				lookups := 0
+				return &test.MockNodeLister{
+					GetFunc: func(nodeName string) (*v1.Node, error) {
+						if nodeName != suspendedNode.Name {
+							return test.CreateNode(nodeName, test.ReadyOpt(false)), nil
+						}
+						lookups++
+						return test.CreateNode(nodeName, test.ReadyOpt(lookups > 2)), nil
+					},
+				}
+			}(),
+			expectedSuccess:  []string{suspendedNode.Name},
+			expectedFailed:   []string{otherSuspendedNode.Name},
+			expectedPatched:  []string{suspendedNode.Name, otherSuspendedNode.Name},
+			expectedLookedUp: []string{suspendedNode.Name, otherSuspendedNode.Name},
+			expectedWait:     nodeReadinessTimeout,
+			expectedObservedWait: map[string]time.Duration{
+				readinessReady:    nodeReadinessPollInterval,
+				readinessTimedOut: nodeReadinessTimeout,
+			},
+			expectedStreamedAfter: map[string]time.Duration{suspendedNode.Name: nodeReadinessPollInterval},
+			expectedErr:           "gave up waiting for node",
 		},
 	}
 
@@ -503,7 +560,7 @@ func TestConsumeHandler_WaitsForResumedNodesToBecomeReady(t *testing.T) {
 				deltas := readinessWaitDeltas(t, tc.expectedObservedWait)
 
 				start := time.Now()
-				res, err := collectResult(t, h.Handle, op)
+				res, streamedAfter, err := collectTimedResult(t, h.Handle, op)
 				waited := time.Since(start)
 
 				assert.NoError(t, err)
@@ -516,6 +573,9 @@ func TestConsumeHandler_WaitsForResumedNodesToBecomeReady(t *testing.T) {
 				// Nothing but the wait for readiness takes time here, so the fake clock
 				// says how much of the wait actually happened.
 				assert.Equal(t, tc.expectedWait, waited, "unexpected time spent waiting for readiness")
+				if tc.expectedStreamedAfter != nil {
+					assert.Equal(t, tc.expectedStreamedAfter, streamedAfter, "unexpected stream times")
+				}
 				for status, d := range deltas {
 					assert.NoError(t, d.Verify(t), "unexpected wait recorded for status %q", status)
 				}
@@ -525,6 +585,137 @@ func TestConsumeHandler_WaitsForResumedNodesToBecomeReady(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestReadinessWatcher_CallsOnDoneOnceTheNodeIsBack checks that onDone is
+// called exactly once for a watched node that comes back, whenever it does, and
+// never once the watcher has given up on it.
+func TestReadinessWatcher_CallsOnDoneOnceTheNodeIsBack(t *testing.T) {
+	const nodeName = "suspended-node"
+
+	// Each step is one thing that happens to the node, in order. The node starts
+	// out not ready.
+	type step int
+	const (
+		becomeReady      step = iota // the node turns ready
+		watch                        // the handler starts watching it
+		poll                         // the watcher polls, before the timeout
+		pollAfterTimeout             // the watcher polls, once the timeout is up
+	)
+
+	tests := []struct {
+		name      string
+		steps     []step
+		wantReady bool
+	}{
+		{name: "back_by_the_time_it_is_watched", steps: []step{becomeReady, watch, poll}, wantReady: true},
+		{name: "back_after_it_is_watched", steps: []step{watch, becomeReady, poll, poll}, wantReady: true},
+		{name: "not_back_yet", steps: []step{watch, poll}, wantReady: false},
+		{name: "back_after_timing_out", steps: []step{watch, pollAfterTimeout, becomeReady, poll}, wantReady: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// The fake clock keeps the waits recorded in the shared readiness metric
+			// exact, so they don't skew other tests' comparisons.
+			synctest.Test(t, func(t *testing.T) {
+				ready := false
+				lister := &test.MockNodeLister{GetFunc: func(name string) (*v1.Node, error) {
+					return test.CreateNode(name, test.ReadyOpt(ready)), nil
+				}}
+				var readied []string
+				w := newReadinessWatcher(lister, 1, consumeHandlerLogPrefix, func(name string) {
+					readied = append(readied, name)
+				})
+
+				for _, s := range tc.steps {
+					switch s {
+					case becomeReady:
+						ready = true
+					case watch:
+						w.watch(nodeName)
+					case poll:
+						w.poll(time.Now())
+					case pollAfterTimeout:
+						w.poll(time.Now().Add(w.timeout))
+					}
+				}
+
+				var want []string
+				if tc.wantReady {
+					want = []string{nodeName}
+				}
+				assert.Equal(t, want, readied, "onDone should be called exactly once, or not at all")
+			})
+		})
+	}
+}
+
+// TestConsumeHandler_StopsCleanlyWhenCallerBreaks checks that stopping
+// iteration early cancels the batch, rather than waiting out the slow instance
+// and then its readiness timeout.
+func TestConsumeHandler_StopsCleanlyWhenCallerBreaks(t *testing.T) {
+	// slowInstanceDelay is roughly how long a GCE guest timeout stalls an instance.
+	const slowInstanceDelay = 227 * time.Second
+	runningNode := test.CreateNode("running-node", test.StateOpt(csn.NodeStateChilling))
+	suspendedNode := test.CreateNode("suspended-node", test.StateOpt(csn.NodeStateSuspended))
+
+	synctest.Test(t, func(t *testing.T) {
+		sm, cp, op := consumeOperation(runningNode, suspendedNode)
+		slowInstance := make(chan struct{})
+		// The instance does come up, so a handler that went on after the caller
+		// broke would wait out its readiness and fail the check below, not hang.
+		time.AfterFunc(slowInstanceDelay, func() { close(slowInstance) })
+		cp.PollUntilHeldBack = map[string]<-chan struct{}{suspendedNode.Name: slowInstance}
+		h := NewConsumeHandler(sm, cp, &test.MockK8sClient{}, neverReadyLister(), &mockCSNCompositeBackoff{}, readinessWaitExperiment(true))
+
+		start := time.Now()
+		outcomes, err := h.Handle(t.Context(), op)
+		assert.NoError(t, err)
+
+		var got []string
+		for nodeName, nodeErr := range outcomes {
+			assert.NoError(t, nodeErr)
+			got = append(got, nodeName)
+			break
+		}
+
+		assert.Equal(t, []string{runningNode.Name}, got)
+		assert.Zero(t, time.Since(start), "breaking out should cancel instead of waiting out the batch")
+	})
+}
+
+// TestConsumeHandler_CancelsDuringReadinessWait checks that cancelling ctx
+// while waiting for a resumed node to become ready keeps already-consumed peers
+// succeeded and fails the unready node with context.Canceled.
+func TestConsumeHandler_CancelsDuringReadinessWait(t *testing.T) {
+	runningNode := test.CreateNode("running-node", test.StateOpt(csn.NodeStateChilling))
+	suspendedNode := test.CreateNode("suspended-node", test.StateOpt(csn.NodeStateSuspended))
+
+	synctest.Test(t, func(t *testing.T) {
+		sm, cp, op := consumeOperation(runningNode, suspendedNode)
+		h := NewConsumeHandler(sm, cp, &test.MockK8sClient{}, neverReadyLister(), &mockCSNCompositeBackoff{}, readinessWaitExperiment(true))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		outcomes, err := h.Handle(ctx, op)
+		assert.NoError(t, err)
+
+		got := make(map[string]error)
+		for nodeName, nodeErr := range outcomes {
+			got[nodeName] = nodeErr
+			// runningNode is streamed first, as it needs no readiness wait. Waiting
+			// lets suspendedNode's instance come up and its readiness wait start, so
+			// the cancel interrupts that wait rather than the poll for the instance.
+			synctest.Wait()
+			cancel()
+		}
+
+		assert.Contains(t, got, runningNode.Name)
+		assert.NoError(t, got[runningNode.Name])
+		assert.ErrorIs(t, got[suspendedNode.Name], context.Canceled)
+		assert.ErrorContains(t, got[suspendedNode.Name], "gave up waiting for node", "the cancel should interrupt the readiness wait, not the poll for the instance")
+	})
 }
 
 // TestReadinessWatcher_KeepsEarlierError covers the precedence between the two
@@ -540,17 +731,16 @@ func TestReadinessWatcher_KeepsEarlierError(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		h := NewConsumeHandler(&statetest.MockStateManager{}, &test.MockCloudProvider{}, &test.MockK8sClient{}, neverReadyLister(), &mockCSNCompositeBackoff{}, readinessWaitExperiment(true))
-		watchReadiness, waitForReadiness := h.startReadinessWatcher(t.Context(), 1)
+		watchReadiness, waitForReadiness := h.startReadinessWatcher(t.Context(), 1, nil)
 		watchReadiness(nodeName)
 
-		result := ops.NewResult()
 		patchErr := errors.New("patch error")
-		result.Errs[nodeName] = patchErr
+		errs := map[string]error{nodeName: patchErr}
 		// The watch runs the node out of time, which the bubble clock sees to as
 		// soon as there is nothing else left to do.
-		waitForReadiness(&result, set.New(nodeName))
+		waitForReadiness(errs, set.New(nodeName))
 
-		assert.Equal(t, patchErr, result.Errs[nodeName])
+		assert.Equal(t, patchErr, errs[nodeName])
 	})
 }
 
@@ -565,22 +755,18 @@ func TestReadinessWatcher_GivesUpWhenTheContextIsCancelled(t *testing.T) {
 		deltas := readinessWaitDeltas(t, map[string]time.Duration{readinessAborted: waitedBeforeCancelling})
 
 		ctx, cancel := context.WithCancel(t.Context())
-		watchReadiness, waitForReadiness := h.startReadinessWatcher(ctx, 1)
+		watchReadiness, waitForReadiness := h.startReadinessWatcher(ctx, 1, nil)
 		watchReadiness(nodeName)
 		// Letting some of the wait happen first is what makes the recorded wait a
 		// length worth checking rather than no time at all.
 		time.Sleep(waitedBeforeCancelling)
 		cancel()
 
-		result := ops.NewResult()
-		// The patch went out, so the node was on its way to being reported as
-		// consumed until the wait was cut short.
-		result.Success.Insert(nodeName)
-		waitForReadiness(&result, set.New(nodeName))
+		errs := make(map[string]error)
+		waitForReadiness(errs, set.New(nodeName))
 
-		assert.Empty(t, result.Success.UnsortedList(), "a node that was never seen ready is not consumed")
-		assert.ErrorIs(t, result.Errs[nodeName], context.Canceled)
-		assert.ErrorContains(t, result.Errs[nodeName], "gave up waiting for node")
+		assert.ErrorIs(t, errs[nodeName], context.Canceled, "a node that was never seen ready is not consumed")
+		assert.ErrorContains(t, errs[nodeName], "gave up waiting for node")
 		for status, d := range deltas {
 			assert.NoError(t, d.Verify(t), "unexpected wait recorded for status %q", status)
 		}
@@ -595,20 +781,22 @@ func TestReadinessWatcher_GivesUpOnNodeWatchedAfterContextIsCancelled(t *testing
 		deltas := readinessWaitDeltas(t, map[string]time.Duration{readinessAborted: 0})
 
 		ctx, cancel := context.WithCancel(t.Context())
-		watchReadiness, waitForReadiness := h.startReadinessWatcher(ctx, 1)
+		var readied []string
+		watchReadiness, waitForReadiness := h.startReadinessWatcher(ctx, 1, func(name string) {
+			readied = append(readied, name)
+		})
 		cancel()
 		// Wait for the watcher goroutine to observe ctx.Done, give up, and
 		// exit before the node is handed over.
 		synctest.Wait()
 		watchReadiness(nodeName)
 
-		result := ops.NewResult()
-		result.Success.Insert(nodeName)
-		waitForReadiness(&result, set.New(nodeName))
+		errs := make(map[string]error)
+		waitForReadiness(errs, set.New(nodeName))
 
-		assert.Empty(t, result.Success.UnsortedList(), "a node handed over after the watcher gave up is not consumed")
-		assert.ErrorIs(t, result.Errs[nodeName], context.Canceled)
-		assert.ErrorContains(t, result.Errs[nodeName], "gave up waiting for node")
+		assert.Empty(t, readied, "a node handed over after the watcher gave up is never seen ready")
+		assert.ErrorIs(t, errs[nodeName], context.Canceled, "a node handed over after the watcher gave up is not consumed")
+		assert.ErrorContains(t, errs[nodeName], "gave up waiting for node")
 		for status, d := range deltas {
 			assert.NoError(t, d.Verify(t), "unexpected wait recorded for status %q", status)
 		}
@@ -635,7 +823,7 @@ func TestReadinessWatcher_LogPrefix(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newReadinessWatcher(&test.MockNodeLister{}, 1, tc.logPrefix)
+			w := newReadinessWatcher(&test.MockNodeLister{}, 1, tc.logPrefix, nil)
 			assert.Equal(t, tc.expectedPrefix, w.logPrefix)
 		})
 	}
