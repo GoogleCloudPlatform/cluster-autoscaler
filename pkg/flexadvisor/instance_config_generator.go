@@ -197,18 +197,24 @@ func (g *instanceConfigGenerator) validateGeneratedConfigsForRule(flexibilitySco
 	}
 }
 
-func (g *instanceConfigGenerator) getMaxInstanceConfigs() int {
-	maxConfigs := g.maxInstanceConfigs
-	if g.optionsTracker != nil && g.optionsTracker.ExperimentsManager() != nil {
-		maxConfigs = g.optionsTracker.ExperimentsManager().EvaluateIntFlagOrFailsafe(
-			experiments.FlexAdvisorMaxInstanceConfigsFlag,
-			g.maxInstanceConfigs,
-		)
-	}
-	if maxConfigs <= 0 {
+func (g *instanceConfigGenerator) getMaxInstanceConfigs(flexibilityScopeKey string) int {
+	experimentsManager := g.experimentsManager()
+	if experimentsManager == nil {
 		return g.maxInstanceConfigs
 	}
-	return maxConfigs
+	limit := positiveIntFlagOr(experimentsManager, experiments.FlexAdvisorMaxInstanceConfigsFlag, g.maxInstanceConfigs)
+	if g.isPayPerPodPodFamilyScope(flexibilityScopeKey) {
+		limit = positiveIntFlagOr(experimentsManager, experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag, limit)
+	}
+	return limit
+}
+
+func positiveIntFlagOr(experimentsManager experiments.Manager, flagName string, fallback int) int {
+	value := experimentsManager.EvaluateIntFlagOrFailsafe(flagName, fallback)
+	if value <= 0 {
+		return fallback
+	}
+	return value
 }
 
 // capGeneratedInstanceConfigs returns input array limited to maxInstanceConfigs elements and cappedKeysMap (map indicating for each generated key whether it was capped from final array)
@@ -228,7 +234,7 @@ func (g *instanceConfigGenerator) capGeneratedInstanceConfigs(allInstanceConfigs
 
 	finalInstanceConfigs := make(map[string]*api.InstanceConfig)
 
-	maxConfigs := g.getMaxInstanceConfigs()
+	maxConfigs := g.getMaxInstanceConfigs(flexibilityScopeKey)
 	n := min(len(instanceConfigSlice), maxConfigs)
 	for i := 0; i < n; i += 1 {
 		finalInstanceConfigs[instanceConfigSlice[i].Signature()] = instanceConfigSlice[i]

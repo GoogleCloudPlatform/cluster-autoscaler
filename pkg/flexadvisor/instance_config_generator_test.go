@@ -1914,6 +1914,289 @@ func TestCapGeneratedInstanceConfigs_Experiment(t *testing.T) {
 	}
 }
 
+func TestCapGeneratedInstanceConfigs_PayPerPodMaxInstanceConfigs(t *testing.T) {
+	allConfigs := newStandardInstanceConfigs(300)
+
+	testCases := []struct {
+		name                string
+		flexibilityScopeKey string
+		autopilotEnabled    bool
+		payPerPodEnabled    bool
+		stringFlags         map[string]string
+		wantConfigCount     int
+	}{
+		{
+			name:                "pay_per_pod_scope_uses_scoped_flag_above_default",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "250",
+			},
+			wantConfigCount: 250,
+		},
+		{
+			name:                "pay_per_pod_scope_uses_scoped_flag_over_base_flag",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag:          "120",
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "260",
+			},
+			wantConfigCount: 260,
+		},
+		{
+			name:                "pay_per_pod_scope_uses_smaller_positive_scoped_flag",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag:          "250",
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "150",
+			},
+			wantConfigCount: 150,
+		},
+		{
+			name:                "pay_per_pod_scope_unset_falls_back_to_base_flag",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag: "180",
+			},
+			wantConfigCount: 180,
+		},
+		{
+			name:                "pay_per_pod_scope_unset_and_base_unset_uses_default_200",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			wantConfigCount:     defaultMaxInstanceConfigs,
+		},
+		{
+			name:                "pay_per_pod_scope_zero_falls_back_to_base_flag",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag:          "175",
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "0",
+			},
+			wantConfigCount: 175,
+		},
+		{
+			name:                "pay_per_pod_scope_negative_falls_back_to_default_200_when_base_invalid",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag:          "-10",
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "-1",
+			},
+			wantConfigCount: defaultMaxInstanceConfigs,
+		},
+		{
+			name:                "pay_per_pod_scope_non_numeric_falls_back_to_base_flag",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag:          "160",
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "not-a-number",
+			},
+			wantConfigCount: 160,
+		},
+		{
+			name:                "regular_ccc_on_autopilot_ignores_pay_per_pod_flag",
+			flexibilityScopeKey: "custom-ccc",
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "280",
+			},
+			wantConfigCount: defaultMaxInstanceConfigs,
+		},
+		{
+			name:                "user_general_purpose_ccc_on_autopilot_ignores_pay_per_pod_flag",
+			flexibilityScopeKey: rules.GeneralPurposePodFamily,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag:          "140",
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "280",
+			},
+			wantConfigCount: 140,
+		},
+		{
+			name:                "pcc_on_autopilot_ignores_pay_per_pod_flag",
+			flexibilityScopeKey: "Balanced",
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorMaxInstanceConfigsFlag:          "130",
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "280",
+			},
+			wantConfigCount: 130,
+		},
+		{
+			name:                "standard_cluster_ignores_pay_per_pod_flag",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    false,
+			payPerPodEnabled:    true,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "280",
+			},
+			wantConfigCount: defaultMaxInstanceConfigs,
+		},
+		{
+			name:                "pay_per_pod_experiment_disabled_ignores_pay_per_pod_flag",
+			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    false,
+			stringFlags: map[string]string{
+				experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "280",
+			},
+			wantConfigCount: defaultMaxInstanceConfigs,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newMockInstanceConfigCloudProvider(
+				[]string{"us-west1-a"},
+				nil,
+				machinetypes.E2,
+				true,
+				nil,
+				withAutopilotEnabled(tc.autopilotEnabled),
+			)
+			boolFlags := map[string]bool{
+				experiments.PayPerPodFleetEfficiencyEnabledFlag: true,
+			}
+			if tc.payPerPodEnabled {
+				boolFlags[experiments.PayPerPodFleetEfficiencyMinCAVersionFlag] = true
+			}
+			manager := experiments.NewMockManagerWithOptions(version.Version{}, boolFlags, tc.stringFlags)
+			optionsTracker := optstracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, manager)
+			generator := NewInstanceConfigGenerator(t.Context(), nil, provider, optionsTracker)
+
+			gotConfigs, _ := generator.capGeneratedInstanceConfigs(allConfigs, tc.flexibilityScopeKey)
+			if len(gotConfigs) != tc.wantConfigCount {
+				t.Errorf("capGeneratedInstanceConfigs(%q) len = %d, want %d", tc.flexibilityScopeKey, len(gotConfigs), tc.wantConfigCount)
+			}
+		})
+	}
+}
+
+func TestCapGeneratedInstanceConfigs_NilGuards(t *testing.T) {
+	allConfigs := newStandardInstanceConfigs(300)
+	autopilotProvider := newMockInstanceConfigCloudProvider(
+		[]string{"us-west1-a"},
+		nil,
+		machinetypes.E2,
+		true,
+		nil,
+		withAutopilotEnabled(true),
+	)
+
+	testCases := []struct {
+		name            string
+		optionsTracker  *optstracking.OptionsTracker
+		wantConfigCount int
+	}{
+		{
+			name:            "nil_options_tracker_uses_default_limit",
+			optionsTracker:  nil,
+			wantConfigCount: defaultMaxInstanceConfigs,
+		},
+		{
+			name:            "nil_experiments_manager_uses_default_limit",
+			optionsTracker:  &optstracking.OptionsTracker{},
+			wantConfigCount: defaultMaxInstanceConfigs,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			generator := NewInstanceConfigGenerator(t.Context(), nil, autopilotProvider, tc.optionsTracker)
+			gotConfigs, _ := generator.capGeneratedInstanceConfigs(allConfigs, ccc.AutopilotPodFamilyCrdName)
+			if len(gotConfigs) != tc.wantConfigCount {
+				t.Errorf("capGeneratedInstanceConfigs(%q) len = %d, want %d", ccc.AutopilotPodFamilyCrdName, len(gotConfigs), tc.wantConfigCount)
+			}
+		})
+	}
+}
+
+func newStandardInstanceConfigs(count int) map[string]*api.InstanceConfig {
+	configs := make(map[string]*api.InstanceConfig, count)
+	for i := range count {
+		cfg := api.NewInstanceConfig(fmt.Sprintf("n2-standard-%d", i+1), "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration)
+		configs[cfg.Signature()] = cfg
+	}
+	return configs
+}
+
+func TestGenerateInstanceConfigs_PayPerPodExtendedFallbacksWithin800Cap(t *testing.T) {
+	provider := newMockInstanceConfigCloudProvider(
+		[]string{"us-west1-a"},
+		nil,
+		machinetypes.E2,
+		true,
+		nil,
+		withAutopilotEnabled(true),
+		withExtendedFallbacksEnabled(true),
+	)
+	optionsTracker := optstracking.TestOptionsTracker(
+		options.AutoscalingOptions{},
+		gkeclient.Cluster{},
+		experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{
+			experiments.PayPerPodFleetEfficiencyEnabledFlag:      true,
+			experiments.PayPerPodFleetEfficiencyMinCAVersionFlag: true,
+		}, map[string]string{
+			experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag: "800",
+		}),
+	)
+	generator := NewInstanceConfigGenerator(t.Context(), lister.NewMockCrdLister(nil), provider, optionsTracker)
+
+	artifacts, genErrs := generator.generateInstanceConfigs(ccc.AutopilotPodFamilyCrdName)
+	if len(genErrs) > 0 {
+		t.Fatalf("generateInstanceConfigs(%q) unexpected errors: %v", ccc.AutopilotPodFamilyCrdName, genErrs)
+	}
+	if len(artifacts.Configs) <= defaultMaxInstanceConfigs || len(artifacts.Configs) > 800 {
+		t.Errorf("len(generateInstanceConfigs(%q).Configs) = %d, want in (%d, 800]", ccc.AutopilotPodFamilyCrdName, len(artifacts.Configs), defaultMaxInstanceConfigs)
+	}
+	cappedCount := 0
+	for _, isCapped := range artifacts.CappedKeysMap {
+		if isCapped {
+			cappedCount++
+		}
+	}
+	if cappedCount != 0 {
+		t.Errorf("generateInstanceConfigs(%q) capped keys = %d, want 0", ccc.AutopilotPodFamilyCrdName, cappedCount)
+	}
+
+	type rankMode struct {
+		rank int
+		mode instanceavailability.ProvisioningMode
+	}
+	seenRankModes := make(map[rankMode]bool)
+	for _, cfg := range artifacts.Configs {
+		seenRankModes[rankMode{rank: cfg.Rank(), mode: cfg.ProvisioningMode()}] = true
+	}
+	wantRankModes := []rankMode{
+		{rank: 1, mode: instanceavailability.Standard},
+		{rank: 2, mode: instanceavailability.Spot},
+		{rank: 3, mode: instanceavailability.Standard},
+		{rank: 4, mode: instanceavailability.Spot},
+	}
+	for _, want := range wantRankModes {
+		if !seenRankModes[want] {
+			t.Errorf("generateInstanceConfigs(%q) missing rank=%d mode=%s", ccc.AutopilotPodFamilyCrdName, want.rank, want.mode)
+		}
+	}
+}
+
 func TestGenerationValidation_Metrics(t *testing.T) {
 	registerOnce.Do(metrics.RegisterAll)
 
