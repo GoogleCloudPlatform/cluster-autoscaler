@@ -27,6 +27,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	labelUtils "sigs.k8s.io/cluster-autoscaler/pkg/utils/labels"
 )
@@ -109,8 +110,10 @@ func BuildNodeFromTemplate(
 	if nodeName != "" {
 		node.Labels[apiv1.LabelHostname] = nodeName
 	}
-	if migRef.Name != "" {
-		node.Labels["cloud.google.com/gke-nodepool"] = migRef.Name
+	// kube-env labels the node with its node pool. The MIG name is the fallback
+	// for templates without kube-env labels.
+	if _, ok := node.Labels[gkelabels.GkeNodePoolLabel]; !ok && migRef.Name != "" {
+		node.Labels[gkelabels.GkeNodePoolLabel] = migRef.Name
 	}
 	if mfName, err := gce.GetMachineFamily(mt.Name); err == nil {
 		node.Labels[gkelabels.MachineFamilyLabel] = mfName
@@ -138,7 +141,7 @@ func BuildNodeFromTemplate(
 		node.CreationTimestamp = metav1.NewTime(time.Now())
 	}
 
-	// TPU capacity and taints for non-nvidia accelerators
+	// TPU capacity, label and taints for non-nvidia accelerators
 	for _, acc := range mt.Accelerators {
 		if !strings.HasPrefix(acc.GuestAcceleratorType, "nvidia") {
 			tpuResourceName := apiv1.ResourceName("google.com/tpu")
@@ -147,7 +150,12 @@ func BuildNodeFromTemplate(
 				node.Status.Capacity = apiv1.ResourceList{}
 			}
 			node.Status.Capacity[tpuResourceName] = tpuQuantity
-			node.Labels[gkelabels.TPULabel] = acc.GuestAcceleratorType
+			// kube-env carries the GKE TPU type (tpu-v6e-slice); keep it. Without
+			// kube-env, derive it from the machine family instead of using the
+			// GCE accelerator name (ct6e).
+			if _, ok := node.Labels[gkelabels.TPULabel]; !ok {
+				node.Labels[gkelabels.TPULabel] = tpuTypeLabel(mt.Name, acc.GuestAcceleratorType)
+			}
 			node.Spec.Taints = append(node.Spec.Taints, apiv1.Taint{
 				Key:    "google.com/tpu",
 				Value:  "present",
@@ -161,4 +169,25 @@ func BuildNodeFromTemplate(
 	}
 
 	return node, nil
+}
+
+// tpuTypes maps machine families to GKE TPU types. It needs no source: the
+// mapping is the hard-coded one.
+var tpuTypes = machinetypes.NewMachineConfigProvider(nil)
+
+// tpuTypeLabel returns the value of the gke-tpu-accelerator label for a TPU
+// machine type: the GKE TPU type of its machine family (for example
+// tpu-v6e-slice for ct6e-standard-4t). GCE names the bundled accelerators of a
+// TPU machine type after the machine family (ct6e), which GKE never uses as a
+// label value. acceleratorType is the fallback for an unknown machine family.
+func tpuTypeLabel(machineType, acceleratorType string) string {
+	mf, err := gce.GetMachineFamily(machineType)
+	if err != nil {
+		return acceleratorType
+	}
+	tpuType, err := tpuTypes.TpuTypeForMachineFamily(mf)
+	if err != nil {
+		return acceleratorType
+	}
+	return tpuType
 }
