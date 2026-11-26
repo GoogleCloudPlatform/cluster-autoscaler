@@ -1426,7 +1426,7 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 			boolExperimentValues: enabledPayPerPodExps,
 			options:              []expander.Option{optAutopilotDefault},
 			setupMock: func(m *instanceavailability.MockProvider) {
-				setupMockSnapshotForScope(m, crdRules.GeneralPurposePodFamily, "e2-standard-4", map[string]float64{"us-central1-a": 0.9})
+				setupMockSnapshotForScope(m, ccc.AutopilotPodFamilyCrdName, "e2-standard-4", map[string]float64{"us-central1-a": 0.9})
 			},
 			expectedRequestedStrategy: cccv1.AllocationStrategyFleetEfficiency,
 			expectedReason:            metrics.AllocationStrategyFallbackNone,
@@ -2244,8 +2244,10 @@ func TestFleetEfficiencyFilter_PayPerPodWorkloads(t *testing.T) {
 			},
 		},
 	}
-	// generalPurposeCccPod selects a Custom ComputeClass that shares its name with the virtual CRD
-	// of unlabelled x86 Autopilot pods, so the two resolve to the same CRD name from different sources.
+	// generalPurposeCccPod selects a user Custom ComputeClass named "general-purpose",
+	// while unlabelled x86 Autopilot pods resolve to the synthetic
+	// "autopilot-fake-ccc-general-purpose" CRD, so mixing the two across options resolves to
+	// different CRDs and is ambiguous.
 	generalPurposeCccPod := &v1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "general-purpose-ccc-pod"},
 		Spec: v1.PodSpec{
@@ -2320,8 +2322,8 @@ func TestFleetEfficiencyFilter_PayPerPodWorkloads(t *testing.T) {
 			clusterDefaultStrategy: options.ClusterDefaultAllocationStrategyLowestCost,
 			options:                []expander.Option{x86Opt1, x86Opt2},
 			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
-				setupMockSnapshotForScope(m, crdRules.GeneralPurposePodFamily, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
-				setupMockSnapshotForScope(m, crdRules.GeneralPurposePodFamily, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
+				setupMockSnapshotForScope(m, ccc.AutopilotPodFamilyCrdName, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
+				setupMockSnapshotForScope(m, ccc.AutopilotPodFamilyCrdName, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
 			},
 			expectedBestOptions: []expander.Option{x86Opt2},
 		},
@@ -2599,8 +2601,8 @@ func TestFleetEfficiencyFilter_PayPerPodWorkloads(t *testing.T) {
 				},
 			},
 			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
-				setupMockSnapshotForScope(m, crdRules.GeneralPurposePodFamily, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
-				setupMockSnapshotForScope(m, crdRules.GeneralPurposePodFamily, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
+				setupMockSnapshotForScope(m, ccc.AutopilotPodFamilyCrdName, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
+				setupMockSnapshotForScope(m, ccc.AutopilotPodFamilyCrdName, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
 			},
 			expectedBestOptions: []expander.Option{
 				{
@@ -2663,7 +2665,7 @@ func TestFleetEfficiencyFilter_PayPerPodWorkloads(t *testing.T) {
 			},
 		},
 		{
-			name:                   "Ambiguous ComputeClass source across expansion options (Custom ComputeClass and virtual CRD of the same name) falls back to lowest-cost",
+			name:                   "Ambiguous ComputeClass across expansion options (user general-purpose Custom ComputeClass and synthetic autopilot-fake-ccc-general-purpose CRD) falls back to lowest-cost",
 			autopilotEnabled:       true,
 			boolExperimentValues:   enabledExps,
 			clusterDefaultStrategy: options.ClusterDefaultAllocationStrategyLowestCost,
@@ -2722,13 +2724,13 @@ func TestFleetEfficiencyFilter_BinpackerExpanderAwaitBudget(t *testing.T) {
 			binpackerBlock:    true,
 			budgetPreConsumed: false,
 			flexAdvisorSetup: func(flexAdvisor *instanceavailability.MockProvider) {
-				flexAdvisor.On("AwaitAvailabilitySnapshotWithTimeout", crdRules.GeneralPurposePodFamily, mock.MatchedBy(func(s string) bool {
+				flexAdvisor.On("AwaitAvailabilitySnapshotWithTimeout", ccc.AutopilotPodFamilyCrdName, mock.MatchedBy(func(s string) bool {
 					return strings.Contains(s, "e2-standard-4")
 				}), 3*time.Second).Return(
-					instanceavailability.NewSnapshot(flexAdvisor, crdRules.GeneralPurposePodFamily, "e2-standard-4", "guidance", "", nil, map[string]float64{"us-central1-a": 0.3}),
+					instanceavailability.NewSnapshot(flexAdvisor, ccc.AutopilotPodFamilyCrdName, "e2-standard-4", "guidance", "", nil, map[string]float64{"us-central1-a": 0.3}),
 					nil,
 				).Once()
-				setupMockSnapshotForScope(flexAdvisor, crdRules.GeneralPurposePodFamily, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
+				setupMockSnapshotForScope(flexAdvisor, ccc.AutopilotPodFamilyCrdName, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
 			},
 			wantBestOptions:    []expander.Option{x86Opt2},
 			wantTimeoutUsedEnd: true,
@@ -2738,8 +2740,8 @@ func TestFleetEfficiencyFilter_BinpackerExpanderAwaitBudget(t *testing.T) {
 			binpackerBlock:    true,
 			budgetPreConsumed: true,
 			flexAdvisorSetup: func(flexAdvisor *instanceavailability.MockProvider) {
-				setupMockSnapshotForScope(flexAdvisor, crdRules.GeneralPurposePodFamily, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
-				setupMockSnapshotForScope(flexAdvisor, crdRules.GeneralPurposePodFamily, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
+				setupMockSnapshotForScope(flexAdvisor, ccc.AutopilotPodFamilyCrdName, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
+				setupMockSnapshotForScope(flexAdvisor, ccc.AutopilotPodFamilyCrdName, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
 			},
 			wantBestOptions:    []expander.Option{x86Opt2},
 			wantTimeoutUsedEnd: true,
@@ -2749,8 +2751,8 @@ func TestFleetEfficiencyFilter_BinpackerExpanderAwaitBudget(t *testing.T) {
 			binpackerBlock:    false,
 			budgetPreConsumed: false,
 			flexAdvisorSetup: func(flexAdvisor *instanceavailability.MockProvider) {
-				setupMockSnapshotForScope(flexAdvisor, crdRules.GeneralPurposePodFamily, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
-				setupMockSnapshotForScope(flexAdvisor, crdRules.GeneralPurposePodFamily, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
+				setupMockSnapshotForScope(flexAdvisor, ccc.AutopilotPodFamilyCrdName, "e2-standard-4", map[string]float64{"us-central1-a": 0.3})
+				setupMockSnapshotForScope(flexAdvisor, ccc.AutopilotPodFamilyCrdName, "e2-standard-8", map[string]float64{"us-central1-a": 0.8})
 			},
 			wantBestOptions:    []expander.Option{x86Opt2},
 			wantTimeoutUsedEnd: false,
@@ -2760,7 +2762,7 @@ func TestFleetEfficiencyFilter_BinpackerExpanderAwaitBudget(t *testing.T) {
 			binpackerBlock:    true,
 			budgetPreConsumed: false,
 			flexAdvisorSetup: func(flexAdvisor *instanceavailability.MockProvider) {
-				flexAdvisor.On("AwaitAvailabilitySnapshotWithTimeout", crdRules.GeneralPurposePodFamily, mock.MatchedBy(func(s string) bool {
+				flexAdvisor.On("AwaitAvailabilitySnapshotWithTimeout", ccc.AutopilotPodFamilyCrdName, mock.MatchedBy(func(s string) bool {
 					return strings.Contains(s, "e2-standard-4")
 				}), 3*time.Second).Return(
 					(*instanceavailability.Snapshot)(nil),
