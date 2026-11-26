@@ -110,8 +110,9 @@ type PodShard struct {
 	NodeGroupDescriptor NodeGroupDescriptor
 	// HasPayPerPodWorkloads reports whether at least one pod in this
 	// shard qualifies as a default Autopilot pay-per-pod workload (synthetic
-	// "general-purpose" flexibility scope). Intentionally excluded from
-	// NodeGroupDescriptor so shard signatures and pod grouping stay unchanged.
+	// "autopilot-fake-ccc-general-purpose" flexibility scope). Intentionally
+	// excluded from NodeGroupDescriptor so shard signatures and pod grouping
+	// stay unchanged.
 	HasPayPerPodWorkloads bool
 }
 

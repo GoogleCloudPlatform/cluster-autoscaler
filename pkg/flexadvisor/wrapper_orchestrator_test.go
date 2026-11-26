@@ -479,9 +479,9 @@ func TestWrapperOrchestrator_ScaleUp_SetPollingMode(t *testing.T) {
 
 	syntheticPayPerPodScopes := []string{ccc.AutopilotPodFamilyCrdName}
 	syntheticPayPerPodOrder := []string{
-		"ActivateFastPolling:general-purpose",
+		"ActivateFastPolling:" + ccc.AutopilotPodFamilyCrdName,
 		"innerScaleUp",
-		"DeactivateFastPolling:general-purpose",
+		"DeactivateFastPolling:" + ccc.AutopilotPodFamilyCrdName,
 	}
 
 	testCases := []struct {

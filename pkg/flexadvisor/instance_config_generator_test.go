@@ -2241,7 +2241,7 @@ func TestMatchingCrdAndGenerateConfigs_PodFamilyAndPCC(t *testing.T) {
 		wantFleetEfficiency   bool
 	}{
 		{
-			name:                "general-purpose on Autopilot with PayPerPodFleetEfficiency enabled",
+			name:                "autopilot-fake-ccc-general-purpose on Autopilot with PayPerPodFleetEfficiency enabled",
 			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
 			autopilotEnabled:    true,
 			payPerPodEnabled:    true,
@@ -2262,14 +2262,14 @@ func TestMatchingCrdAndGenerateConfigs_PodFamilyAndPCC(t *testing.T) {
 			wantErr:             true,
 		},
 		{
-			name:                "general-purpose on Autopilot with PayPerPodFleetEfficiency disabled returns error",
+			name:                "autopilot-fake-ccc-general-purpose on Autopilot with PayPerPodFleetEfficiency disabled returns error",
 			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
 			autopilotEnabled:    true,
 			payPerPodEnabled:    false,
 			wantErr:             true,
 		},
 		{
-			name:                "general-purpose on Standard cluster with PayPerPodFleetEfficiency enabled returns error",
+			name:                "autopilot-fake-ccc-general-purpose on Standard cluster with PayPerPodFleetEfficiency enabled returns error",
 			flexibilityScopeKey: ccc.AutopilotPodFamilyCrdName,
 			autopilotEnabled:    false,
 			payPerPodEnabled:    true,
@@ -2424,6 +2424,85 @@ func TestMatchingCrdAndGenerateConfigs_PodFamilyAndPCC(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMatchingCrd_UserGeneralPurposeComputeClassOnAutopilot(t *testing.T) {
+	provider := newMockInstanceConfigCloudProvider(
+		[]string{"us-west1-a"},
+		nil,
+		machinetypes.E2,
+		true,
+		nil,
+		withAutopilotEnabled(true),
+	)
+	optionsTracker := optstracking.TestOptionsTracker(
+		options.AutoscalingOptions{},
+		gkeclient.Cluster{},
+		experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{
+			experiments.PayPerPodFleetEfficiencyEnabledFlag:      true,
+			experiments.PayPerPodFleetEfficiencyMinCAVersionFlag: true,
+		}, nil),
+	)
+	userGeneralPurposeCrd := ccc.NewCccCrd(&v1.ComputeClass{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: rules.GeneralPurposePodFamily,
+		},
+		Spec: v1.ComputeClassSpec{
+			WhenUnsatisfiable: "ScaleUpAnyway",
+			Priorities: []v1.Priority{
+				{
+					MachineType: ptr.To("n2-standard-4"),
+					Spot:        ptr.To(false),
+				},
+			},
+		},
+	}, "test-project", true, provider, optionsTracker)
+
+	generator := NewInstanceConfigGenerator(t.Context(), lister.NewMockCrdLister([]crd.CRD{userGeneralPurposeCrd}), provider, optionsTracker)
+
+	gotUserCrd, err := generator.matchingCrd(rules.GeneralPurposePodFamily)
+	if err != nil {
+		t.Fatalf("matchingCrd(%q) unexpected error: %v", rules.GeneralPurposePodFamily, err)
+	}
+	if gotUserCrd != userGeneralPurposeCrd {
+		t.Errorf("matchingCrd(%q) = %q (ScaleUpAnyway=%t), want user ComputeClass %q", rules.GeneralPurposePodFamily, gotUserCrd.Name(), gotUserCrd.ScaleUpAnyway(), userGeneralPurposeCrd.Name())
+	}
+	userArtifacts, userErrs := generator.generateInstanceConfigs(rules.GeneralPurposePodFamily)
+	if len(userErrs) > 0 {
+		t.Fatalf("generateInstanceConfigs(%q) unexpected errors: %v", rules.GeneralPurposePodFamily, userErrs)
+	}
+	if len(userArtifacts.Configs) != 1 {
+		t.Errorf("len(generateInstanceConfigs(%q).Configs) = %d, want 1", rules.GeneralPurposePodFamily, len(userArtifacts.Configs))
+	}
+	for _, cfg := range userArtifacts.Configs {
+		if cfg.MachineType() != "n2-standard-4" {
+			t.Errorf("generateInstanceConfigs(%q) machineType = %q, want %q", rules.GeneralPurposePodFamily, cfg.MachineType(), "n2-standard-4")
+		}
+	}
+
+	gotSyntheticCrd, err := generator.matchingCrd(ccc.AutopilotPodFamilyCrdName)
+	if err != nil {
+		t.Fatalf("matchingCrd(%q) unexpected error: %v", ccc.AutopilotPodFamilyCrdName, err)
+	}
+	if gotSyntheticCrd.Name() != ccc.AutopilotPodFamilyCrdName {
+		t.Errorf("matchingCrd(%q).Name() = %q, want %q", ccc.AutopilotPodFamilyCrdName, gotSyntheticCrd.Name(), ccc.AutopilotPodFamilyCrdName)
+	}
+	if gotSyntheticCrd.ScaleUpAnyway() {
+		t.Errorf("matchingCrd(%q).ScaleUpAnyway() = true, want false", ccc.AutopilotPodFamilyCrdName)
+	}
+	var gotPodFamilies []string
+	for _, rule := range gotSyntheticCrd.Rules() {
+		gotPodFamilies = append(gotPodFamilies, rule.PodFamilyName())
+	}
+	wantPodFamilies := []string{
+		rules.GeneralPurposePodFamily,
+		rules.GeneralPurposePodFamily,
+		rules.GeneralPurposeArmPodFamily,
+		rules.GeneralPurposeArmPodFamily,
+	}
+	if diff := cmp.Diff(wantPodFamilies, gotPodFamilies); diff != "" {
+		t.Errorf("matchingCrd(%q).Rules() pod families diff (-want +got):\n%s", ccc.AutopilotPodFamilyCrdName, diff)
 	}
 }
 

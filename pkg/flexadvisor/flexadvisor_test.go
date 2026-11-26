@@ -1742,20 +1742,31 @@ func TestFlexAdvisor_PodFamilyScope_CccStateAndScaleUpAnyway(t *testing.T) {
 
 	testCases := []struct {
 		name                string
+		scopeKey            string
 		autopilotEnabled    bool
 		payPerPodEnabled    bool
 		wantCccState        metrics.CccState
 		wantIsScaleUpAnyway *bool
 	}{
 		{
-			name:                "Autopilot with PayPerPodFleetEfficiency enabled treats general-purpose as synthetic podFamily scope",
+			name:                "Autopilot with PayPerPodFleetEfficiency enabled treats autopilot-fake-ccc-general-purpose as synthetic podFamily scope",
+			scopeKey:            ccc.AutopilotPodFamilyCrdName,
 			autopilotEnabled:    true,
 			payPerPodEnabled:    true,
 			wantCccState:        metrics.CccStateEmpty,
 			wantIsScaleUpAnyway: ptr.To(false),
 		},
 		{
+			name:                "Autopilot with PayPerPodFleetEfficiency enabled uses custom general-purpose CRD from lister",
+			scopeKey:            rules.GeneralPurposePodFamily,
+			autopilotEnabled:    true,
+			payPerPodEnabled:    true,
+			wantCccState:        metrics.CccStateStale,
+			wantIsScaleUpAnyway: ptr.To(true),
+		},
+		{
 			name:                "Standard cluster with PayPerPodFleetEfficiency enabled uses custom general-purpose CRD from lister",
+			scopeKey:            rules.GeneralPurposePodFamily,
 			autopilotEnabled:    false,
 			payPerPodEnabled:    true,
 			wantCccState:        metrics.CccStateStale,
@@ -1780,7 +1791,7 @@ func TestFlexAdvisor_PodFamilyScope_CccStateAndScaleUpAnyway(t *testing.T) {
 			fa, err := NewFlexAdvisor(ctx, mockProvider, lister.NewMockCrdLister([]crd.CRD{updatedGeneralPurposeCrd}), instanceConfigCloudProvider, optionsTracker, nil, nil)
 			assert.NoError(t, err)
 
-			scope := newFlexibilityScope(nil, rules.GeneralPurposePodFamily, optionsTracker.ExperimentsManager(), func() {})
+			scope := newFlexibilityScope(nil, tc.scopeKey, optionsTracker.ExperimentsManager(), func() {})
 			scope.generatedUsing = staleGeneralPurposeCrd
 
 			assert.Equal(t, tc.wantCccState, fa.cccState(scope))

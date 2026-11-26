@@ -50,8 +50,12 @@ const (
 	CrdType = "CCC"
 	// AutopilotPodFamilyCrdName is the name (and FlexAdvisor flexibility scope key)
 	// of the synthetic CustomComputeClass CRD used for default pay-per-pod
-	// Autopilot workloads across all CPU architectures.
-	AutopilotPodFamilyCrdName = rules.GeneralPurposePodFamily
+	// Autopilot workloads across all CPU architectures. Using the reserved
+	// Autopilot ComputeClass prefix (blocked for regular users by
+	// gke-common-webhooks) avoids collisions with user ComputeClass names like
+	// "general-purpose" while keeping standard DNS-label characters and the
+	// 3-segment "ccc/<hash>/<name>" GCE scope format.
+	AutopilotPodFamilyCrdName = "autopilot-fake-ccc-general-purpose"
 	scaleUpAnyway             = "ScaleUpAnyway"
 	doNotScaleUp              = "DoNotScaleUp"
 	clientCallTimeout         = 5 * time.Second

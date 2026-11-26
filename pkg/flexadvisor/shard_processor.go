@@ -178,8 +178,9 @@ func (p *ShardProcessor) takePendingPrefetch() (string, int) {
 //  1. An explicit ComputeClass label maps to the CCC name.
 //  2. Shards without an explicit selector map to the default CCC when enabled.
 //  3. Shards tagged with HasPayPerPodWorkloads map to the synthetic
-//     "general-purpose" scope (Autopilot mode and experiment flags are already
-//     checked when setting HasPayPerPodWorkloads during pod sharding).
+//     "autopilot-fake-ccc-general-purpose" scope (Autopilot mode and
+//     experiment flags are already checked when setting HasPayPerPodWorkloads
+//     during pod sharding).
 //
 // Provisioning Request shards are skipped.
 func flexibilityScopeKeyFromShard(shard *podsharding.PodShard, cccLister lister.Lister) (string, bool) {
