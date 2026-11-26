@@ -48,26 +48,12 @@ func setupHandler(t *testing.T, v transitionVariant, nodeNames ...string) (ops.O
 	return v.newHandler(&statetest.MockStateManager{Nodes: nodes}, cp, kc), cp, kc
 }
 
-// streamingVariants returns the transition variants whose handler streams each
-// node as soon as it is done.
-//
-// TODO(b/575732112): Use transitionVariants once CONSUME streams too.
-func streamingVariants() []transitionVariant {
-	var streaming []transitionVariant
-	for _, v := range transitionVariants() {
-		if v.opType != ops.ConsumeOp {
-			streaming = append(streaming, v)
-		}
-	}
-	return streaming
-}
-
 // TestHandlers_StopOnCancelledContext checks that cancelling the operation's
 // context mid-batch reaches the poll: nodes that already finished succeed, and
 // nodes still polling abort with context.Canceled instead of waiting for the
 // action timeout.
 func TestHandlers_StopOnCancelledContext(t *testing.T) {
-	for _, v := range streamingVariants() {
+	for _, v := range transitionVariants() {
 		t.Run(v.handlerName, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				handle, cp, _ := setupHandler(t, v, "fast-node", "slow-node")
@@ -107,7 +93,7 @@ func TestHandlers_StreamEachNodeAsSoonAsItIsDone(t *testing.T) {
 	// slowInstanceDelay is roughly how long a GCE guest timeout stalls an instance.
 	const slowInstanceDelay = 227 * time.Second
 
-	for _, v := range streamingVariants() {
+	for _, v := range transitionVariants() {
 		t.Run(v.handlerName, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				handle, cp, _ := setupHandler(t, v, "fast-node", "slow-node", "done-node")
