@@ -22,6 +22,7 @@ import (
 	"time"
 
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/nodequota"
@@ -33,6 +34,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/provisioningrequest/provreqclient"
 
 	apiv1 "k8s.io/api/core/v1"
+	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	cbv1beta1 "k8s.io/autoscaler/cluster-autoscaler/apis/capacitybuffer/autoscaling.x-k8s.io/v1beta1"
 	"k8s.io/client-go/informers"
@@ -111,6 +113,7 @@ import (
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
 	edps "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/extendeddurationpods"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/gang"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/instanceavailability"
 	kubernetes_util "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/kubernetes"
 	internalmetrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
@@ -603,6 +606,19 @@ func (b *Builder) setUpProcessors(
 	}
 	scaleDownNodeProcessors = append(scaleDownNodeProcessors, internal_processors.NewSurgeUpgradeScaleDownNodeProcessor(fetcher))
 
+	// Nodes hosting gang-scheduled pods are protected from scale-down.
+	if options.PodGroupSupportEnabled && manager != nil {
+		// Register the PodGroup informer now, so that it syncs at manager
+		// startup along with the others instead of on first use mid-iteration,
+		// and so that a cluster not serving the API is reported at startup.
+		// The cache is not running yet, so this must not block.
+		if _, err := manager.GetCache().GetInformer(context, &schedulingv1beta1.PodGroup{}, cache.BlockUntilSynced(false)); err != nil {
+			klog.Errorf("PodGroup support is enabled, but PodGroups cannot be watched; nodes hosting gang pods will not be protected from scale-down: %v", err)
+		} else {
+			scaleDownNodeProcessors = append(scaleDownNodeProcessors, gang.NewScaleDownNodeProcessor(manager.GetClient()))
+		}
+	}
+
 	// Registered unconditionally on all clusters for the same reasons as
 	// the EDP BlockedMigsSource above (dynamic flag evaluation, pure
 	// Autopilot coverage, and rollback safety for existing managed pools).
@@ -610,6 +626,7 @@ func (b *Builder) setUpProcessors(
 	scaleDownNodeProcessors = append(scaleDownNodeProcessors, edps.NewScaleDownProcessor())
 	edpNodeTaintingProcessor = edps.NewUpgradeNodeTaintingProcessor(options.ExtendedDurationPodsUpgradeNodesTaintPerLoop)
 	edpMetrics = edps.NewEdpMetrics()
+
 	sdCandidatesSorting := previouscandidates.NewPreviousCandidates()
 	autoscalingProcessors.ScaleDownCandidatesNotifier.Register(sdCandidatesSorting)
 	scaleDownComparers := buildScaleDownComparers(scaleDownPriorityParser, provider, clusterSnapshot, ccLister, deleteOptions, drainabilityRules, sdCandidatesSorting)
