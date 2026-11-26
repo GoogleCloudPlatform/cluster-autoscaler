@@ -17,7 +17,9 @@ package fake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -159,5 +161,128 @@ func TestZoneScopedCallsAreCountedAndFail(t *testing.T) {
 			assert.Equal(t, 1, client.TotalCallsForZone(zone))
 			assert.Equal(t, 0, client.TotalCallsForZone(otherZone))
 		})
+	}
+}
+
+func TestCreateInstancesCallsForZone(t *testing.T) {
+	ctx := t.Context()
+	mig := newDefaultMig(0)
+	client := newDefaultGceClient(t).
+		WithTemplates(mig.template).
+		WithMigs(mig.mig)
+	ref := testMigRef()
+
+	created, err := client.CreateInstances(ctx, ref, testTemplate, 1, nil)
+	if err != nil {
+		t.Fatalf("CreateInstances(%v) failed: %v", ref, err)
+	}
+	if _, err := client.CreateInstancesWithRecommendation(ref, testTemplate, 1, created, "rec"); err != nil {
+		t.Fatalf("CreateInstancesWithRecommendation(%v) failed: %v", ref, err)
+	}
+	if got := client.CreateInstancesCallsForZone(testZone); got != 2 {
+		t.Errorf("CreateInstancesCallsForZone(%q) = %d, want 2", testZone, got)
+	}
+	client.ResetCallCounts()
+	if got := client.CreateInstancesCallsForZone(testZone); got != 0 {
+		t.Errorf("CreateInstancesCallsForZone(%q) after ResetCallCounts = %d, want 0", testZone, got)
+	}
+}
+
+func TestZoneWriteErrorFailsWritesOnly(t *testing.T) {
+	const otherZone = "us-central1-b"
+	ctx := t.Context()
+	mig := newDefaultMig(0)
+	otherMig := newDefaultMig(0)
+	otherMig.mig.Zone = otherZone
+	client := newDefaultGceClient(t).
+		WithTemplates(mig.template).
+		WithMigs(mig.mig, otherMig.mig)
+	ref := testMigRef()
+	otherRef := gceinternal.GceRef{Project: testProject, Zone: otherZone, Name: testMig}
+	if err := client.ResizeMig(ctx, ref, 1); err != nil {
+		t.Fatalf("ResizeMig(%v, 1) failed: %v", ref, err)
+	}
+
+	client.SetZoneWriteError(testZone, nil)
+	var urlErr *url.Error
+	if err := client.ResizeMig(ctx, ref, 2); !errors.As(err, &urlErr) || !urlErr.Timeout() {
+		t.Errorf("ResizeMig(%v, 2) with nil SetZoneWriteError got err %v, want timeout *url.Error", ref, err)
+	}
+
+	writeErr := errors.New("zonal write error")
+	client.SetZoneWriteError(testZone, writeErr)
+
+	if _, err := client.FetchAllMigs(testZone); err != nil {
+		t.Errorf("FetchAllMigs(%q) got err %v, want nil while only writes fail", testZone, err)
+	}
+	if gotSize, err := client.FetchMigTargetSize(ctx, ref); err != nil || gotSize != 1 {
+		t.Errorf("FetchMigTargetSize(%v) = (%d, %v), want (1, nil)", ref, gotSize, err)
+	}
+
+	writeCalls := []struct {
+		desc string
+		call func() error
+	}{
+		{
+			desc: fmt.Sprintf("CreateInstances(%v, %q, 1, nil)", ref, testTemplate),
+			call: func() error { _, err := client.CreateInstances(ctx, ref, testTemplate, 1, nil); return err },
+		},
+		{
+			desc: fmt.Sprintf("CreateInstancesWithRecommendation(%v, %q, 1, nil, %q)", ref, testTemplate, "rec"),
+			call: func() error {
+				_, err := client.CreateInstancesWithRecommendation(ref, testTemplate, 1, nil, "rec")
+				return err
+			},
+		},
+		{
+			desc: fmt.Sprintf("ResizeMig(%v, 2)", ref),
+			call: func() error { return client.ResizeMig(ctx, ref, 2) },
+		},
+		{
+			desc: fmt.Sprintf("DeleteInstances(%v, nil)", ref),
+			call: func() error { return client.DeleteInstances(ctx, ref, nil) },
+		},
+		{
+			desc: fmt.Sprintf("ResizeAtomically(%v, %q, nil)", ref, testTemplate),
+			call: func() error { return client.ResizeAtomically(ref, testTemplate, nil) },
+		},
+		{
+			desc: fmt.Sprintf("ResumeInstances(%v, nil)", ref),
+			call: func() error { return client.ResumeInstances(ref, nil) },
+		},
+		{
+			desc: fmt.Sprintf("SuspendInstances(%v, nil, false)", ref),
+			call: func() error { return client.SuspendInstances(ref, nil, false) },
+		},
+		{
+			desc: fmt.Sprintf("InsertInstanceGroupManager(%q, %q, %q)", testProject, testZone, "new-mig"),
+			call: func() error {
+				return client.InsertInstanceGroupManager(testProject, testZone, &gcev1.InstanceGroupManager{Name: "new-mig"})
+			},
+		},
+		{
+			desc: fmt.Sprintf("DeleteInstanceGroupManager(%q, %q)", testZone, testMig),
+			call: func() error { return client.DeleteInstanceGroupManager(testZone, testMig) },
+		},
+	}
+	for _, wc := range writeCalls {
+		if err := wc.call(); !errors.Is(err, writeErr) {
+			t.Errorf("%s got err %v, want %v", wc.desc, err, writeErr)
+		}
+	}
+	if got := client.CreateInstancesCallsForZone(testZone); got != 2 {
+		t.Errorf("CreateInstancesCallsForZone(%q) = %d, want 2", testZone, got)
+	}
+	if got := client.CreateInstancesCallsForZone(otherZone); got != 0 {
+		t.Errorf("CreateInstancesCallsForZone(%q) before writing to it = %d, want 0", otherZone, got)
+	}
+	if _, err := client.CreateInstances(ctx, otherRef, testTemplate, 1, nil); err != nil {
+		t.Errorf("CreateInstances(%v, %q, 1, nil) got err %v, want nil while only %q fails writes", otherRef, testTemplate, err, testZone)
+	}
+	if err := client.ResizeMig(ctx, otherRef, 2); err != nil {
+		t.Errorf("ResizeMig(%v, 2) got err %v, want nil while only %q fails writes", otherRef, err, testZone)
+	}
+	if got := client.CreateInstancesCallsForZone(otherZone); got != 1 {
+		t.Errorf("CreateInstancesCallsForZone(%q) = %d, want 1", otherZone, got)
 	}
 }
