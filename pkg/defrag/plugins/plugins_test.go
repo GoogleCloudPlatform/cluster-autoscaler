@@ -106,3 +106,26 @@ func pluginNames(plugins []defrag.Plugin) []string {
 	}
 	return names
 }
+
+func TestPluginsMayDisruptGangs(t *testing.T) {
+	want := map[string]bool{
+		"daemonset":                  true,
+		"failed-nodes":               true,
+		"recycling":                  true,
+		"annotation":                 true,
+		"high-priority-migration":    false,
+		"nodeconfigdrift":            false,
+		"nodepool-drain":             false,
+		"resizable-vm-consolidation": false,
+	}
+	for name, builders := range pluginBuildersByName {
+		expected, ok := want[name]
+		assert.True(t, ok, "unexpected plugin %q in pluginBuildersByName", name)
+		for _, builder := range builders {
+			p := builder(config.PluginsConfig{})
+			t.Run(p.String(), func(t *testing.T) {
+				assert.Equal(t, expected, defrag.MayDisruptGangs(p))
+			})
+		}
+	}
+}

@@ -52,6 +52,13 @@ func (p *plugin) String() string {
 	return PluginName
 }
 
+// MayDisruptGangs implements defrag.GangDisruptor. Failed nodes (e.g. failed
+// resizes or CSN failures) are unhealthy and must be replaced, even if they
+// host gang pods.
+func (p *plugin) MayDisruptGangs() bool {
+	return true
+}
+
 func (p *plugin) NewCandidate(ctx *context.AutoscalingContext, nodeNames []string) *defrag.Candidate {
 	failedNodes := p.getFailedNodes()
 
