@@ -122,6 +122,16 @@ func migTargetSize(ctx context.Context, t *testing.T, infra *integration.TestInf
 	return got
 }
 
+func nodeCount(infra *integration.TestInfrastructure, zone string) int {
+	count := 0
+	for _, node := range infra.Fakes.K8s.Nodes().Items {
+		if node.Labels[apiv1.LabelTopologyZone] == zone {
+			count++
+		}
+	}
+	return count
+}
+
 func unregisteredNodeTestConfig() *integration.TestConfig {
 	return regionalBalancedTestConfig(
 		integration.WithMaxNodeProvisionTime(15 * time.Minute),
