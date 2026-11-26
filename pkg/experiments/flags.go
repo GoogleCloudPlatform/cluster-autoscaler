@@ -240,6 +240,12 @@ const FlexAdvisorMaxActiveScopes = "FlexAdvisor::MaxActiveScopes"
 // FlexAdvisorMaxInstanceConfigsFlag controls the maximum number of instance configurations generated/capped per flexibility scope (default: 200).
 const FlexAdvisorMaxInstanceConfigsFlag = "FlexAdvisor::MaxInstanceConfigs"
 
+// FlexAdvisorPayPerPodMaxInstanceConfigsFlag controls the maximum number of
+// instance configurations generated/capped for the synthetic
+// "autopilot-fake-ccc-general-purpose" pay-per-pod flexibility scope (falls
+// back to FlexAdvisorMaxInstanceConfigsFlag, default 200, when unset or <= 0).
+const FlexAdvisorPayPerPodMaxInstanceConfigsFlag = "FlexAdvisor::PayPerPodMaxInstanceConfigs"
+
 // FlexAdvisorScopeRefreshIntervalSecondsFlag controls the background polling interval in scopeWorker (default: 10s).
 const FlexAdvisorScopeRefreshIntervalSecondsFlag = "FlexAdvisor::ScopeRefreshIntervalSeconds"
 

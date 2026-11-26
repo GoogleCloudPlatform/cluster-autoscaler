@@ -34,6 +34,7 @@ import (
 	ekvmstypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor/fake"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/instanceavailability"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/ccc"
@@ -1026,6 +1027,136 @@ func TestFleetEfficiency_PayPerPod_ExperimentDisabled(t *testing.T) {
 				} else {
 					assertNoAllocationStrategyMetrics(t, expectedMachineType)
 				}
+			})
+		})
+	}
+}
+
+// TestFleetEfficiency_PayPerPod_ExtendedFallbacksWithPayPerPodMaxInstanceConfigs
+// verifies that when AutopilotE4ExtendedFallbacks is enabled (expanding x86
+// general-purpose On-Demand alone past the 200-config default cap), raising
+// FlexAdvisor::PayPerPodMaxInstanceConfigs to 800 preserves Flex Advisor
+// guidance scores for lower-ranked default Autopilot x86 Spot and ARM
+// workloads so fleet-efficiency selects the highest-scored shape without
+// falling back to lowest-cost (missing_score).
+func TestFleetEfficiency_PayPerPod_ExtendedFallbacksWithPayPerPodMaxInstanceConfigs(t *testing.T) {
+	testCases := []struct {
+		name                        string
+		podOptions                  []func(*apiv1.Pod)
+		guidances                   []fake.CapacityGuidance
+		payPerPodMaxInstanceConfigs string
+		wantMachineType             string
+		wantSpot                    bool
+		wantFallbackReason          metrics.AllocationStrategyFallbackReason
+	}{
+		{
+			name: "default x86 spot with 800 cap - selects highest scored shape",
+			podOptions: []func(*apiv1.Pod){
+				pod.WithNodeSelectorEntry(gkelabels.SpotLabel, gkelabels.PreemptionValue),
+				withSpotToleration(),
+			},
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("e2-standard-4").WithProvisioningMode(instanceavailability.Spot).WithScore(lowPreferenceScore),
+				fake.NewGuidance("e2-standard-8").WithProvisioningMode(instanceavailability.Spot).WithScore(highPreferenceScore),
+			},
+			payPerPodMaxInstanceConfigs: "800",
+			wantMachineType:             "e2-standard-8",
+			wantSpot:                    true,
+			wantFallbackReason:          metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name: "default ARM on-demand with 800 cap - selects highest scored shape",
+			podOptions: []func(*apiv1.Pod){
+				pod.WithNodeSelectorEntry(apiv1.LabelArchStable, "arm64"),
+				withTolerationForTaintKey(apiv1.LabelArchStable),
+				withTolerationForTaintKey(gkelabels.MachineFamilyLabel),
+			},
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("c4a-standard-4").WithScore(lowPreferenceScore),
+				fake.NewGuidance("c4a-standard-8").WithScore(highPreferenceScore),
+			},
+			payPerPodMaxInstanceConfigs: "800",
+			wantMachineType:             "c4a-standard-8",
+			wantSpot:                    false,
+			wantFallbackReason:          metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name: "default ARM spot with 800 cap - selects highest scored shape",
+			podOptions: []func(*apiv1.Pod){
+				pod.WithNodeSelectorEntry(apiv1.LabelArchStable, "arm64"),
+				pod.WithNodeSelectorEntry(gkelabels.SpotLabel, gkelabels.PreemptionValue),
+				withSpotToleration(),
+				withTolerationForTaintKey(apiv1.LabelArchStable),
+				withTolerationForTaintKey(gkelabels.MachineFamilyLabel),
+			},
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("c4a-standard-4").WithProvisioningMode(instanceavailability.Spot).WithScore(lowPreferenceScore),
+				fake.NewGuidance("c4a-standard-8").WithProvisioningMode(instanceavailability.Spot).WithScore(highPreferenceScore),
+			},
+			payPerPodMaxInstanceConfigs: "800",
+			wantMachineType:             "c4a-standard-8",
+			wantSpot:                    true,
+			wantFallbackReason:          metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name: "default x86 spot without override - capped and falls back to lowest cost with missing_score",
+			podOptions: []func(*apiv1.Pod){
+				pod.WithNodeSelectorEntry(gkelabels.SpotLabel, gkelabels.PreemptionValue),
+				withSpotToleration(),
+			},
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("e2-standard-4").WithProvisioningMode(instanceavailability.Spot).WithScore(lowPreferenceScore),
+				fake.NewGuidance("e2-standard-8").WithProvisioningMode(instanceavailability.Spot).WithScore(highPreferenceScore),
+			},
+			wantMachineType:    "e2-standard-4",
+			wantSpot:           true,
+			wantFallbackReason: metrics.AllocationStrategyFallbackMissingScore,
+		},
+		{
+			name: "default ARM on-demand without override - capped and falls back to lowest cost with missing_score",
+			podOptions: []func(*apiv1.Pod){
+				pod.WithNodeSelectorEntry(apiv1.LabelArchStable, "arm64"),
+				withTolerationForTaintKey(apiv1.LabelArchStable),
+				withTolerationForTaintKey(gkelabels.MachineFamilyLabel),
+			},
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("c4a-standard-4").WithScore(lowPreferenceScore),
+				fake.NewGuidance("c4a-standard-8").WithScore(highPreferenceScore),
+			},
+			wantMachineType:    "c4a-standard-4",
+			wantSpot:           false,
+			wantFallbackReason: metrics.AllocationStrategyFallbackMissingScore,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			boolFlags, stringFlags := payPerPodExperimentFlags(payPerPodExperimentEnabled)
+			stringFlags[experiments.AutopilotE4ExtendedFallbacksMinCAVersionFlag] = "0.0.0"
+			if tc.payPerPodMaxInstanceConfigs != "" {
+				stringFlags[experiments.FlexAdvisorPayPerPodMaxInstanceConfigsFlag] = tc.payPerPodMaxInstanceConfigs
+			}
+			testConfig := newPayPerPodTestConfig(true, payPerPodExperimentEnabled).
+				WithExperimentOverrides(boolFlags, stringFlags)
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				infra := integration.SetupInfrastructure(ctx, t)
+				infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(tc.guidances...)
+
+				autoscaler := integration.MustSetupAutoscaler(ctx, t, testConfig, infra)
+				defer integration_synctest.TearDown(cancel)
+
+				PrimeFlexAdvisorCacheForPod(ctx, t, autoscaler, infra, tc.podOptions...)
+				metrics.ResetAllForTest()
+
+				machineType := runPayPerPodScaleUp(ctx, t, autoscaler, infra, buildPayPerPodTestPod(tc.podOptions...))
+				assert.Equal(t, tc.wantMachineType, machineType)
+				nodePool := infra.Fakes.GkeService.MustGetSingleAutoprovisionedNodePool(t)
+				assert.Equal(t, tc.wantSpot, nodePool.Config.Spot)
+				assert.Greater(t, infra.Fakes.FlexAdvisorClient.GetFetchCapacityCalls(), 0)
+				assertAllocationStrategyMetrics(t, string(v1.AllocationStrategyFleetEfficiency), tc.wantFallbackReason, metrics.AllocationStrategySourceAutopilotWorkload, tc.wantMachineType)
+				assertNoStrategyMetrics(t, v1.AllocationStrategyLowestCost, tc.wantMachineType)
 			})
 		})
 	}
