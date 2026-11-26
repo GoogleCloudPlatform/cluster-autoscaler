@@ -67,6 +67,13 @@ func (p *plugin) String() string {
 	return PluginName
 }
 
+// MayDisruptGangs implements defrag.GangDisruptor. A node that cannot run a
+// DaemonSet pod is broken for every workload on it; replacing it is the only
+// way to fix that, so it is allowed even at the cost of disrupting a gang.
+func (p *plugin) MayDisruptGangs() bool {
+	return true
+}
+
 func (p *plugin) NewCandidate(ctx *ca_context.AutoscalingContext, nodeNames []string) *defrag.Candidate {
 	targetNodes := unschedulableDSPodsTargetNodes(ctx)
 

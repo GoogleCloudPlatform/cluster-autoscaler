@@ -64,6 +64,13 @@ func (p *plugin) String() string {
 	return fmt.Sprintf("%s-%s", PluginName, p.name)
 }
 
+// MayDisruptGangs implements defrag.GangDisruptor. The annotation plugin acts
+// on an explicit per-node migration request (used for testing), so it should
+// not be blocked by gang pods.
+func (p *plugin) MayDisruptGangs() bool {
+	return true
+}
+
 func (p *plugin) NewCandidate(ctx *context.AutoscalingContext, nodeNames []string) *defrag.Candidate {
 	annotatedNodes := p.ValidCandidateNodes(ctx, nodeNames)
 	if len(annotatedNodes) == 0 {

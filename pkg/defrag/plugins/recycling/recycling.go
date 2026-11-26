@@ -51,6 +51,14 @@ func (p *plugin) String() string {
 	return PluginName
 }
 
+// MayDisruptGangs implements defrag.GangDisruptor. Nodes approaching their
+// scheduled termination timestamp will be force-terminated regardless, so
+// replacing them gracefully ahead of time is preferable even if they host gang
+// pods.
+func (p *plugin) MayDisruptGangs() bool {
+	return true
+}
+
 func (p *plugin) NewCandidate(ctx *context.AutoscalingContext, nodeNames []string) *defrag.Candidate {
 	nodesToRecycle := []string{}
 	nodeToTTL := map[string]int{}
