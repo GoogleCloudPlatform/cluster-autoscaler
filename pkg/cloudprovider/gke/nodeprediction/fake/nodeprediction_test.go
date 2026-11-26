@@ -121,7 +121,8 @@ func TestBuildNodeFromTemplate_TPU(t *testing.T) {
 		MemoryMb:  896000,
 		Accelerators: []*gcev1.MachineTypeAccelerators{
 			{
-				GuestAcceleratorType:  tpuType,
+				// GCE names the bundled TPU chips after the machine family.
+				GuestAcceleratorType:  "ct5lp",
 				GuestAcceleratorCount: tpuCount,
 			},
 		},
@@ -176,6 +177,101 @@ func TestBuildNodeFromTemplate_TPU(t *testing.T) {
 	}
 	if !hasTaint(node.Spec.Taints, wantTaint) {
 		t.Errorf("expected taint %v to be present in %v", wantTaint, node.Spec.Taints)
+	}
+}
+
+// TestBuildNodeFromTemplate_TPULabelPrecedence checks the gke-tpu-accelerator
+// and gke-nodepool labels: kube-env wins, then the machine family maps to the
+// GKE TPU type, then the GCE accelerator name and the MIG name are fallbacks.
+func TestBuildNodeFromTemplate_TPULabelPrecedence(t *testing.T) {
+	migRef := gce.GceRef{
+		Project: "test-project",
+		Zone:    "us-central1-a",
+		Name:    "gke-cluster-nap-ct6e-standard-4t-1234abcd-grp",
+	}
+	tpuMachineType := func(name, acceleratorType string) *gcev1.MachineType {
+		return &gcev1.MachineType{
+			Name:      name,
+			GuestCpus: 180,
+			MemoryMb:  737280,
+			Accelerators: []*gcev1.MachineTypeAccelerators{
+				{
+					GuestAcceleratorType:  acceleratorType,
+					GuestAcceleratorCount: 4,
+				},
+			},
+		}
+	}
+	gkeKubeEnv := "NODE_LABELS: cloud.google.com/gke-nodepool=nap-ct6e-standard-4t-1234abcd,cloud.google.com/gke-tpu-accelerator=tpu-v6e-slice,cloud.google.com/gke-tpu-topology=2x2\n"
+
+	testCases := []struct {
+		name       string
+		mt         *gcev1.MachineType
+		kubeEnv    string
+		wantLabels map[string]string
+	}{
+		{
+			name:    "kube-env labels are kept",
+			mt:      tpuMachineType("ct6e-standard-4t", "ct6e"),
+			kubeEnv: gkeKubeEnv,
+			wantLabels: map[string]string{
+				gkelabels.GkeNodePoolLabel:          "nap-ct6e-standard-4t-1234abcd",
+				gkelabels.TPULabel:                  "tpu-v6e-slice",
+				"cloud.google.com/gke-tpu-topology": "2x2",
+				gkelabels.MachineFamilyLabel:        "ct6e",
+			},
+		},
+		{
+			name: "machine family maps to the GKE TPU type without kube-env",
+			mt:   tpuMachineType("ct6e-standard-4t", "ct6e"),
+			wantLabels: map[string]string{
+				gkelabels.GkeNodePoolLabel: migRef.Name,
+				gkelabels.TPULabel:         "tpu-v6e-slice",
+			},
+		},
+		{
+			name: "unknown machine family falls back to the GCE accelerator name",
+			mt:   tpuMachineType("ctx9-standard-4t", "ctx9"),
+			wantLabels: map[string]string{
+				gkelabels.GkeNodePoolLabel: migRef.Name,
+				gkelabels.TPULabel:         "ctx9",
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			template := &gcev1.InstanceTemplate{
+				Name: "tpu-template",
+				Properties: &gcev1.InstanceProperties{
+					MachineType: tc.mt.Name,
+					Disks: []*gcev1.AttachedDisk{
+						{
+							Boot: true,
+							InitializeParams: &gcev1.AttachedDiskInitializeParams{
+								DiskSizeGb: 100,
+								DiskType:   "pd-standard",
+							},
+						},
+					},
+				},
+			}
+			ke := gce.KubeEnv{}
+			if tc.kubeEnv != "" {
+				ke = MustParseKubeEnv(t, "tpu-node-1", tc.kubeEnv)
+			}
+			node, err := BuildNodeFromTemplate(t.Context(), migRef, tc.mt, template, ke, "tpu-node-1")
+			if err != nil {
+				t.Fatalf("BuildNodeFromTemplate failed: %v", err)
+			}
+			for k, want := range tc.wantLabels {
+				if got := node.Labels[k]; got != want {
+					t.Errorf("expected label %s=%q, got %q", k, want, got)
+				}
+			}
+			if got := node.Status.Allocatable["google.com/tpu"]; got.Value() != 4 {
+				t.Errorf("expected allocatable google.com/tpu=4, got %v", got.String())
+			}
+		})
 	}
 }
 
