@@ -674,15 +674,10 @@ func TestDaemonSetPluginNewCandidate_GracePeriod(t *testing.T) {
 	}
 }
 
-func setLabel(node *apiv1.Node, key, value string) *apiv1.Node {
-	node.Labels[key] = value
-	return node
-}
-
 func newDaemonSetPod(ds *appsv1.DaemonSet, nodeName string) *apiv1.Pod {
 	pod := daemon.NewPod(ds, nodeName)
 	ptrVal := true
-	pod.ObjectMeta.OwnerReferences = []metav1.OwnerReference{
+	pod.OwnerReferences = []metav1.OwnerReference{
 		{Kind: "DaemonSet", UID: ds.UID, Controller: &ptrVal},
 	}
 	return pod

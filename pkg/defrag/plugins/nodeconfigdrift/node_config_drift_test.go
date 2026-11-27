@@ -952,7 +952,7 @@ func TestNodeConfigDriftNewCandidateAtomicGroupingAndLimits(t *testing.T) {
 			name: "Atomic: AtomicGroupLabels without strategy defaults to CreateBeforeDelete and retains all nodes",
 			crd: crd.NewTestCrd(
 				crd.WithLabel(testCrdLabel),
-				crd.WithName("ccc-atomic-no-strat"),
+				crd.WithName("ccc-atomic-no-strategy"),
 				crd.WithConfigDrift(true),
 				crd.WithRules(priorityRules),
 				crd.WithAtomicGroupLabels([]string{"tier"}),

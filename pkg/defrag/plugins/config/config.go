@@ -145,13 +145,5 @@ type Options struct {
 }
 
 func New(opts Options) PluginsConfig {
-	return PluginsConfig{
-		MaxCandidateNodeCount: opts.MaxCandidateNodeCount,
-		NPCLister:             opts.NPCLister,
-		Provider:              opts.Provider,
-		Autopilot:             opts.Autopilot,
-		ResizableVmManager:    opts.ResizableVmManager,
-		CSNFailedNodeProvider: opts.CSNFailedNodeProvider,
-		ExperimentsManager:    opts.ExperimentsManager,
-	}
+	return PluginsConfig(opts)
 }

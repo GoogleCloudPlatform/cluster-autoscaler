@@ -3701,8 +3701,8 @@ func TestProcessReturnedPods(t *testing.T) {
 				nodeInfo, err := snapshot.GetNodeInfo(candidateNodeName)
 				assert.NoError(t, err)
 				for _, podInfo := range nodeInfo.Pods() {
-					assert.NotContains(t, podInfo.Pod.Annotations, defrag.ActiveMigrationPodAnnotation,
-						"snapshot pod %s should not be annotated", podInfo.Pod.Name)
+					assert.NotContains(t, podInfo.Annotations, defrag.ActiveMigrationPodAnnotation,
+						"snapshot pod %s should not be annotated", podInfo.Name)
 				}
 			}
 		})
@@ -3818,7 +3818,7 @@ func TestProcessPlacesMinCapacityPodsForItsOwnPass(t *testing.T) {
 			}
 			for _, nodeInfo := range nodeInfos {
 				for _, podInfo := range nodeInfo.Pods() {
-					assert.False(t, crdtest.IsMinCapacityFakePod(podInfo.Pod), "min capacity pod %s left on node %s after the pass", podInfo.Pod.Name, nodeInfo.Node().Name)
+					assert.False(t, crdtest.IsMinCapacityFakePod(podInfo.Pod), "min capacity pod %s left on node %s after the pass", podInfo.Name, nodeInfo.Node().Name)
 				}
 			}
 		})
@@ -3848,7 +3848,8 @@ func TestProcessCandidatesMaxDisruptionBudgetReservedAcrossPlugins(t *testing.T)
 		node.Spec.ProviderID = fmt.Sprintf("test://%s", node.Name)
 		node.Labels = map[string]string{ccc.CrdType: "test-crd1"}
 		assert.NoError(t, snapshot.AddNodeInfo(framework.NewTestNodeInfo(node)))
-		client.CoreV1().Nodes().Create(context.TODO(), node, metav1.CreateOptions{})
+		_, err := client.CoreV1().Nodes().Create(context.TODO(), node, metav1.CreateOptions{})
+		assert.NoError(t, err)
 	}
 
 	// Two plugins. We expect the first to consume the 1 budget, and the second to be filtered out.

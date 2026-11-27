@@ -173,12 +173,12 @@ func (p *plugin) checkNodeStatus(
 
 func unschedulableDSPodsTargetNodes(autoscalingCtx *ca_context.AutoscalingContext) sets.Set[string] {
 	targetNodes := make(sets.Set[string])
-	if autoscalingCtx.ListerRegistry == nil || autoscalingCtx.ListerRegistry.AllPodLister() == nil {
+	if autoscalingCtx.ListerRegistry == nil || autoscalingCtx.AllPodLister() == nil {
 		klog.Errorf("AllPodLister is not set in AutoscalingContext")
 		return targetNodes
 	}
 
-	allPods, err := autoscalingCtx.ListerRegistry.AllPodLister().List()
+	allPods, err := autoscalingCtx.AllPodLister().List()
 	if err != nil {
 		klog.Errorf("Failed to list pods: %v", err)
 		return targetNodes

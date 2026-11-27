@@ -1045,10 +1045,10 @@ func buildNodeGroup(provider *testprovider.TestCloudProvider, groupName string, 
 }
 
 func setPodLabel(pod *apiv1.Pod, label string) *apiv1.Pod {
-	if pod.ObjectMeta.Labels == nil {
-		pod.ObjectMeta.Labels = make(map[string]string)
+	if pod.Labels == nil {
+		pod.Labels = make(map[string]string)
 	}
-	pod.ObjectMeta.Labels[label] = "true"
+	pod.Labels[label] = "true"
 	return pod
 }
 

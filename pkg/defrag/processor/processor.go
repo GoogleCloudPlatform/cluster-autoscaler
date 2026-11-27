@@ -56,7 +56,7 @@ type Config struct {
 	CandidateLimit int
 	// The MaxDelay is not used anymore as defrag is not gated by the MaxDelay.
 	// It is rather bounded by shared enforcer which uses a global delay which spans
-	// accross multiple processors.
+	// across multiple processors.
 	MaxDelay         time.Duration
 	ScaleUpTimeout   time.Duration
 	ScaleDownTimeout time.Duration

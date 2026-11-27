@@ -160,7 +160,7 @@ func (nr *nodeReconciler) processNodeUpdates(asCtx *cacontext.AutoscalingContext
 
 	// TODO: consider setting some timeout here to ensure that main loop is not blocked for too long
 	ctx := context.TODO()
-	kubeClient := asCtx.AutoscalingKubeClients.ClientSet
+	kubeClient := asCtx.ClientSet
 	workqueue.ParallelizeUntil(ctx, nr.parallelism, len(operations), func(i int) {
 		op := operations[i]
 		nodeToPatch := op.Node()
