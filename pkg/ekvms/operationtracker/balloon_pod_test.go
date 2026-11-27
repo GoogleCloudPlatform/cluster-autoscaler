@@ -29,7 +29,6 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	podutils "sigs.k8s.io/cluster-autoscaler/pkg/utils/pod"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
-	test_utils "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
 func TestGenerateBalloonPod(t *testing.T) {
@@ -137,7 +136,7 @@ func TestInjectDefaultBalloonPod(t *testing.T) {
 	machineType := "ek-standard-32"
 	nodeName := "node-1"
 	resizableNode := ekvms_test.NewNodeBuilder(nodeName, 32000, 128).WithSupportedMachineType(machineType).WithReadyStatus().Build()
-	nonResizableNode := test_utils.BuildTestNode("node-2", 32000, 128)
+	nonResizableNode := test.BuildTestNode("node-2", 32000, 128)
 
 	bPod, _ := GenerateBalloonPod(
 		resizableNode,
@@ -192,7 +191,7 @@ func TestInjectDefaultBalloonPod(t *testing.T) {
 			}
 
 			assert.Len(t, nodeInfo.Pods(), 1)
-			assert.Equal(t, tc.expectedResources, nodeInfo.Pods()[0].Pod.Spec.Containers[0].Resources.Requests)
+			assert.Equal(t, tc.expectedResources, nodeInfo.Pods()[0].Spec.Containers[0].Resources.Requests)
 		})
 	}
 }

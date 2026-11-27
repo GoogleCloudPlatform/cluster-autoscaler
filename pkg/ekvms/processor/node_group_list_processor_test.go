@@ -20,7 +20,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	apiv1 "k8s.io/api/core/v1"
-	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
@@ -34,7 +33,6 @@ import (
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
-	test_utils "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
 func TestNodeGroupListProcessor(t *testing.T) {
@@ -78,7 +76,7 @@ func TestNodeGroupListProcessor(t *testing.T) {
 		*resource.NewQuantity(64*1024*1024, resource.DecimalSI),
 		true) // Need UID or removePod doesn't work.
 
-	smallPod := test_utils.BuildTestPod("pod-1", 1000, 1*1024*1024)
+	smallPod := test.BuildTestPod("pod-1", 1000, 1*1024*1024)
 
 	allResizableMachineTypes := []string{
 		"ek-standard-8",
@@ -97,7 +95,7 @@ func TestNodeGroupListProcessor(t *testing.T) {
 		resizingEnabledFamilies []string
 		wantNonBpPods           map[string][]*apiv1.Pod
 		wantNodegroups          []cloudprovider.NodeGroup
-		wantBalloonPodResources map[string]map[v1.ResourceName]resource.Quantity
+		wantBalloonPodResources map[string]map[apiv1.ResourceName]resource.Quantity
 	}{
 		{
 			name:       "no_nodegroups",
@@ -126,14 +124,14 @@ func TestNodeGroupListProcessor(t *testing.T) {
 				ekStandard16Ng,
 				ekStandard32Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				ekStandard16Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(16*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(4000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(16*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(4000, resource.DecimalSI),
 				},
 				ekStandard32Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
 				},
 			},
 		},
@@ -148,7 +146,7 @@ func TestNodeGroupListProcessor(t *testing.T) {
 			wantNodegroups: []cloudprovider.NodeGroup{
 				e4aStandard16Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				e4aStandard16Ng.Id(): {},
 			},
 		},
@@ -164,10 +162,10 @@ func TestNodeGroupListProcessor(t *testing.T) {
 				ekStandard16Ng,
 				e4aStandard16Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				ekStandard16Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(16*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(4000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(16*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(4000, resource.DecimalSI),
 				},
 				e4aStandard16Ng.Id(): {},
 			},
@@ -184,7 +182,7 @@ func TestNodeGroupListProcessor(t *testing.T) {
 			wantNodegroups: []cloudprovider.NodeGroup{
 				e2Standard32Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{},
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{},
 		},
 		{
 			name: "ek_nodegroups_but_only_ek_16_supported",
@@ -197,10 +195,10 @@ func TestNodeGroupListProcessor(t *testing.T) {
 			wantNodegroups: []cloudprovider.NodeGroup{
 				ekStandard16Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				ekStandard16Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(16*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(4000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(16*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(4000, resource.DecimalSI),
 				},
 			},
 		},
@@ -216,7 +214,7 @@ func TestNodeGroupListProcessor(t *testing.T) {
 				ekStandard16Ng,
 				ekStandard32Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{},
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{},
 		},
 		{
 			name: "mixed_nodegroups",
@@ -228,10 +226,10 @@ func TestNodeGroupListProcessor(t *testing.T) {
 			wantNodegroups: []cloudprovider.NodeGroup{
 				ekStandard32Ng, e2Standard32Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				ekStandard32Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
 				},
 			},
 		},
@@ -248,10 +246,10 @@ func TestNodeGroupListProcessor(t *testing.T) {
 			wantNodegroups: []cloudprovider.NodeGroup{
 				ekStandard32Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				ekStandard32Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
 				},
 			},
 		},
@@ -268,10 +266,10 @@ func TestNodeGroupListProcessor(t *testing.T) {
 			wantNodegroups: []cloudprovider.NodeGroup{
 				ekStandard32Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				ekStandard32Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
 				},
 			},
 			wantNonBpPods: map[string][]*apiv1.Pod{
@@ -294,10 +292,10 @@ func TestNodeGroupListProcessor(t *testing.T) {
 				ekStandard32Ng,
 				e2Standard32Ng,
 			},
-			wantBalloonPodResources: map[string]map[v1.ResourceName]resource.Quantity{
+			wantBalloonPodResources: map[string]map[apiv1.ResourceName]resource.Quantity{
 				ekStandard32Ng.Id(): {
-					v1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
-					v1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
+					apiv1.ResourceMemory: *resource.NewQuantity(32*size.GiB, resource.DecimalSI),
+					apiv1.ResourceCPU:    *resource.NewMilliQuantity(8000, resource.DecimalSI),
 				},
 			},
 			wantNonBpPods: map[string][]*apiv1.Pod{
@@ -324,7 +322,7 @@ func TestNodeGroupListProcessor(t *testing.T) {
 				machineTypeInfo, err := mcp.ToMachineType(machineType)
 				assert.NoError(t, err)
 
-				node := test_utils.BuildTestNode("node-1", machineTypeInfo.CPU*1000, machineTypeInfo.Memory)
+				node := test.BuildTestNode("node-1", machineTypeInfo.CPU*1000, machineTypeInfo.Memory)
 				node.Labels[apiv1.LabelInstanceTypeStable] = machineType
 				nodeInfos[ng.Id()] = framework.NewTestNodeInfo(node, tc.existingPods[ng.Id()]...)
 			}
@@ -332,7 +330,7 @@ func TestNodeGroupListProcessor(t *testing.T) {
 			actual, _, _ := processor.Process(context.TODO(), nil, tc.nodegroups, nodeInfos, nil)
 
 			// Extract balloon pods from node infos.
-			balloonPods := map[string]*v1.Pod{}
+			balloonPods := map[string]*apiv1.Pod{}
 			for _, ng := range actual {
 				balloonPods[ng.Id()] = getBalloonPod(nodeInfos[ng.Id()])
 			}
@@ -391,7 +389,7 @@ func (p *mockResizingEnabledProvider) ResizingEnabled(machineFamily string) bool
 	return p.enabledFamilies.Has(machineFamily)
 }
 
-func getBalloonPod(nodeInfo *framework.NodeInfo) *v1.Pod {
+func getBalloonPod(nodeInfo *framework.NodeInfo) *apiv1.Pod {
 	for _, podInfo := range nodeInfo.Pods() {
 		if operationtracker.IsBalloonPod(podInfo.Pod) {
 			return podInfo.Pod

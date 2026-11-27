@@ -51,7 +51,7 @@ func HasRunningCustomerPods(nodeInfo *framework.NodeInfo) bool {
 		return false
 	}
 	for _, podInfo := range nodeInfo.Pods() {
-		if IsUserWorkloadPod(podInfo.Pod) && podInfo.Pod.Spec.NodeName == nodeInfo.Node().Name {
+		if IsUserWorkloadPod(podInfo.Pod) && podInfo.Spec.NodeName == nodeInfo.Node().Name {
 			return true
 		}
 	}

@@ -143,7 +143,7 @@ func CpuMemRequests(pod *apiv1.Pod) apiv1.ResourceList {
 // LookaheadWorkloadSeparationInfo returns a list of tolerations that have a matching node selector, formatted as strings.
 // This function can only be used for Lookahead pods and will not work for any other generic pod.
 func LookaheadWorkloadSeparationInfo(pod *apiv1.Pod) []string {
-	var workloadInfo []string = make([]string, 0)
+	var workloadInfo []string
 	for _, toleration := range pod.Spec.Tolerations {
 		nodeSelectorValue, hasSelector := pod.Spec.NodeSelector[toleration.Key]
 		if hasSelector && (toleration.Operator == apiv1.TolerationOpExists || toleration.Value == nodeSelectorValue) {

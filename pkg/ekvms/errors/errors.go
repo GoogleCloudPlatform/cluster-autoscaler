@@ -101,21 +101,21 @@ const (
 )
 
 var (
-	// ResizeTimeoutError indicates timeout waiting for Kubelet to apply in-place resize.
-	ResizeTimeoutError = errors.New("balloon pod resize timed out")
-	// ResizeRejectedError indicates Kubelet rejected in-place resize.
-	ResizeRejectedError = errors.New("balloon pod resize rejected")
-	// ResizePatchError indicates failure to in-place patch balloon pod.
-	ResizePatchError = errors.New("balloon pod resize patch failed")
-	// IncompatibleQoSError indicates the balloon pod cannot be resized in place because the resize would change its QoS class.
-	IncompatibleQoSError = errors.New("balloon pod is not eligible for in-place resize")
-	// ConcurrentResizeError indicates an in-place resize of the balloon pod was already in flight.
-	ConcurrentResizeError = errors.New("balloon pod resize already in progress")
-	// NoActiveBalloonPodError indicates no active balloon pod found on the node.
-	NoActiveBalloonPodError = errors.New("no active balloon pod found")
-	// BalloonPodNotRunningError indicates the balloon pod's container has not started yet (e.g. it is
+	// ErrResizeTimeout indicates timeout waiting for Kubelet to apply in-place resize.
+	ErrResizeTimeout = errors.New("balloon pod resize timed out")
+	// ErrResizeRejected indicates Kubelet rejected in-place resize.
+	ErrResizeRejected = errors.New("balloon pod resize rejected")
+	// ErrResizePatch indicates failure to in-place patch balloon pod.
+	ErrResizePatch = errors.New("balloon pod resize patch failed")
+	// ErrIncompatibleQoS indicates the balloon pod cannot be resized in place because the resize would change its QoS class.
+	ErrIncompatibleQoS = errors.New("balloon pod is not eligible for in-place resize")
+	// ErrConcurrentResize indicates an in-place resize of the balloon pod was already in flight.
+	ErrConcurrentResize = errors.New("balloon pod resize already in progress")
+	// ErrNoActiveBalloonPod indicates no active balloon pod found on the node.
+	ErrNoActiveBalloonPod = errors.New("no active balloon pod found")
+	// ErrBalloonPodNotRunning indicates the balloon pod's container has not started yet (e.g. it is
 	// still being created or its image can't be pulled), so Kubelet won't actuate an in-place resize.
-	BalloonPodNotRunningError = errors.New("balloon pod is not running")
+	ErrBalloonPodNotRunning = errors.New("balloon pod is not running")
 )
 
 func (e ResizeErrorType) Error() string {

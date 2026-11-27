@@ -90,15 +90,16 @@ func (p *ekAutoprovisioningProvider) refreshLaunchStatus() {
 		return
 	}
 
-	if p.mode == resizable_vm_types.EkAutoprovisioningDisabled {
+	switch p.mode {
+	case resizable_vm_types.EkAutoprovisioningDisabled:
 		p.status = LaunchStatus{phase: launchDisabled, source: launchUndefined}
-	} else if p.mode == resizable_vm_types.EkAutoprovisioningEnabledCoarseGrainedResize {
+	case resizable_vm_types.EkAutoprovisioningEnabledCoarseGrainedResize:
 		p.status = LaunchStatus{phase: launchCoarseGrainedResize, source: launchClusterProto}
-	} else if p.mode == resizable_vm_types.EkAutoprovisioningDisabledCgroupv1Detected {
+	case resizable_vm_types.EkAutoprovisioningDisabledCgroupv1Detected:
 		p.status = LaunchStatus{phase: launchDisabledCgroupv1, source: launchUndefined}
-	} else if p.mode == resizable_vm_types.EkAutoprovisioningUnspecified {
+	case resizable_vm_types.EkAutoprovisioningUnspecified:
 		p.status = LaunchStatus{phase: launchCoarseGrainedResize, source: launchUndefined}
-	} else {
+	default:
 		klog.Errorf("Unrecognized EkAutoprovisioningMode, defaulting to disabled: %q", p.mode)
 		p.status = LaunchStatus{phase: launchNotEnabled, source: launchUndefined}
 	}

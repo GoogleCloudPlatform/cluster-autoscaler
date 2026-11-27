@@ -886,7 +886,6 @@ func TestNodeLevelBackoffTriggersClusterLevelBackoffWithExperimentManager(t *tes
 
 type mockCloudProvider struct {
 	mock.Mock
-	cloudProvider
 }
 
 func (m *mockCloudProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {

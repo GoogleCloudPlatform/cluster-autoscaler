@@ -670,8 +670,11 @@ func removeScheduledLookaheadPods(resizableSnapshot operationtracker.ResizableNo
 		for _, podInfo := range pods {
 			pod := podInfo.Pod
 			if lookaheadbuffer.IsLookaheadPod(pod) {
+				if err := nodeInfo.RemovePod(klog.Background(), pod); err != nil {
+					klog.Warningf("Removing lookahead pod %q from node %q failed: %v", pod.Name, nodeInfo.Node().Name, err)
+					continue
+				}
 				laPods = append(laPods, pod)
-				nodeInfo.RemovePod(klog.Background(), pod)
 			}
 		}
 	}

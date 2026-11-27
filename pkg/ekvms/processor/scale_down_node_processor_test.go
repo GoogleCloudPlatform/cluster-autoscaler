@@ -1932,7 +1932,7 @@ func TestScaleDownProcess(t *testing.T) {
 					}
 					gotPodSpecs := []v1.PodSpec{}
 					for _, podInfo := range nodeInfo.Pods() {
-						gotPodSpecs = append(gotPodSpecs, podInfo.Pod.Spec)
+						gotPodSpecs = append(gotPodSpecs, podInfo.Spec)
 					}
 					if diff := cmp.Diff(wantPodSpecs, gotPodSpecs); diff != "" {
 						t.Errorf("node %q has unexpected pods (-want +got):\n%s", nodeInfo.Node().Name, diff)
