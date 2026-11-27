@@ -49,7 +49,6 @@ import (
 	base_backoff "sigs.k8s.io/cluster-autoscaler/pkg/utils/backoff"
 	kube_util "sigs.k8s.io/cluster-autoscaler/pkg/utils/kubernetes"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
-	. "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/machineselection"
 	gke_backoff "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/backoff"
@@ -83,8 +82,8 @@ func TestProcessNodeGroupList(t *testing.T) {
 		"n1 custom machine type":  "custom-48-184320",
 	} {
 		t.Run(testName, func(t *testing.T) {
-			p1 := BuildTestPod("p1", 100, 100)
-			n1 := BuildTestNode("ng1-xxx", 4000, 1000000)
+			p1 := test.BuildTestPod("p1", 100, 100)
+			n1 := test.BuildTestNode("ng1-xxx", 4000, 1000000)
 			ni1 := framework.NewTestNodeInfo(n1)
 
 			debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(true)
@@ -145,15 +144,15 @@ func TestProcessNodeGroupList(t *testing.T) {
 
 			nodeInfo := nodeInfos["autoprovisioned-"+machineType]
 			assert.Equal(t, 1, len(nodeInfo.Pods()))
-			assert.Contains(t, nodeInfo.Pods()[0].Pod.Name, "test-ds")
+			assert.Contains(t, nodeInfo.Pods()[0].Name, "test-ds")
 		})
 	}
 }
 
 func TestProcessNodeGroupListTooMany(t *testing.T) {
-	x1 := BuildTestNode("X1-cde", 4000, 1000000)
+	x1 := test.BuildTestNode("X1-cde", 4000, 1000000)
 	xi1 := framework.NewTestNodeInfo(x1)
-	p1 := BuildTestPod("p1", 100, 100)
+	p1 := test.BuildTestPod("p1", 100, 100)
 
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
 		WithMachineTypes("n2-standard-4", "n2-standard-8").
@@ -198,8 +197,8 @@ func TestProcessNodeGroupListTooMany(t *testing.T) {
 }
 
 func TestProcessNodeGroupListWithDaemonSetMutation(t *testing.T) {
-	p1 := BuildTestPod("p1", 100, 100)
-	n1 := BuildTestNode("ng1-xxx", 4000, 1000000)
+	p1 := test.BuildTestPod("p1", 100, 100)
+	n1 := test.BuildTestNode("ng1-xxx", 4000, 1000000)
 	ni1 := framework.NewTestNodeInfo(n1)
 
 	debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(true)
@@ -299,10 +298,10 @@ func TestProcessNodeGroupListWithDaemonSetMutation(t *testing.T) {
 	nodeInfo := nodeInfos["autoprovisioned-"+machineType]
 	assert.Equal(t, 1, len(nodeInfo.Pods()))
 	podInfo := nodeInfo.Pods()[0]
-	assert.Contains(t, podInfo.Pod.Name, "test-ds")
+	assert.Contains(t, podInfo.Name, "test-ds")
 
 	// Check that the mutation (Overhead) was indeed injected!
-	assert.Equal(t, resource.MustParse("1500m"), podInfo.Pod.Spec.Overhead[apiv1.ResourceCPU])
+	assert.Equal(t, resource.MustParse("1500m"), podInfo.Spec.Overhead[apiv1.ResourceCPU])
 }
 
 func TestCreateNodeGroup(t *testing.T) {
@@ -402,7 +401,7 @@ func createNodeGroupTestContext(createNodeGroupErr error) (*AutoprovisioningNode
 }
 
 func TestBackoffNodeGroup(t *testing.T) {
-	p1 := BuildTestPod("p1", 100, 100)
+	p1 := test.BuildTestPod("p1", 100, 100)
 
 	fakeClient := &fake.Clientset{}
 	fakeLogRecorder, _ := utils.NewStatusMapRecorder(fakeClient, "kube-system", kube_record.NewFakeRecorder(5), false, "test-configmap")
@@ -462,7 +461,7 @@ func TestBackoffNodeGroup(t *testing.T) {
 }
 
 func TestAddDeletedNodeGroup(t *testing.T) {
-	p1 := BuildTestPod("p1", 100, 100)
+	p1 := test.BuildTestPod("p1", 100, 100)
 
 	fakeClient := &fake.Clientset{}
 	fakeLogRecorder, _ := utils.NewStatusMapRecorder(fakeClient, "kube-system", kube_record.NewFakeRecorder(5), false, "test-configmap")
@@ -523,9 +522,9 @@ func TestAddDeletedNodeGroup(t *testing.T) {
 func TestA100GPU(t *testing.T) {
 	for _, gpuType := range []string{machinetypes.NvidiaTeslaA100.Name(), machinetypes.NvidiaA100_80gb.Name()} {
 		t.Run(gpuType, func(t *testing.T) {
-			p1 := BuildTestPod("p1", 100, 100)
-			RequestGpuForPod(p1, 1)
-			TolerateGpuForPod(p1)
+			p1 := test.BuildTestPod("p1", 100, 100)
+			test.RequestGpuForPod(p1, 1)
+			test.TolerateGpuForPod(p1)
 			p1.Spec.NodeSelector = map[string]string{"cloud.google.com/gke-accelerator": gpuType}
 
 			fakeClient := &fake.Clientset{}
@@ -612,9 +611,9 @@ func TestGpuPartitioning(t *testing.T) {
 		},
 	} {
 		t.Run(tc.gpuType, func(t *testing.T) {
-			p1 := BuildTestPod("p1", 100, 100)
-			RequestGpuForPod(p1, 1)
-			TolerateGpuForPod(p1)
+			p1 := test.BuildTestPod("p1", 100, 100)
+			test.RequestGpuForPod(p1, 1)
+			test.TolerateGpuForPod(p1)
 			p1.Spec.NodeSelector = map[string]string{
 				labels.GPULabel:              tc.gpuType,
 				labels.GPUPartitionSizeLabel: tc.partitionSize,
@@ -779,7 +778,7 @@ func TestTPUv4(t *testing.T) {
 }
 
 func TestConfidentialNodesEnabled(t *testing.T) {
-	p1 := BuildTestPod("p1", 100, 100)
+	p1 := test.BuildTestPod("p1", 100, 100)
 
 	fakeClient := &fake.Clientset{}
 	fakeLogRecorder, _ := utils.NewStatusMapRecorder(fakeClient, "kube-system", kube_record.NewFakeRecorder(5), false, "test-configmap")
@@ -906,7 +905,7 @@ func TestExtendedDurationPodAndPPVM(t *testing.T) {
 		wantNodeGroupsWithoutLabels [][]string
 	}{
 		"extended duration pods get EDP and non EDP nodegroups": {
-			pod:                addExtendedDurationPodLabel(BuildTestPod("p1", 100, 100), "100m"),
+			pod:                addExtendedDurationPodLabel(test.BuildTestPod("p1", 100, 100), "100m"),
 			expectedNodeGroups: 6,
 			wantNodeGroupsWithLabels: []map[string]string{
 				{labels.ExtendedDurationPodsLabel: "100m"},
@@ -918,7 +917,7 @@ func TestExtendedDurationPodAndPPVM(t *testing.T) {
 			},
 		},
 		"pod-per-vms only get ppvm node group": {
-			pod:                addPodPerVMInfo(BuildTestPod("p1", 100, 100), "100m"),
+			pod:                addPodPerVMInfo(test.BuildTestPod("p1", 100, 100), "100m"),
 			expectedNodeGroups: 3,
 			wantNodeGroupsWithLabels: []map[string]string{
 				{labels.PodPerVMSizeLabel: "100m", labels.PodCapacityLabel: "1"},
@@ -928,7 +927,7 @@ func TestExtendedDurationPodAndPPVM(t *testing.T) {
 			},
 		},
 		"pod-per-vms with EDP get ppvm + (ppvm edp) nodegroups": {
-			pod:                addExtendedDurationPodLabel(addPodPerVMInfo(BuildTestPod("p1", 100, 100), "100m"), "100m"),
+			pod:                addExtendedDurationPodLabel(addPodPerVMInfo(test.BuildTestPod("p1", 100, 100), "100m"), "100m"),
 			expectedNodeGroups: 6,
 			wantNodeGroupsWithLabels: []map[string]string{
 				{labels.ExtendedDurationPodsLabel: "100m", labels.PodPerVMSizeLabel: "100m", labels.PodCapacityLabel: "1"},
@@ -1781,7 +1780,7 @@ func (m *edpTestGkeManager) GetMigTemplateNodeInfo(mig *gke.GkeMig) (*framework.
 		cpuMillis = mt.CPU * 1000
 		memBytes = mt.Memory
 	}
-	n := BuildTestNode(mig.GceRef().Name+"-template", cpuMillis, memBytes)
+	n := test.BuildTestNode(mig.GceRef().Name+"-template", cpuMillis, memBytes)
 	n.Labels = map[string]string{}
 	for k, v := range mig.Spec().Labels {
 		n.Labels[k] = v
@@ -1808,7 +1807,7 @@ func TestExtendedDurationPodStandardManagedComputeClass(t *testing.T) {
 	}
 
 	buildEdpPod := func(ccName string) *apiv1.Pod {
-		p := BuildTestPod("edp-pod", 200, 256*1024*1024)
+		p := test.BuildTestPod("edp-pod", 200, 256*1024*1024)
 		p.Spec.NodeSelector = map[string]string{
 			labels.ComputeClassLabel: ccName,
 		}

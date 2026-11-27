@@ -41,10 +41,8 @@ type instanceMetadata struct {
 // (where the NodePool's metadata must contain a superset of the CCC's required metadata).
 func prefixInstanceMetadata(instanceMetadata map[string]string) Metadata {
 	m := make(Metadata)
-	if instanceMetadata != nil {
-		for k, v := range instanceMetadata {
-			m[instanceMetadataPrefix+k] = v
-		}
+	for k, v := range instanceMetadata {
+		m[instanceMetadataPrefix+k] = v
 	}
 	if len(m) > 0 {
 		return m

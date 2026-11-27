@@ -369,7 +369,7 @@ func (s Selector) isE4Enabled(autopilotEnabled, autopilotManaged, isStateless bo
 	isE4EnabledInAutopilot := s.CloudProvider.IsResizableVmEnabledInAutopilot(machinetypes.E4.Name())
 	isE4EnabledOnManagedNodes := s.CloudProvider.IsResizableVmWithinPodFamilyEnabled(machinetypes.E4.Name())
 
-	if !(autopilotEnabled && isE4EnabledInAutopilot) && !(autopilotManaged && isE4EnabledOnManagedNodes) {
+	if (!autopilotEnabled || !isE4EnabledInAutopilot) && (!autopilotManaged || !isE4EnabledOnManagedNodes) {
 		return false
 	}
 
@@ -384,7 +384,7 @@ func (s Selector) isE4Enabled(autopilotEnabled, autopilotManaged, isStateless bo
 }
 
 func (s Selector) isExtendedFallbacksEnabled(autopilotEnabled, autopilotManaged, isStateless bool) bool {
-	if !(autopilotEnabled || autopilotManaged) {
+	if !autopilotEnabled && !autopilotManaged {
 		return false
 	}
 	// Before GA, we only want to enable fallbacks for stateless workloads. Once E4 is enabled for stateful workloads,
