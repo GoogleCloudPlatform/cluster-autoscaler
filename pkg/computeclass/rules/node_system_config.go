@@ -379,7 +379,7 @@ func (r *nodeSystemConfigRule) Matches(nodeGroup cloudprovider.NodeGroup) bool {
 
 	// Check for kubelet config.
 	var npKubeletConfig *gkeclient.NodeKubeletConfig
-	var ruleKubeletConfig *kubeletConfig = r.kubeletConfig
+	var ruleKubeletConfig = r.kubeletConfig
 	if mig.Spec() != nil && mig.Spec().KubeletConfig != nil {
 		npKubeletConfig = mig.Spec().KubeletConfig
 	}
@@ -1026,465 +1026,465 @@ func (r *nodeSystemConfigRule) TimeZone() *string {
 func WithSysctlsRule(sysctls map[string]string) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.sysctls = sysctls
+		r.linuxNodeConfig.sysctls = sysctls
 	}
 }
 
 func WithHugepageSize1gRule(hugepageSize1g int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+		if r.linuxNodeConfig == nil {
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		if r.nodeSystemConfigRule.linuxNodeConfig.hugepages == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig.hugepages = &hugepages{}
+		if r.linuxNodeConfig.hugepages == nil {
+			r.linuxNodeConfig.hugepages = &hugepages{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.hugepages.hugepageSize1g = &hugepageSize1g
+		r.linuxNodeConfig.hugepages.hugepageSize1g = &hugepageSize1g
 	}
 }
 
 func WithHugepageSize2mRule(hugepageSize2m int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+		if r.linuxNodeConfig == nil {
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		if r.nodeSystemConfigRule.linuxNodeConfig.hugepages == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig.hugepages = &hugepages{}
+		if r.linuxNodeConfig.hugepages == nil {
+			r.linuxNodeConfig.hugepages = &hugepages{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.hugepages.hugepageSize2m = &hugepageSize2m
+		r.linuxNodeConfig.hugepages.hugepageSize2m = &hugepageSize2m
 	}
 }
 
 func WithTransparentHugepageEnabledRule(thpEnabled string) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.transparentHugepageEnabled = &thpEnabled
+		r.linuxNodeConfig.transparentHugepageEnabled = &thpEnabled
 	}
 }
 
 func WithTransparentHugepageDefragRule(thpDefrag string) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.transparentHugepageDefrag = &thpDefrag
+		r.linuxNodeConfig.transparentHugepageDefrag = &thpDefrag
 	}
 }
 
 func WithCpuCfsQuotaRule(cpuCfsQuota bool) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.cpuCfsQuota = &cpuCfsQuota
+		r.kubeletConfig.cpuCfsQuota = &cpuCfsQuota
 	}
 }
 
 func WithCpuCfsQuotaPeriodRule(cpuCfsQuotaPeriod string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.cpuCfsQuotaPeriod = &cpuCfsQuotaPeriod
+		r.kubeletConfig.cpuCfsQuotaPeriod = &cpuCfsQuotaPeriod
 	}
 }
 
 func WithCpuManagerPolicyRule(cpuManagerPolicy string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.cpuManagerPolicy = &cpuManagerPolicy
+		r.kubeletConfig.cpuManagerPolicy = &cpuManagerPolicy
 	}
 }
 
 func WithPodPidsLimitRule(podPidsLimit int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.podPidsLimit = &podPidsLimit
+		r.kubeletConfig.podPidsLimit = &podPidsLimit
 	}
 }
 
 func WithImageGcLowThresholdPercentRule(imageGcLowThresholdPercent int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.imageGcLowThresholdPercent = &imageGcLowThresholdPercent
+		r.kubeletConfig.imageGcLowThresholdPercent = &imageGcLowThresholdPercent
 	}
 }
 
 func WithImageGcHighThresholdPercentRule(imageGcHighThresholdPercent int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.imageGcHighThresholdPercent = &imageGcHighThresholdPercent
+		r.kubeletConfig.imageGcHighThresholdPercent = &imageGcHighThresholdPercent
 	}
 }
 
 func WithImageMinimumGcAgeRule(imageMinimumGcAge string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.imageMinimumGcAge = &imageMinimumGcAge
+		r.kubeletConfig.imageMinimumGcAge = &imageMinimumGcAge
 	}
 }
 
 func WithImageMaximumGcAgeRule(imageMaximumGcAge string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.imageMaximumGcAge = &imageMaximumGcAge
+		r.kubeletConfig.imageMaximumGcAge = &imageMaximumGcAge
 	}
 }
 
 func WithContainerLogMaxSizeRule(containerLogMaxSize string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.containerLogMaxSize = &containerLogMaxSize
+		r.kubeletConfig.containerLogMaxSize = &containerLogMaxSize
 	}
 }
 
 func WithContainerLogMaxFilesRule(containerLogMaxFiles int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.containerLogMaxFiles = &containerLogMaxFiles
+		r.kubeletConfig.containerLogMaxFiles = &containerLogMaxFiles
 	}
 }
 
 func WithContainerLogMaxWorkersRule(containerLogMaxWorkers int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.containerLogMaxWorkers = &containerLogMaxWorkers
+		r.kubeletConfig.containerLogMaxWorkers = &containerLogMaxWorkers
 	}
 }
 
 func WithContainerLogMonitorIntervalRule(containerLogMonitorInterval string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.containerLogMonitorInterval = &containerLogMonitorInterval
+		r.kubeletConfig.containerLogMonitorInterval = &containerLogMonitorInterval
 	}
 }
 
 func WithAllowedUnsafeSysctlsRule(allowedUnsafeSysctls []string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.allowedUnsafeSysctls = allowedUnsafeSysctls
+		r.kubeletConfig.allowedUnsafeSysctls = allowedUnsafeSysctls
 	}
 }
 
 func WithMaxParallelImagePullsRule(maxParallelImagePulls int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.maxParallelImagePulls = &maxParallelImagePulls
+		r.kubeletConfig.maxParallelImagePulls = &maxParallelImagePulls
 	}
 }
 func WithSingleProcessOOMKill(singleProcessOOMKill bool) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.singleProcessOOMKill = &singleProcessOOMKill
+		r.kubeletConfig.singleProcessOOMKill = &singleProcessOOMKill
 	}
 }
 
 func WithInsecureKubeletReadonlyPortEnabledRule(insecureKubeletReadonlyPortEnabled bool) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.insecureKubeletReadonlyPortEnabled = &insecureKubeletReadonlyPortEnabled
+		r.kubeletConfig.insecureKubeletReadonlyPortEnabled = &insecureKubeletReadonlyPortEnabled
 	}
 }
 
 func WithEvictionSoftMemoryAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoft == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoft = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoft == nil {
+			r.kubeletConfig.evictionSoft = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoft.memoryAvailable = &val
+		r.kubeletConfig.evictionSoft.memoryAvailable = &val
 	}
 }
 
 func WithEvictionSoftNodefsAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoft == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoft = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoft == nil {
+			r.kubeletConfig.evictionSoft = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoft.nodefsAvailable = &val
+		r.kubeletConfig.evictionSoft.nodefsAvailable = &val
 	}
 }
 
 func WithEvictionSoftImagefsAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoft == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoft = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoft == nil {
+			r.kubeletConfig.evictionSoft = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoft.imagefsAvailable = &val
+		r.kubeletConfig.evictionSoft.imagefsAvailable = &val
 	}
 }
 
 func WithEvictionSoftImagefsInodesFreeRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoft == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoft = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoft == nil {
+			r.kubeletConfig.evictionSoft = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoft.imagefsInodesFree = &val
+		r.kubeletConfig.evictionSoft.imagefsInodesFree = &val
 	}
 }
 
 func WithEvictionSoftNodefsInodesFreeRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoft == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoft = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoft == nil {
+			r.kubeletConfig.evictionSoft = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoft.nodefsInodesFree = &val
+		r.kubeletConfig.evictionSoft.nodefsInodesFree = &val
 	}
 }
 
 func WithEvictionSoftPidAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoft == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoft = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoft == nil {
+			r.kubeletConfig.evictionSoft = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoft.pidAvailable = &val
+		r.kubeletConfig.evictionSoft.pidAvailable = &val
 	}
 }
 
 func WithEvictionSoftGracePeriodMemoryAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoftGracePeriod == nil {
+			r.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod.memoryAvailable = &val
+		r.kubeletConfig.evictionSoftGracePeriod.memoryAvailable = &val
 	}
 }
 
 func WithEvictionSoftGracePeriodNodefsAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoftGracePeriod == nil {
+			r.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod.nodefsAvailable = &val
+		r.kubeletConfig.evictionSoftGracePeriod.nodefsAvailable = &val
 	}
 }
 
 func WithEvictionSoftGracePeriodImagefsAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoftGracePeriod == nil {
+			r.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod.imagefsAvailable = &val
+		r.kubeletConfig.evictionSoftGracePeriod.imagefsAvailable = &val
 	}
 }
 
 func WithEvictionSoftGracePeriodImagefsInodesFreeRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoftGracePeriod == nil {
+			r.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod.imagefsInodesFree = &val
+		r.kubeletConfig.evictionSoftGracePeriod.imagefsInodesFree = &val
 	}
 }
 
 func WithEvictionSoftGracePeriodNodefsInodesFreeRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoftGracePeriod == nil {
+			r.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod.nodefsInodesFree = &val
+		r.kubeletConfig.evictionSoftGracePeriod.nodefsInodesFree = &val
 	}
 }
 
 func WithEvictionSoftGracePeriodPidAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
+		if r.kubeletConfig.evictionSoftGracePeriod == nil {
+			r.kubeletConfig.evictionSoftGracePeriod = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionSoftGracePeriod.pidAvailable = &val
+		r.kubeletConfig.evictionSoftGracePeriod.pidAvailable = &val
 	}
 }
 
 func WithEvictionMinimumReclaimMemoryAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
+		if r.kubeletConfig.evictionMinimumReclaim == nil {
+			r.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim.memoryAvailable = &val
+		r.kubeletConfig.evictionMinimumReclaim.memoryAvailable = &val
 	}
 }
 
 func WithEvictionMinimumReclaimNodefsAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
+		if r.kubeletConfig.evictionMinimumReclaim == nil {
+			r.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim.nodefsAvailable = &val
+		r.kubeletConfig.evictionMinimumReclaim.nodefsAvailable = &val
 	}
 }
 
 func WithEvictionMinimumReclaimImagefsAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
+		if r.kubeletConfig.evictionMinimumReclaim == nil {
+			r.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim.imagefsAvailable = &val
+		r.kubeletConfig.evictionMinimumReclaim.imagefsAvailable = &val
 	}
 }
 
 func WithEvictionMinimumReclaimImagefsInodesFreeRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
+		if r.kubeletConfig.evictionMinimumReclaim == nil {
+			r.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim.imagefsInodesFree = &val
+		r.kubeletConfig.evictionMinimumReclaim.imagefsInodesFree = &val
 	}
 }
 
 func WithEvictionMinimumReclaimNodefsInodesFreeRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
+		if r.kubeletConfig.evictionMinimumReclaim == nil {
+			r.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim.nodefsInodesFree = &val
+		r.kubeletConfig.evictionMinimumReclaim.nodefsInodesFree = &val
 	}
 }
 
 func WithEvictionMinimumReclaimPidAvailableRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim == nil {
-			r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
+		if r.kubeletConfig.evictionMinimumReclaim == nil {
+			r.kubeletConfig.evictionMinimumReclaim = &evictionThresholds{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionMinimumReclaim.pidAvailable = &val
+		r.kubeletConfig.evictionMinimumReclaim.pidAvailable = &val
 	}
 }
 
 func WithEvictionMaxPodGracePeriodSecondsRule(val int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.evictionMaxPodGracePeriodSeconds = &val
+		r.kubeletConfig.evictionMaxPodGracePeriodSeconds = &val
 	}
 }
 
 func WithTopologyManagerPolicyRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.topologyManagerPolicy = &val
+		r.kubeletConfig.topologyManagerPolicy = &val
 	}
 }
 
 func WithTopologyManagerScopeRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.topologyManagerScope = &val
+		r.kubeletConfig.topologyManagerScope = &val
 	}
 }
 
 func WithMemoryManagerPolicyRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.memoryManagerPolicy = &val
+		r.kubeletConfig.memoryManagerPolicy = &val
 	}
 }
 
 func WithAccurateTimeConfigRule(config ccc_api.AccurateTimeConfig) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+		if r.linuxNodeConfig == nil {
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		if r.nodeSystemConfigRule.linuxNodeConfig.accurateTimeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig.accurateTimeConfig = &AccurateTimeConfig{}
+		if r.linuxNodeConfig.accurateTimeConfig == nil {
+			r.linuxNodeConfig.accurateTimeConfig = &AccurateTimeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.accurateTimeConfig.EnablePtpKvmTimeSync = config.EnablePtpKvmTimeSync
+		r.linuxNodeConfig.accurateTimeConfig.EnablePtpKvmTimeSync = config.EnablePtpKvmTimeSync
 	}
 }
 
 func WithSwapConfigRule(config ccc_api.SwapConfig) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+		if r.linuxNodeConfig == nil {
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
 		swapConfig := &SwapConfig{
 			Enabled: config.Enabled,
@@ -1520,30 +1520,30 @@ func WithSwapConfigRule(config ccc_api.SwapConfig) RuleOption {
 				DiskCount: config.DedicatedLocalSsdProfile.DiskCount,
 			}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.swapConfig = swapConfig
+		r.linuxNodeConfig.swapConfig = swapConfig
 	}
 }
 
 func WithNodeVfioConfigRule(config ccc_api.NodeVfioConfig) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+		if r.linuxNodeConfig == nil {
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		if r.nodeSystemConfigRule.linuxNodeConfig.nodeVfioConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig.nodeVfioConfig = &NodeVfioConfig{}
+		if r.linuxNodeConfig.nodeVfioConfig == nil {
+			r.linuxNodeConfig.nodeVfioConfig = &NodeVfioConfig{}
 		}
 		if config.DmaEntryLimit != nil {
-			r.nodeSystemConfigRule.linuxNodeConfig.nodeVfioConfig.DmaEntryLimit = config.DmaEntryLimit
+			r.linuxNodeConfig.nodeVfioConfig.DmaEntryLimit = config.DmaEntryLimit
 		}
 	}
 }
 
 func WithDiskIoSchedulerRule(config ccc_api.DiskIoScheduler) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+		if r.linuxNodeConfig == nil {
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.diskIoScheduler = &DiskIoScheduler{
+		r.linuxNodeConfig.diskIoScheduler = &DiskIoScheduler{
 			NodeSystemIoScheduler:       config.NodeSystemIoScheduler,
 			NodeAttachedDiskIoScheduler: config.NodeAttachedDiskIoScheduler,
 		}
@@ -1552,31 +1552,31 @@ func WithDiskIoSchedulerRule(config ccc_api.DiskIoScheduler) RuleOption {
 
 func WithShutdownGracePeriodSecondsRule(val int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.shutdownGracePeriodSeconds = &val
+		r.kubeletConfig.shutdownGracePeriodSeconds = &val
 	}
 }
 
 func WithShutdownGracePeriodCriticalPodsSecondsRule(val int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.shutdownGracePeriodCriticalPodsSeconds = &val
+		r.kubeletConfig.shutdownGracePeriodCriticalPodsSeconds = &val
 	}
 }
 
 func WithCrashLoopBackOffMaxContainerRestartPeriodRule(val string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		if r.nodeSystemConfigRule.kubeletConfig.crashLoopBackOff == nil {
-			r.nodeSystemConfigRule.kubeletConfig.crashLoopBackOff = &crashLoopBackOff{}
+		if r.kubeletConfig.crashLoopBackOff == nil {
+			r.kubeletConfig.crashLoopBackOff = &crashLoopBackOff{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.crashLoopBackOff.maxContainerRestartPeriod = &val
+		r.kubeletConfig.crashLoopBackOff.maxContainerRestartPeriod = &val
 	}
 }
 
@@ -1633,63 +1633,63 @@ type KernelOverrides struct {
 func WithAdditionalEtcHostsRule(val []*EtcHostsEntry) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.additionalEtcHosts = val
+		r.linuxNodeConfig.additionalEtcHosts = val
 	}
 }
 
 func WithAdditionalEtcResolvConfRule(val []*ResolvedConfEntry) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.additionalEtcResolvConf = val
+		r.linuxNodeConfig.additionalEtcResolvConf = val
 	}
 }
 
 func WithAdditionalEtcSystemdResolvedConfRule(val []*ResolvedConfEntry) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.additionalEtcSystemdResolvedConf = val
+		r.linuxNodeConfig.additionalEtcSystemdResolvedConf = val
 	}
 }
 
 func WithCustomNodeInitRule(val *CustomNodeInit) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.customNodeInit = val
+		r.linuxNodeConfig.customNodeInit = val
 	}
 }
 
 func WithKernelOverridesRule(val *KernelOverrides) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.kernelOverrides = val
+		r.linuxNodeConfig.kernelOverrides = val
 	}
 }
 
 func WithTimeZoneRule(val string) RuleOption {
 	return func(r *rule) {
 		if r.linuxNodeConfig == nil {
-			r.nodeSystemConfigRule.linuxNodeConfig = &linuxNodeConfig{}
+			r.linuxNodeConfig = &linuxNodeConfig{}
 		}
-		r.nodeSystemConfigRule.linuxNodeConfig.timeZone = &val
+		r.linuxNodeConfig.timeZone = &val
 	}
 }
 
 func WithReservedResourcesConfigRule(cpuReserved, memoryReserved *int64) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.reservedResourcesConfig = &reservedResourcesConfig{
+		r.kubeletConfig.reservedResourcesConfig = &reservedResourcesConfig{
 			cpuReservedMillicore: cpuReserved,
 			memoryReservedMib:    memoryReserved,
 		}
@@ -1698,10 +1698,10 @@ func WithReservedResourcesConfigRule(cpuReserved, memoryReserved *int64) RuleOpt
 
 func WithReservedSystemCpusRule(reservedSystemCpus string) RuleOption {
 	return func(r *rule) {
-		if r.nodeSystemConfigRule.kubeletConfig == nil {
-			r.nodeSystemConfigRule.kubeletConfig = &kubeletConfig{}
+		if r.kubeletConfig == nil {
+			r.kubeletConfig = &kubeletConfig{}
 		}
-		r.nodeSystemConfigRule.kubeletConfig.reservedSystemCpus = &reservedSystemCpus
+		r.kubeletConfig.reservedSystemCpus = &reservedSystemCpus
 	}
 }
 
@@ -1794,7 +1794,7 @@ func compareLruGen(rule *LRUGen, np *gkeclient.LRUGen) bool {
 	if rule == nil || np == nil {
 		return false
 	}
-	if (rule.Enabled == nil && np.Enabled != false) || (rule.Enabled != nil && *rule.Enabled != np.Enabled) {
+	if (rule.Enabled == nil && np.Enabled) || (rule.Enabled != nil && *rule.Enabled != np.Enabled) {
 		return false
 	}
 	if (rule.MinTtlMs == nil && np.MinTtlMs != 0) || (rule.MinTtlMs != nil && int64(*rule.MinTtlMs) != np.MinTtlMs) {

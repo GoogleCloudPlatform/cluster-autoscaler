@@ -61,6 +61,6 @@ func (r *taintsRule) UserDefinedTaints() []apiv1.Taint {
 // WithTaintsRule returns RuleOption adding TaintsRule.
 func WithTaintsRule(taints []apiv1.Taint) RuleOption {
 	return func(r *rule) {
-		r.taintsRule.taints = taints
+		r.taints = taints
 	}
 }

@@ -45,6 +45,6 @@ func (r *minEstimatedUptimeRule) MinEstimatedSpotUptimeMinutes() *int {
 // WithMinEstimatedUptimeRule returns a RuleOption adding MinEstimatedUptimeRule.
 func WithMinEstimatedUptimeRule(minEstimatedUptimeMinutes *int) RuleOption {
 	return func(r *rule) {
-		r.minEstimatedUptimeRule.minEstimatedUptimeMinutes = minEstimatedUptimeMinutes
+		r.minEstimatedUptimeMinutes = minEstimatedUptimeMinutes
 	}
 }

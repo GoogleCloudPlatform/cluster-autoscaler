@@ -43,6 +43,6 @@ func (r *allocationStrategyRule) AllocationStrategy() *v1.AllocationStrategy {
 // WithAllocationStrategyRule returns RuleOption adding AllocationStrategyRule.
 func WithAllocationStrategyRule(strategy *v1.AllocationStrategy) RuleOption {
 	return func(r *rule) {
-		r.allocationStrategyRule.strategy = strategy
+		r.strategy = strategy
 	}
 }

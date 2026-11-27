@@ -51,6 +51,6 @@ func (r *maxPodsPerNodeRule) MaxPodsPerNode() int {
 // WithMaxPodsPerNodeRule returns RuleOption setting MaxPodsPerNodeRule.
 func WithMaxPodsPerNodeRule(mppn *int) RuleOption {
 	return func(r *rule) {
-		r.maxPodsPerNodeRule.maxPodsPerNode = mppn
+		r.maxPodsPerNode = mppn
 	}
 }

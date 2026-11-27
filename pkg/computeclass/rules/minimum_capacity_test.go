@@ -52,6 +52,6 @@ func TestWithTargetNodeCountRule(t *testing.T) {
 	opt := WithTargetNodeCountRule(&val)
 	opt(r)
 
-	assert.NotNil(t, r.minimumCapacityRule.TargetNodeCount())
-	assert.Equal(t, 20, *r.minimumCapacityRule.TargetNodeCount())
+	assert.NotNil(t, r.TargetNodeCount())
+	assert.Equal(t, 20, *r.TargetNodeCount())
 }

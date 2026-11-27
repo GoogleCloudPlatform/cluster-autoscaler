@@ -49,6 +49,6 @@ func (r *maxRunDurationRule) MaxRunDurationSeconds() *int {
 // WithMaxRunDurationRule returns RuleOption adding MaxRunDurationRule.
 func WithMaxRunDurationRule(maxRunDurationSeconds *int) RuleOption {
 	return func(r *rule) {
-		r.maxRunDurationRule.maxRunDurationSeconds = maxRunDurationSeconds
+		r.maxRunDurationSeconds = maxRunDurationSeconds
 	}
 }

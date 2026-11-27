@@ -199,7 +199,7 @@ func (r *reservationsRule) Reservations() []Reservation {
 func WithReservationsRule(reservation *Reservation) RuleOption {
 	return func(r *rule) {
 		if reservation != nil {
-			r.reservationsRule.reservations = append(r.reservationsRule.reservations, *reservation)
+			r.reservations = append(r.reservations, *reservation)
 		}
 	}
 }

@@ -45,6 +45,6 @@ func (r *minimumCapacityRule) TargetNodeCount() *int {
 // WithTargetNodeCountRule returns RuleOption setting TargetNodeCount.
 func WithTargetNodeCountRule(targetNodeCount *int) RuleOption {
 	return func(r *rule) {
-		r.minimumCapacityRule.targetNodeCount = targetNodeCount
+		r.targetNodeCount = targetNodeCount
 	}
 }
