@@ -52,7 +52,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/processors/locationpolicy"
 	provreqcache "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/cache"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/manager"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
 	prpods "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/provreqstate"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/queuedwrapper"
@@ -78,7 +77,7 @@ const (
 )
 
 var (
-	provisioningRequestStillRetriableErr = fmt.Errorf("Provisioning Request cannot be failed because it's still retriable")
+	errProvisioningRequestStillRetriable = fmt.Errorf("provisioning request cannot be failed because it's still retriable")
 )
 
 type GkeCloudProvider interface {
@@ -200,7 +199,7 @@ func (o *Orchestrator) ScaleUp(
 		}
 	}
 
-	tracker, err := o.quotasTrackerFactory.NewQuotasTracker(context.TODO(), o.autoscalingContext, nodes)
+	tracker, err := o.quotasTrackerFactory.NewMaxQuotasTracker(context.TODO(), o.autoscalingContext, nodes)
 	if err != nil {
 		return scaleUpError(&status.ScaleUpStatus{}, errors.ToAutoscalerError(errors.InternalError, err).AddPrefix("could not create quotas tracker: "))
 	}
@@ -228,7 +227,7 @@ func (o *Orchestrator) ScaleUp(
 		prNamespace := prGroups[0].ID.Namespace
 		prName := prGroups[0].ID.Name
 		klog.V(1).Infof("No expansion options for ProvisioningRequest %s/%s", prNamespace, prName)
-		if err := o.failProvisioningRequest(prNamespace, prName, skippedNodeGroups, now); err != nil && err != provisioningRequestStillRetriableErr {
+		if err := o.failProvisioningRequest(prNamespace, prName, skippedNodeGroups, now); err != nil && err != errProvisioningRequestStillRetriable {
 			return scaleUpError(&status.ScaleUpStatus{}, errors.ToAutoscalerError(errors.InternalError, err))
 		}
 		return &status.ScaleUpStatus{
@@ -272,7 +271,7 @@ func (o *Orchestrator) ScaleUp(
 			createdNodeGroups = append(createdNodeGroups, createNodeGroupResult.ExtraCreatedNodeGroups...)
 
 			// The node templates before and after NG creation might be slightly different, specifically wrt nodepool names and zone selectors, we need to recalculate the options
-			expansionOptions, compositeOptionsMap, skippedNodeGroups, aErr = o.computeExpansionOptions(createdNodeGroups, skippedNodeGroups, nodes, nodeInfos, prGroups, tracker, now, isParallel)
+			_, compositeOptionsMap, skippedNodeGroups, aErr = o.computeExpansionOptions(createdNodeGroups, skippedNodeGroups, nodes, nodeInfos, prGroups, tracker, now, isParallel)
 			if aErr != nil {
 				return scaleUpError(&status.ScaleUpStatus{}, aErr)
 			}
@@ -733,7 +732,7 @@ func (o *Orchestrator) provReqPodCount(provReqID prpods.ProvReqID) (int, error) 
 	prNamespace, prName := provReqID.Namespace, provReqID.Name
 	pr := o.prCache.PendingProvReq(prNamespace, prName)
 	if pr == nil {
-		return 0, fmt.Errorf("Provisioning Request %s/%s was not found in cache", prNamespace, prName)
+		return 0, fmt.Errorf("provisioning request %s/%s was not found in cache", prNamespace, prName)
 	}
 
 	expectedTotalProvReqPods := 0
@@ -1001,12 +1000,12 @@ func (o *Orchestrator) isParallelScaleupWithinResourceLimits(
 	}
 
 	// Check per-mig limits and total resources
-	tracker, err := o.quotasTrackerFactory.NewQuotasTracker(context.TODO(), o.autoscalingContext, nodes)
+	tracker, err := o.quotasTrackerFactory.NewMaxQuotasTracker(context.TODO(), o.autoscalingContext, nodes)
 	if err != nil {
 		return nil, errors.ToAutoscalerError(errors.InternalError, err).AddPrefix("could not create quotas tracker: ")
 	}
 	for _, option := range parallelizedOptions {
-		currentTargetSize, err := option.Option.NodeGroup.TargetSize(context.TODO())
+		currentTargetSize, err := option.NodeGroup.TargetSize(context.TODO())
 		if err != nil {
 			return nil, errors.ToAutoscalerError(errors.InternalError, err).AddPrefix("failed to get group target size: ")
 		}
@@ -1043,15 +1042,18 @@ func (o *Orchestrator) isWithinResourceLimits(
 	}
 
 	// Check if scale up fits fully within resource limits.
-	checkResult, err := tracker.CheckDelta(o.autoscalingContext, option.NodeGroup, nodeInfo.Node(), option.NodeCount)
+	var checkResult *resourcequotas.CheckDeltaResult
+	var err error
+	if applyDelta {
+		checkResult, err = tracker.ConsumeQuota(context.TODO(), o.autoscalingContext, option.NodeGroup, nodeInfo.Node(), option.NodeCount)
+	} else {
+		checkResult, err = tracker.CheckQuota(context.TODO(), o.autoscalingContext, option.NodeGroup, nodeInfo.Node(), option.NodeCount)
+	}
 	if err != nil {
 		return nil, errors.ToAutoscalerError(errors.InternalError, err).AddPrefix("failed to check resource quotas: ")
 	}
 	if checkResult.Exceeded() {
 		return orchestrator.NewMaxResourceLimitReached(checkResult.ExceededQuotas), nil
-	}
-	if applyDelta {
-		tracker.ApplyDelta(o.autoscalingContext, option.NodeGroup, nodeInfo.Node(), option.NodeCount)
 	}
 	return nil, nil
 }
@@ -1094,7 +1096,7 @@ func (o *Orchestrator) setParallelQueueingDetails(initialOption *CompositeOption
 	for _, option := range parallelOptions {
 		mig, ok := option.NodeGroup.(*gke.GkeMig)
 		if !ok {
-			return fmt.Errorf("Non-mig nodegroup in parallel options: %s", option.NodeGroup.Id())
+			return fmt.Errorf("non-mig nodegroup in parallel options: %s", option.NodeGroup.Id())
 		}
 		migs = append(migs, mig)
 	}
@@ -1109,10 +1111,10 @@ func (o *Orchestrator) setParallelQueueingDetails(initialOption *CompositeOption
 func (o *Orchestrator) setParallelQueueingDetailsForPR(prNamespace, prName string, migs []*gke.GkeMig) error {
 	pr := o.prCache.PendingProvReq(prNamespace, prName)
 	if pr == nil {
-		return fmt.Errorf("Provisioning Request %s/%s not found", prNamespace, prName)
+		return fmt.Errorf("provisioning request %s/%s not found", prNamespace, prName)
 	}
 	if len(migs) < 1 {
-		return fmt.Errorf("Trying to commit to zero migs")
+		return fmt.Errorf("trying to commit to zero migs")
 	}
 	mig := migs[0]
 
@@ -1144,17 +1146,17 @@ func (o *Orchestrator) setParallelQueueingDetailsForPR(prNamespace, prName strin
 func (o *Orchestrator) failProvisioningRequest(prNamespace, prName string, skippedNodeGroups map[cloudprovider.NodeGroup]status.Reasons, now time.Time) error {
 	pr := o.prCache.PendingProvReq(prNamespace, prName)
 	if pr == nil {
-		return fmt.Errorf("Provisioning Request %s/%s not found", prNamespace, prName)
+		return fmt.Errorf("provisioning request %s/%s not found", prNamespace, prName)
 	}
 
 	var baseError error
 	reason, message := reasons.GetReasonAndMessage(skippedNodeGroups)
 	if isRetriable(pr, now) {
 		if changed := provreqstate.UpdateOrSetProvisioningRequestCondition(pr, provreqv1.Accepted, v1.ConditionFalse, reason, message, v1.NewTime(now)); !changed {
-			return provisioningRequestStillRetriableErr
+			return errProvisioningRequestStillRetriable
 		}
 		klog.Warningf("Recently created pending Provisioning Request %s/%s couldn't get Accepted, because %q: %s", prNamespace, prName, reason, message)
-		baseError = provisioningRequestStillRetriableErr
+		baseError = errProvisioningRequestStillRetriable
 	} else {
 		err := provreqstate.SetStateCustomReasonMessage(pr, provreqstate.FailedState, reason, message, v1.NewTime(now))
 		if err != nil {
@@ -1177,8 +1179,8 @@ func (o *Orchestrator) getRemainingPods(egs []*equivalence.PodGroup, nodeGroups 
 	infos := o.wrappedOrchestrator.GetRemainingPods(context.TODO(), egs, nodeGroups, skipped, nodeInfos)
 	filtered := make([]status.NoScaleUpInfo, 0, len(infos))
 	for _, info := range infos {
-		_, consumingProvReq := pods.ProvisioningRequestName(info.Pod)
-		_, isInjected := pods.InjectedPodProvReqRef(info.Pod)
+		_, consumingProvReq := prpods.ProvisioningRequestName(info.Pod)
+		_, isInjected := prpods.InjectedPodProvReqRef(info.Pod)
 		if !consumingProvReq || isInjected {
 			filtered = append(filtered, info)
 		}

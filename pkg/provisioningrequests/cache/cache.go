@@ -134,7 +134,7 @@ func (c *QueuedProvisioningCache) PendingProvReqs() []*provreqwrapper.Provisioni
 	return c.pendingProvReqs
 }
 
-// IsUpcomingProvReq returns whether a provreq has a corresponding upcomming node pool.
+// IsUpcomingProvReq returns whether a provreq has a corresponding upcoming node pool.
 func (c *QueuedProvisioningCache) IsUpcomingProvReq(id prpods.ProvReqID) bool {
 	c.m.Lock()
 	defer c.m.Unlock()

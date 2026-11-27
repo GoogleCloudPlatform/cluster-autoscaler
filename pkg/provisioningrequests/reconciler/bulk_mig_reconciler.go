@@ -253,10 +253,10 @@ func (r *bulkMigReconciler) ignoreBulkMigsCorrespondingToOutOfSyncProvReqs(provR
 func (r *bulkMigReconciler) bulkMigForProvReq(pr *provreqwrapper.ProvisioningRequest) (gce.GceRef, bulkmig.Status, bool, error) {
 	qpr := queuedwrapper.ToQueuedProvisioningRequest(*pr)
 	if qpr.NodeGroupName() == nil || *qpr.NodeGroupName() == "" || qpr.SelectedZone() == nil || *qpr.SelectedZone() == "" {
-		return gce.GceRef{}, bulkmig.Status{}, false, fmt.Errorf("Provisioning Requests %s/%s is missing NodeGroupName/SelectedZone, got details: %+v", pr.Namespace, pr.Name, pr.Status.ProvisioningClassDetails)
+		return gce.GceRef{}, bulkmig.Status{}, false, fmt.Errorf("provisioning request %s/%s is missing NodeGroupName/SelectedZone, got details: %+v", pr.Namespace, pr.Name, pr.Status.ProvisioningClassDetails)
 	}
 	if qpr.ResizeRequestName() != nil && *qpr.ResizeRequestName() != "" {
-		return gce.GceRef{}, bulkmig.Status{}, false, fmt.Errorf("Provisioning Requests %s/%s has Resize Request details: %+v", pr.Namespace, pr.Name, pr.Status.ProvisioningClassDetails)
+		return gce.GceRef{}, bulkmig.Status{}, false, fmt.Errorf("provisioning request %s/%s has Resize Request details: %+v", pr.Namespace, pr.Name, pr.Status.ProvisioningClassDetails)
 	}
 
 	migRef := gce.GceRef{Name: *qpr.NodeGroupName(), Zone: *qpr.SelectedZone(), Project: r.projectId}

@@ -24,14 +24,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	apiv1 "k8s.io/api/core/v1"
-	v1 "k8s.io/api/core/v1"
 	k8sapimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	provreqv1 "k8s.io/autoscaler/cluster-autoscaler/apis/provisioningrequest/autoscaling.x-k8s.io/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	resizerequestclient "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/resizerequest"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
-	provreqcache "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/cache"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/common"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/provreqstate"
@@ -135,7 +133,7 @@ func obtainabilityStrategyProvReqInState(namespace, name string, state provreqst
 
 func provReqInStateWithoutPodTemplates(namespace, name, resizeRequestName, nodeGroupName string, state provreqstate.ProvisioningRequestState, creationTime time.Time, opts ...provreqstate.ProvReqOption) *provreqwrapper.ProvisioningRequest {
 	pr := provreqstate.ProvisioningRequestInStateForTests(namespace, name, resizeRequestName, nodeGroupName, state, creationTime, exampleTimeInc, provreqstate.WithCreationTime(creationTime))
-	return provreqwrapper.NewProvisioningRequest(pr.ProvisioningRequest, []*v1.PodTemplate{})
+	return provreqwrapper.NewProvisioningRequest(pr.ProvisioningRequest, []*apiv1.PodTemplate{})
 }
 
 func TestReconcileResizeRequests(t *testing.T) {
@@ -1772,17 +1770,6 @@ func withResizeRequest(resizeRequest string) nodeOpts {
 
 func basicTestNodeWithResizeRequest(name string, creationTime time.Time, resizeRequest string, opts ...nodeOpts) *apiv1.Node {
 	return basicTestNode(name, creationTime, append([]nodeOpts{withResizeRequest(resizeRequest)}, opts...)...)
-}
-
-func initPRCache(c *provreqclient.ProvisioningRequestClient, prsWithUpcomingNP, prsWithFreshlyInitializedNP []pods.ProvReqID) *provreqcache.QueuedProvisioningCache {
-	prCache := provreqcache.NewQueuedProvisioningCache(c)
-	for _, id := range append(prsWithUpcomingNP, prsWithFreshlyInitializedNP...) {
-		prCache.RegisterUpcomingProvReq(id)
-	}
-	for _, id := range prsWithFreshlyInitializedNP {
-		prCache.UnregisterUpcomingProvReq(id)
-	}
-	return prCache
 }
 
 func newTestResizeRequestReconciler(fakeClient provreqClient, mockResReqClient resizerequestclient.ResizeRequestClient) *resizeRequestReconciler {

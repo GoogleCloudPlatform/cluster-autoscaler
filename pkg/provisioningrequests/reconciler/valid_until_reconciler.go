@@ -55,7 +55,7 @@ func (r *validUntilReconciler) reconcileRequests(in *reconcilingInput) (map[prov
 			klog.Warningf("Provisioning Request %s/%s has zero CreationTimestamp", pr.Namespace, pr.Name)
 			return false
 		}
-		expirationTime := pr.CreationTimestamp.Time.Add(time.Duration(seconds) * time.Second)
+		expirationTime := pr.CreationTimestamp.Add(time.Duration(seconds) * time.Second)
 		return in.now.After(expirationTime)
 	}
 

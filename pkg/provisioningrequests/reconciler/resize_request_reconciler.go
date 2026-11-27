@@ -169,12 +169,12 @@ func getLastTransitionTimestamp(pr *provreqwrapper.ProvisioningRequest, provReqS
 	case provreqstate.FailedState:
 		condition = prv1.Failed
 	default:
-		return time.Time{}, fmt.Errorf("Cannot retrieve condition transition timestamp for Provisioning Request %s/%s in state %q", pr.Namespace, pr.Name, provReqState)
+		return time.Time{}, fmt.Errorf("cannot retrieve condition transition timestamp for Provisioning Request %s/%s in state %q", pr.Namespace, pr.Name, provReqState)
 	}
 	if foundCondition := k8sapimeta.FindStatusCondition(pr.Status.Conditions, condition); foundCondition != nil {
 		return foundCondition.LastTransitionTime.Time, nil
 	}
-	return time.Time{}, fmt.Errorf("Provisioning Request %s/%s is missing requested condition %q, present conditions: %+v", pr.Namespace, pr.Name, condition, pr.Status.Conditions)
+	return time.Time{}, fmt.Errorf("provisioning request %s/%s is missing requested condition %q, present conditions: %+v", pr.Namespace, pr.Name, condition, pr.Status.Conditions)
 }
 
 // filterUnreadyProvReqs filters out Uninitialized Provisioning Requests which were recently recreated and have a corresponding Resize Request from a previous Provisioning Request with the same name.
@@ -239,7 +239,7 @@ func (r *resizeRequestReconciler) reconcilePendingProvReqs(provisioningRequestMa
 
 		if qpr.ObtainabilityStrategy() {
 			shouldFail := r.shouldFailProvReqOrRecordUnreconciled(pr)
-			klog.Infof("ProvisioningRequest %s/%s with %s %s in state %q is commited to %q Resize Request, but no matching Resize Request found. shouldFail: %v",
+			klog.Infof("ProvisioningRequest %s/%s with %s %s in state %q is committed to %q Resize Request, but no matching Resize Request found. shouldFail: %v",
 				pr.Namespace, pr.Name, queuedwrapper.CapacitySearchStrategyKey, queuedwrapper.CapacitySearchStrategyObtainability, provreqstate.PendingState, rrName, shouldFail)
 			if shouldFail {
 				invalidProvisioningRequests[missingResizeRequestKey] = append(invalidProvisioningRequests[missingResizeRequestKey], pr)
@@ -544,7 +544,7 @@ func (r *resizeRequestReconciler) updateProvisioningRequestInAcceptedState(resiz
 		}
 		err = provreqstate.SetStateCustomReasonMessage(pr, provreqstate.FailedState, creatingReason, creatingMessage, timestampV1)
 	default: // unknown Resize Request states
-		err = fmt.Errorf("Provisioning Request %s/%s has state %q and corresponding Resize Request %s has %q state", pr.Namespace, pr.Name, provreqstate.AcceptedState, resizeReq.Name, resizeReq.State)
+		err = fmt.Errorf("provisioning request %s/%s has state %q and corresponding Resize Request %s has %q state", pr.Namespace, pr.Name, provreqstate.AcceptedState, resizeReq.Name, resizeReq.State)
 	}
 	if err != nil {
 		return false, fmt.Errorf("failed to modify the Provisioning Request: %w", err)
