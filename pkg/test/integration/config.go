@@ -15,7 +15,6 @@
 package integration
 
 import (
-	"fmt"
 	"math"
 	"time"
 
@@ -27,7 +26,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/resizablevms"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
@@ -92,7 +90,7 @@ var DefaultAutoscalingOptions = ossconfig.AutoscalingOptions{
 	MaxNodesTotal:              100,
 	MaxCoresTotal:              1000,
 	MaxMemoryTotal:             1000 * 1024 * 1024 * 1024, // 1 TB
-	// TOOD (b/516735931): Add priority expander to the list to match CA manifest.
+	// TODO(b/516735931): Add priority expander to the list to match CA manifest.
 	ExpanderNames:        "edp-filter,snowflake,mppn-filter,fleet-efficiency,gke-price",
 	ScaleUpFromZero:      true,
 	FrequentLoopsEnabled: true,
@@ -165,17 +163,6 @@ type TestConfig struct {
 	NodeSizeRecommenderFactory nodesizerecommender.RecommenderFactory
 	// GceClient allows overriding the default fake GCE client.
 	GceClient gceclient.AutoscalingInternalGceClient
-}
-
-// ConfigBuilder uses the Builder Pattern to create a test Config.
-type ConfigBuilder struct {
-	autoscalingOptions  []Option[*config.AutoscalingOptions]
-	clusterOptions      []Option[*gke_api_beta.Cluster]
-	externalHardwareSoT bool
-
-	regionToZoneOptions     []Option[*map[string][]string]
-	reservationOptions      []Option[*map[string][]*compute.Reservation]
-	instanceTemplateOptions []Option[*[]*compute.InstanceTemplate]
 }
 
 // deepCopyClusterAutoscaling returns an independent deep copy of a
@@ -417,7 +404,7 @@ func (c *TestConfig) WithNodePools(nodePools ...*gke_api_beta.NodePool) *TestCon
 	}
 	for _, np := range nodePools {
 		if np == nil || np.Config == nil || np.Config.MachineType == "" {
-			panic(fmt.Sprintf("cannot provision NodePool without a configured MachineType"))
+			panic("cannot provision NodePool without a configured MachineType")
 		}
 		c.Cluster.NodePools = append(c.Cluster.NodePools, np)
 	}
@@ -459,7 +446,7 @@ func WithMachineConfigEnabled() Option[*config.AutoscalingOptions] {
 // WithLocation overrides the Location setting in InternalOptions.
 func WithLocation(location string) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.Location = location
+		o.Location = location
 		return o
 	}
 }
@@ -591,7 +578,7 @@ func WithComputeClassConfigDriftReportingEnabled() Option[*config.AutoscalingOpt
 // WithDaemonSetMutationEnabled enables or disables DaemonSet mutation.
 func WithDaemonSetMutationEnabled(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.DaemonSetMutationEnabled = enabled
+		o.DaemonSetMutationEnabled = enabled
 		return o
 	}
 }
@@ -599,7 +586,7 @@ func WithDaemonSetMutationEnabled(enabled bool) Option[*config.AutoscalingOption
 // WithSpecificTypeReservationMatchEnabled sets SpecificTypeReservationMatchEnabled in InternalOptions.
 func WithSpecificTypeReservationMatchEnabled(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.SpecificTypeReservationMatchEnabled = enabled
+		o.SpecificTypeReservationMatchEnabled = enabled
 		return o
 	}
 }
@@ -607,7 +594,7 @@ func WithSpecificTypeReservationMatchEnabled(enabled bool) Option[*config.Autosc
 // WithSpecificTypeReservationWithoutMatchEnabled sets SpecificTypeReservationWithoutMatchEnabled in InternalOptions.
 func WithSpecificTypeReservationWithoutMatchEnabled(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.SpecificTypeReservationWithoutMatchEnabled = enabled
+		o.SpecificTypeReservationWithoutMatchEnabled = enabled
 		return o
 	}
 }
@@ -615,7 +602,7 @@ func WithSpecificTypeReservationWithoutMatchEnabled(enabled bool) Option[*config
 // WithReservationsAnyLocationPolicyOverride sets ReservationsAnyLocationPolicyOverride in InternalOptions.
 func WithReservationsAnyLocationPolicyOverride(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.ReservationsAnyLocationPolicyOverride = enabled
+		o.ReservationsAnyLocationPolicyOverride = enabled
 		return o
 	}
 }
@@ -747,8 +734,8 @@ func WithPredicateParallelism(parallelism int) Option[*config.AutoscalingOptions
 func WithHighThroughputNAPEnabled(maxParallelOps, maxQueuedOps int) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
 		o.AsyncNodeGroupsEnabled = true
-		o.InternalOptions.CpMaxParallelOps = maxParallelOps
-		o.InternalOptions.CpMaxQueuedOps = maxQueuedOps
+		o.CpMaxParallelOps = maxParallelOps
+		o.CpMaxQueuedOps = maxQueuedOps
 		return o
 	}
 }
@@ -832,8 +819,8 @@ func WithInitialNodeGroupBackoffDuration(d time.Duration) Option[*config.Autosca
 func WithEdpAutopilotOptions() Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
 		o.AutopilotEnabled = true
-		o.InternalOptions.EkAutoprovisioning = "EK_AUTOPROVISIONING_DISABLED"
-		o.InternalOptions.ExtendedDurationPodsUpgradeNodesTaintPerLoop = 10
+		o.EkAutoprovisioning = "EK_AUTOPROVISIONING_DISABLED"
+		o.ExtendedDurationPodsUpgradeNodesTaintPerLoop = 10
 		return o
 	}
 }
@@ -1000,8 +987,8 @@ func WithFlexStartNodePool(np *gke_api_beta.NodePool) *gke_api_beta.NodePool {
 	if np.Config.Labels == nil {
 		np.Config.Labels = make(map[string]string)
 	}
-	np.Config.Labels[labels.FlexStartLabel] = labels.FlexStartValue
-	np.Config.Labels[labels.ProvisioningLabel] = labels.FlexStartProvisioningValue
+	np.Config.Labels[gkelabels.FlexStartLabel] = gkelabels.FlexStartValue
+	np.Config.Labels[gkelabels.ProvisioningLabel] = gkelabels.FlexStartProvisioningValue
 
 	return np
 }
@@ -1016,9 +1003,9 @@ func WithTPUConfig(machineType string, accelerator string, topology string, acce
 		if np.Config.Labels == nil {
 			np.Config.Labels = make(map[string]string)
 		}
-		np.Config.Labels[labels.TPULabel] = accelerator
-		np.Config.Labels[labels.TPUTopologyLabel] = topology
-		np.Config.Labels[labels.AcceleratorCountLabel] = acceleratorCount
+		np.Config.Labels[gkelabels.TPULabel] = accelerator
+		np.Config.Labels[gkelabels.TPUTopologyLabel] = topology
+		np.Config.Labels[gkelabels.AcceleratorCountLabel] = acceleratorCount
 
 		np.Config.Taints = append(np.Config.Taints, &gke_api_beta.NodeTaint{
 			Key:    tpu.ResourceGoogleTPU,
@@ -1123,60 +1110,60 @@ func DefaultNodePoolBuilder(name string) NodePoolBuilder {
 
 // WithName sets the name of the node pool.
 func (b NodePoolBuilder) WithName(name string) NodePoolBuilder {
-	b.NodePool.Name = name
+	b.Name = name
 	return b
 }
 
 // WithSize sets the initial and minimum size of the node pool.
 func (b NodePoolBuilder) WithSize(size int64) NodePoolBuilder {
-	b.NodePool.InitialNodeCount = size
-	if b.NodePool.Autoscaling != nil {
-		b.NodePool.Autoscaling.MinNodeCount = size
+	b.InitialNodeCount = size
+	if b.Autoscaling != nil {
+		b.Autoscaling.MinNodeCount = size
 	}
 	return b
 }
 
 // WithMax sets the maximum size of the node pool.
 func (b NodePoolBuilder) WithMax(max int64) NodePoolBuilder {
-	if b.NodePool.Autoscaling != nil {
-		b.NodePool.Autoscaling.MaxNodeCount = max
+	if b.Autoscaling != nil {
+		b.Autoscaling.MaxNodeCount = max
 	}
 	return b
 }
 
 // WithMin sets the minimum size of the node pool.
 func (b NodePoolBuilder) WithMin(min int64) NodePoolBuilder {
-	if b.NodePool.Autoscaling != nil {
-		b.NodePool.Autoscaling.MinNodeCount = min
+	if b.Autoscaling != nil {
+		b.Autoscaling.MinNodeCount = min
 	}
 	return b
 }
 
 // WithMachineType sets the machine type of the node pool.
 func (b NodePoolBuilder) WithMachineType(machineType string) NodePoolBuilder {
-	if b.NodePool.Config == nil {
-		b.NodePool.Config = &gke_api_beta.NodeConfig{}
+	if b.Config == nil {
+		b.Config = &gke_api_beta.NodeConfig{}
 	}
-	b.NodePool.Config.MachineType = machineType
+	b.Config.MachineType = machineType
 	return b
 }
 
 // WithLocations sets the locations of the node pool.
 func (b NodePoolBuilder) WithLocations(locations ...string) NodePoolBuilder {
-	b.NodePool.Locations = locations
+	b.Locations = locations
 	return b
 }
 
 // WithLabels adds labels to the node pool config.
 func (b NodePoolBuilder) WithLabels(labels map[string]string) NodePoolBuilder {
-	if b.NodePool.Config == nil {
-		b.NodePool.Config = &gke_api_beta.NodeConfig{}
+	if b.Config == nil {
+		b.Config = &gke_api_beta.NodeConfig{}
 	}
-	if b.NodePool.Config.Labels == nil {
-		b.NodePool.Config.Labels = make(map[string]string)
+	if b.Config.Labels == nil {
+		b.Config.Labels = make(map[string]string)
 	}
 	for k, v := range labels {
-		b.NodePool.Config.Labels[k] = v
+		b.Config.Labels[k] = v
 	}
 	return b
 }
@@ -1193,10 +1180,10 @@ func (b NodePoolBuilder) WithCCCLabel(cccName string) NodePoolBuilder {
 
 // WithTaints adds taints to the node pool config.
 func (b NodePoolBuilder) WithTaints(taints ...*gke_api_beta.NodeTaint) NodePoolBuilder {
-	if b.NodePool.Config == nil {
-		b.NodePool.Config = &gke_api_beta.NodeConfig{}
+	if b.Config == nil {
+		b.Config = &gke_api_beta.NodeConfig{}
 	}
-	b.NodePool.Config.Taints = append(b.NodePool.Config.Taints, taints...)
+	b.Config.Taints = append(b.Config.Taints, taints...)
 	return b
 }
 
@@ -1211,29 +1198,29 @@ func (b NodePoolBuilder) WithCCCTaint(cccName string) NodePoolBuilder {
 
 // WithSpot configures the node pool to use Spot VMs.
 func (b NodePoolBuilder) WithSpot() NodePoolBuilder {
-	if b.NodePool.Config == nil {
-		b.NodePool.Config = &gke_api_beta.NodeConfig{}
+	if b.Config == nil {
+		b.Config = &gke_api_beta.NodeConfig{}
 	}
-	b.NodePool.Config.Spot = true
-	if b.NodePool.Config.Labels == nil {
-		b.NodePool.Config.Labels = make(map[string]string)
+	b.Config.Spot = true
+	if b.Config.Labels == nil {
+		b.Config.Labels = make(map[string]string)
 	}
-	b.NodePool.Config.Labels[gkelabels.ProvisioningLabel] = gkelabels.SpotProvisioningValue
-	b.NodePool.Config.Labels[gkelabels.SpotLabel] = gkelabels.PreemptionValue
+	b.Config.Labels[gkelabels.ProvisioningLabel] = gkelabels.SpotProvisioningValue
+	b.Config.Labels[gkelabels.SpotLabel] = gkelabels.PreemptionValue
 	return b
 }
 
 // WithPreemptible configures the node pool to use legacy preemptible VMs.
 func (b NodePoolBuilder) WithPreemptible() NodePoolBuilder {
-	if b.NodePool.Config == nil {
-		b.NodePool.Config = &gke_api_beta.NodeConfig{}
+	if b.Config == nil {
+		b.Config = &gke_api_beta.NodeConfig{}
 	}
-	b.NodePool.Config.Preemptible = true
-	if b.NodePool.Config.Labels == nil {
-		b.NodePool.Config.Labels = make(map[string]string)
+	b.Config.Preemptible = true
+	if b.Config.Labels == nil {
+		b.Config.Labels = make(map[string]string)
 	}
-	b.NodePool.Config.Labels[gkelabels.ProvisioningLabel] = gkelabels.PreemptibleProvisioningValue
-	b.NodePool.Config.Labels[gkelabels.PreemptibleLabel] = gkelabels.PreemptionValue
+	b.Config.Labels[gkelabels.ProvisioningLabel] = gkelabels.PreemptibleProvisioningValue
+	b.Config.Labels[gkelabels.PreemptibleLabel] = gkelabels.PreemptionValue
 	return b
 }
 
@@ -1256,8 +1243,8 @@ func DefaultProject() string {
 // WithDefragEnabled enables defrag with specified plugins.
 func WithDefragEnabled(plugins string) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.DefragEnabled = true
-		o.InternalOptions.DefragPlugins = plugins
+		o.DefragEnabled = true
+		o.DefragPlugins = plugins
 		return o
 	}
 }
@@ -1265,7 +1252,7 @@ func WithDefragEnabled(plugins string) Option[*config.AutoscalingOptions] {
 // WithDefragScaleDownDelay sets the DefragScaleDownDelay option.
 func WithDefragScaleDownDelay(d time.Duration) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.DefragScaleDownDelay = d
+		o.DefragScaleDownDelay = d
 		return o
 	}
 }
@@ -1352,7 +1339,7 @@ func WithNodePoolAccelerators(accelerators ...*gke_api_beta.AcceleratorConfig) O
 // instance-group growth to proceed even when capacity isn't fully available).
 func WithCompactPlacementEnabled(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.CompactPlacementEnabled = enabled
+		o.CompactPlacementEnabled = enabled
 		return o
 	}
 }
@@ -1368,7 +1355,7 @@ func WithProvisioningErrorDetailsEnabled(enabled bool) Option[*config.Autoscalin
 // WithReservationSubBlockDeduplicationEnabled enables or disables ReservationSubBlockDeduplicationEnabled.
 func WithReservationSubBlockDeduplicationEnabled(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.InternalOptions.ReservationSubBlockDeduplicationEnabled = enabled
+		o.ReservationSubBlockDeduplicationEnabled = enabled
 		return o
 	}
 }

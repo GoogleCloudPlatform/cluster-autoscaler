@@ -762,9 +762,10 @@ func TestCCCNodeConfigDriftAtomicGroupLabels(t *testing.T) {
 		compliantCount := 0
 
 		for _, n := range afterNodes.Items {
-			if n.Labels[labels.MachineFamilyLabel] == "n2" {
+			switch n.Labels[labels.MachineFamilyLabel] {
+			case "n2":
 				compliantCount++
-			} else if n.Labels[labels.MachineFamilyLabel] == "e2" {
+			case "e2":
 				part := n.Labels["partition"]
 				if cataints.HasToBeDeletedTaint(&n) {
 					taintedDriftedPartitions[part]++

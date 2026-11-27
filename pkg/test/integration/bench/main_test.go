@@ -26,6 +26,8 @@ import (
 func TestMain(m *testing.M) {
 	klog.InitFlags(nil)
 	flag.Parse()
-	flag.Set("v", "4")
+	if err := flag.Set("v", "4"); err != nil {
+		klog.Warningf("Failed to set verbosity flag: %v", err)
+	}
 	os.Exit(m.Run())
 }

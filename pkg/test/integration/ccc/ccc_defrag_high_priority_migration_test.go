@@ -126,9 +126,10 @@ func TestCCCMinCapacityDefragPrevention(t *testing.T) {
 			if node.Annotations == nil {
 				node.Annotations = make(map[string]string)
 			}
-			if node.Labels[labels.MachineFamilyLabel] == "n2" {
+			switch node.Labels[labels.MachineFamilyLabel] {
+			case "n2":
 				node.Annotations[labels.CCCPriorityIndexAnnotationKey] = "0"
-			} else if node.Labels[labels.MachineFamilyLabel] == "e2" {
+			case "e2":
 				node.Annotations[labels.CCCPriorityIndexAnnotationKey] = "1"
 				e2Nodes = append(e2Nodes, node)
 			}

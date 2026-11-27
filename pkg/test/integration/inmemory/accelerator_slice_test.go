@@ -355,7 +355,7 @@ func addTPUPods(infra *integration.TestInfrastructure, count int) {
 func totalTargetSize(t *testing.T, autoscaler *core.StaticAutoscaler) int {
 	t.Helper()
 	totalSize := 0
-	for _, nodeGroup := range autoscaler.AutoscalingContext.CloudProvider.NodeGroups(context.Background()) {
+	for _, nodeGroup := range autoscaler.CloudProvider.NodeGroups(context.Background()) {
 		targetSize, err := nodeGroup.TargetSize(context.Background())
 		if !assert.NoError(t, err) {
 			continue

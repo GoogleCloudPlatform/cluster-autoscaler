@@ -194,7 +194,7 @@ func (c *csnGceClient) FetchManagedInstances(migRef gceinternal.GceRef, filter s
 // `spec.nodeName=<node>` field selectors on Pod List calls, which CSN's
 // SuspendHandler uses via IsWorkloadPresent before suspending a node.
 func installPodNodeNameFieldSelectorReactor(infra *integration.TestInfrastructure) {
-	infra.Fakes.KubeClient.Fake.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+	infra.Fakes.KubeClient.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		listAction, ok := action.(k8stesting.ListAction)
 		if !ok {
 			return false, nil, nil

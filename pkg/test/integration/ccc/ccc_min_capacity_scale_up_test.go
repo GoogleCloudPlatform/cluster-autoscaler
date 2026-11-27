@@ -116,7 +116,7 @@ func TestCCCScaleUpToMinCapacity(t *testing.T) {
 				autoscaler, err := integration.SetupAutoscaler(ctx, t, testConfig, infra)
 				assert.NoError(t, err)
 				fakeRecorder := recorder.SetupFakeRecorder(autoscaler)
-				autoscaler.AutoscalingContext.Recorder = fakeRecorder
+				autoscaler.Recorder = fakeRecorder
 				defer integration_synctest.TearDown(cancel)
 
 				// Run the autoscaler loop once. If enabled, NAP should scale up to satisfy target minimum capacity.
@@ -178,7 +178,7 @@ func TestCCCMinCapacityUnschedulableFakePodsDoNotEmitVisibilityOrK8sEvents(t *te
 		autoscaler, err := integration.SetupAutoscaler(ctx, t, testConfig, infra)
 		assert.NoError(t, err)
 		fakeRecorder := recorder.SetupFakeRecorder(autoscaler)
-		autoscaler.AutoscalingContext.Recorder = fakeRecorder
+		autoscaler.Recorder = fakeRecorder
 		defer integration_synctest.TearDown(cancel)
 
 		// Run the autoscaler loop once. NAP is disabled and no matching node pool exists,
@@ -246,7 +246,7 @@ func TestCCCMinCapacityPreservesEventsForRealPods(t *testing.T) {
 		autoscaler, err := integration.SetupAutoscaler(ctx, t, testConfig, infra)
 		assert.NoError(t, err)
 		fakeRecorder := recorder.SetupFakeRecorder(autoscaler)
-		autoscaler.AutoscalingContext.Recorder = fakeRecorder
+		autoscaler.Recorder = fakeRecorder
 		defer integration_synctest.TearDown(cancel)
 
 		infra.Fakes.K8s.AddPod(realScaleUpPod)

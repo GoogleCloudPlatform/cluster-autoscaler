@@ -199,7 +199,7 @@ func TestCCCReservationAnyThenFailBackoff(t *testing.T) {
 		infra := integration.SetupInfrastructure(ctx, t)
 
 		autoscaler, err := integration.SetupAutoscaler(ctx, t, testConfig, infra)
-		autoscaler.AutoscalingContext.Recorder = recorder.SetupFakeRecorder(autoscaler)
+		autoscaler.Recorder = recorder.SetupFakeRecorder(autoscaler)
 		assert.NoError(t, err)
 		defer integration_synctest.TearDown(cancel)
 
@@ -222,7 +222,7 @@ func TestCCCReservationAnyThenFailBackoff(t *testing.T) {
 		integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, time.Second)
 
 		assertBackoffForMigInZone(t, autoscaler, zoneB)
-		recorder.AssertEventsContains(t, autoscaler.AutoscalingContext.Recorder, "Any affinity reservations no capacity", time.Second)
+		recorder.AssertEventsContains(t, autoscaler.Recorder, "Any affinity reservations no capacity", time.Second)
 
 		// Because zone B is backed off, CA should try to scale up zone A next.
 		integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, time.Second)

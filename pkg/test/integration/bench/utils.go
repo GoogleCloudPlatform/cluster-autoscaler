@@ -78,7 +78,11 @@ func (s scenario) run(tb testing.TB) {
 		if err != nil {
 			tb.Fatalf("Failed to create cpu profile file: %v", err)
 		}
-		defer f.Close()
+		defer func() {
+			if err := f.Close(); err != nil {
+				tb.Errorf("Failed to close cpu profile file: %v", err)
+			}
+		}()
 	}
 
 	iterations := 1

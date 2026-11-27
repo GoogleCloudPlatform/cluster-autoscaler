@@ -421,7 +421,7 @@ func TestFleetEfficiency_AllocationStrategyMetrics(t *testing.T) {
 					func(o *internalopts.AutoscalingOptions) *internalopts.AutoscalingOptions {
 						o.AutopilotEnabled = true
 						o.NapDefaultMachineTypeFamily = "e2"
-						o.InternalOptions.EkAutoprovisioning = "EK_AUTOPROVISIONING_DISABLED"
+						o.EkAutoprovisioning = "EK_AUTOPROVISIONING_DISABLED"
 						return o
 					},
 				)
