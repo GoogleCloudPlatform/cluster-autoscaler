@@ -73,7 +73,7 @@ func TestValidateMachineTypeConfig(t *testing.T) {
 			name:        "predefined unavailable machine type",
 			rule:        rules.NewRule(rules.WithMachineTypeRule(&n2dHighCpu)),
 			wantReason:  UnavailableMachineTypeReason,
-			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, n2dHighCpu, fmt.Errorf("Machine type %s is not available in zone %s.", n2dHighCpu, zoneC)),
+			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, n2dHighCpu, fmt.Errorf("machine type %s is not available in zone %s", n2dHighCpu, zoneC)),
 		},
 		{
 			name: "custom machine type available in zone a",
@@ -83,7 +83,7 @@ func TestValidateMachineTypeConfig(t *testing.T) {
 			name:        "custom machine type not available available in required zone",
 			rule:        rules.NewRule(rules.WithMachineTypeRule(&customMachineType1), rules.WithLocationRule([]string{zoneB})),
 			wantReason:  UnavailableMachineTypeReason,
-			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, customMachineType1, fmt.Errorf("Machine type %s is not available in zone %s.", customMachineType1, zoneB)),
+			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, customMachineType1, fmt.Errorf("machine type %s is not available in zone %s", customMachineType1, zoneB)),
 		},
 		{
 			name: "custom machine type available in zone b",
@@ -97,7 +97,7 @@ func TestValidateMachineTypeConfig(t *testing.T) {
 			name:        "custom machine type unavailable in any of the zones",
 			rule:        rules.NewRule(rules.WithMachineTypeRule(&customMachineType4)),
 			wantReason:  UnavailableMachineTypeReason,
-			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, customMachineType4, fmt.Errorf("Machine type %s is not available in zone %s.", customMachineType4, zoneC)),
+			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, customMachineType4, fmt.Errorf("machine type %s is not available in zone %s", customMachineType4, zoneC)),
 		},
 	}
 

@@ -184,7 +184,7 @@ func TestEvaluator_GetCRDConditions_CrdMisconfigured(t *testing.T) {
 				}), crd.WithScaleUpAnyway(), crd.WithAutoprovisioningEnabled()),
 			wantCondition: true,
 			wantReason:    UnavailableMachineTypeReason,
-			wantMessage:   fmt.Sprintf(UnavailableMachineTypeMessage, n2dHighCpu, fmt.Errorf("Machine type %s is not available in zone %s.", n2dHighCpu, "zone-c")),
+			wantMessage:   fmt.Sprintf(UnavailableMachineTypeMessage, n2dHighCpu, fmt.Errorf("machine type %s is not available in zone %s", n2dHighCpu, "zone-c")),
 		},
 		{
 			name: "63-character name",

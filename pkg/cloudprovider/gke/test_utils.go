@@ -43,7 +43,6 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/gpu"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/interfaces"
 	nap_interfaces "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/interfaces"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/napcloudprovider"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
@@ -405,11 +404,9 @@ type TestAutoprovisioningCloudProvider struct {
 	defaultEnablePrivateNodes             bool
 	validateGpuConfigErrorPerGpuType      map[string]error
 	gkeMigs                               []*GkeMig
-	injectedNodeGroups                    []cloudprovider.NodeGroup
 	nodeGroupsBlockedByServerError        []cloudprovider.NodeGroup
 	nodeGroupsBlockedByNotFoundError      []cloudprovider.NodeGroup
 	autoprovisioningDefaultFamily         *machinetypes.MachineFamily
-	autoprovisioningSecondaryFamily       *machinetypes.MachineFamily
 	autoprovisioningEligibility           AutoprovisioningEligibility
 	validMachineTypes                     map[gce.MachineTypeKey]bool
 	isEdpOnManagedNodesEnabled            bool
@@ -1007,7 +1004,7 @@ func (cp *TestAutoprovisioningCloudProvider) ValidateMachineTypeConfig(machineTy
 	if cp.validMachineTypes[key] {
 		return nil
 	}
-	return fmt.Errorf("Machine type %s is not available in zone %s.", machineType, zone)
+	return fmt.Errorf("machine type %s is not available in zone %s", machineType, zone)
 }
 
 // AddAutoprovisionedGkeNodeGroup creates and registers GkeNodeGroup
@@ -1199,9 +1196,9 @@ func (mig *TestGkeNodeGroup) AutoprovisionedCreate() (nap_interfaces.CreateNodeP
 }
 
 // CreateAsync immediately creates the node group on the cloud provider side and invokes the initializer with the result.
-func (mig *TestGkeNodeGroup) CreateAsync(updater interfaces.AsyncNodeGroupUpdater, initializer interfaces.AsyncNodeGroupInitializer) (interfaces.CreateNodePoolResult, error) {
+func (mig *TestGkeNodeGroup) CreateAsync(updater nap_interfaces.AsyncNodeGroupUpdater, initializer nap_interfaces.AsyncNodeGroupInitializer) (nap_interfaces.CreateNodePoolResult, error) {
 	result, err := mig.AutoprovisionedCreate()
-	asyncResult := interfaces.AsyncCreateNodePoolResult{
+	asyncResult := nap_interfaces.AsyncCreateNodePoolResult{
 		InjectedMigs:   []nap_interfaces.AutoprovisionedNodeGroup{mig},
 		CreationResult: result,
 		Error:          err,
@@ -1211,10 +1208,10 @@ func (mig *TestGkeNodeGroup) CreateAsync(updater interfaces.AsyncNodeGroupUpdate
 }
 
 // DeleteAsync immediately deleted the node group on the cloud provider side and invoked the finalizer.
-func (mig *TestGkeNodeGroup) DeleteAsync(finalizer interfaces.AsyncNodeGroupFinalizer) error {
+func (mig *TestGkeNodeGroup) DeleteAsync(finalizer nap_interfaces.AsyncNodeGroupFinalizer) error {
 	err := mig.Delete(context.TODO())
-	result := interfaces.AsyncDeleteNodePoolResult{
-		Migs:  []interfaces.AutoprovisionedNodeGroup{mig},
+	result := nap_interfaces.AsyncDeleteNodePoolResult{
+		Migs:  []nap_interfaces.AutoprovisionedNodeGroup{mig},
 		Error: err,
 	}
 	finalizer.FinalizeNodeGroup(result)
@@ -1781,7 +1778,7 @@ func (fake *FakeGkeManager) CreateNodePool(mig *GkeMig) (MigCreateNodePoolResult
 	panic("not implemented")
 }
 
-func (fake *FakeGkeManager) CreateNodePoolAsync(mig *GkeMig, updater interfaces.AsyncNodeGroupUpdater, initializer interfaces.AsyncNodeGroupInitializer) (MigCreateNodePoolResult, error) {
+func (fake *FakeGkeManager) CreateNodePoolAsync(mig *GkeMig, updater nap_interfaces.AsyncNodeGroupUpdater, initializer nap_interfaces.AsyncNodeGroupInitializer) (MigCreateNodePoolResult, error) {
 	panic("not implemented")
 }
 
@@ -1793,7 +1790,7 @@ func (fake *FakeGkeManager) DeleteNodePool(toBeRemoved *GkeMig) error {
 	panic("not implemented")
 }
 
-func (fake *FakeGkeManager) DeleteNodePoolAsync(mig *GkeMig, finalizer interfaces.AsyncNodeGroupFinalizer) error {
+func (fake *FakeGkeManager) DeleteNodePoolAsync(mig *GkeMig, finalizer nap_interfaces.AsyncNodeGroupFinalizer) error {
 	panic("not implemented")
 }
 

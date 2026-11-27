@@ -68,7 +68,6 @@ import (
 	ekvm_provider_interfaces "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/providers/interfaces"
 	ekvmsize "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
-	gke_metrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	internalmetrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/common"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/manager"
@@ -1160,7 +1159,7 @@ func (m *gkeManagerImpl) GetMigsTargetSize(migRefs []gce.GceRef) (int64, error) 
 	for _, migRef := range migRefs {
 		migSize, err := m.migInfoProvider.GetMigTargetSize(context.TODO(), migRef)
 		if err != nil {
-			return 0, fmt.Errorf("Could not get mig size for mig (%s), got error: %v", migRef.String(), err)
+			return 0, fmt.Errorf("could not get mig size for mig (%s), got error: %v", migRef.String(), err)
 		}
 		migsTargetSize += migSize
 	}
@@ -1283,11 +1282,11 @@ func (m *gkeManagerImpl) limitNodePoolLocations(
 	klog.V(6).Infof("Filtering out some locations; %v", reasons)
 
 	if _, masterLocationFailed := reasons[mainZone]; masterLocationFailed {
-		return nil, fmt.Errorf("Cannot create node pool for master location %v; %v", mainZone, reasons[mainZone])
+		return nil, fmt.Errorf("cannot create node pool for master location %v; %v", mainZone, reasons[mainZone])
 	}
 
 	if compactPlacement && len(specifiedLocations) > 1 {
-		return nil, fmt.Errorf("Cannot create node pool for multiple specified locations %v when using compact placement", specifiedLocations)
+		return nil, fmt.Errorf("cannot create node pool for multiple specified locations %v when using compact placement", specifiedLocations)
 	}
 
 	// Compact Placement node pools and/or node pools which request reservation have to be limited to a single zone,
@@ -1322,7 +1321,7 @@ func (m *gkeManagerImpl) limitNodePoolLocations(
 		}
 		if failed {
 			errMsg := strings.Join(failedReasons, "; ")
-			return nil, fmt.Errorf("Cannot create node pool for specified locations: %v; %v", specifiedLocations, errMsg)
+			return nil, fmt.Errorf("cannot create node pool for specified locations: %v; %v", specifiedLocations, errMsg)
 		}
 
 		return specifiedLocations, nil
@@ -1796,7 +1795,7 @@ func (m *gkeManagerImpl) CreateFlexResizeRequests(mig gce.Mig, delta int64) erro
 		if err != nil {
 			klog.Errorf("Create Flex Resize Request failed: %v", err)
 
-			// We didn't create any ResizeRequests successfuly yet, so fail the scale up
+			// We didn't create any ResizeRequests successfully yet, so fail the scale up
 			if instanceIndex == 0 {
 				return err
 			}
@@ -1962,7 +1961,7 @@ func (m *gkeManagerImpl) DeleteInstances(instances []gce.GceRef) error {
 			return err
 		}
 		if !found || mig != commonMig {
-			return fmt.Errorf("cannot delete instances which don't belong to the same MIG.")
+			return fmt.Errorf("cannot delete instances which don't belong to the same MIG")
 		}
 	}
 	if gkeMig, ok := commonMig.(*GkeMig); ok && gkeMig.ResizeAtomically() {
@@ -2369,7 +2368,7 @@ func (m *gkeManagerImpl) refreshGkeResources() error {
 
 	// emit a metric specifying if AutoprovisioningNodePoolDefaults.MinCpuPlatform is in use
 	napDefaultsMinCpuPlatform := m.GetDefaultNodePoolMinCpuPlatform()
-	gke_metrics.Metrics.UpdateNapDefaultsMinCpuPlatformEnabled(napDefaultsMinCpuPlatform)
+	internalmetrics.Metrics.UpdateNapDefaultsMinCpuPlatformEnabled(napDefaultsMinCpuPlatform)
 	m.gkeMetrics.UpdateNapEnabled(cluster.NodeAutoprovisioningEnabled)
 
 	if m.optsTracker != nil {
@@ -2819,7 +2818,7 @@ func (m *gkeManagerImpl) addGpuPartitioningCapacity(node *apiv1.Node) (*apiv1.No
 	gpuName, gpuTypeFound := node.Labels[gkelabels.GPULabel]
 	gpuPartitionSize, gpuPartitionSizeFound := node.Labels[gkelabels.GPUPartitionSizeLabel]
 	gpuMaxSharedClients, gpuMaxSharedClientsFound := node.Labels[gkelabels.GPUMaxSharedClientsLabel]
-	if !gpuTypeFound || !(gpuPartitionSizeFound || gpuMaxSharedClientsFound) {
+	if !gpuTypeFound || (!gpuPartitionSizeFound && !gpuMaxSharedClientsFound) {
 		return node, nil
 	}
 	gpuCapacity := node.Status.Capacity[gpu.ResourceNvidiaGPU]
@@ -3022,7 +3021,7 @@ func getMachineTypeCpu(gkeMachineType machinetypes.MachineType, gceMachineType g
 	threads := baseCpu * templateThreadsPerCore
 	if threads%machineThreadsPerCore != 0 {
 		if threads > machineThreadsPerCore {
-			return 0, fmt.Errorf("Machine type %s has inconsistent number of guestCpu and threadsPerCore: (%d, %d))", gceMachineType.Name, baseCpu, templateThreadsPerCore)
+			return 0, fmt.Errorf("machine type %s has inconsistent number of guestCpu and threadsPerCore: (%d, %d)", gceMachineType.Name, baseCpu, templateThreadsPerCore)
 		}
 		// Less threads than VM type would suggest. Don't scale them
 		// down: this can happen with 1-core VMs using gVisor.
@@ -3192,12 +3191,12 @@ func capacityCheckWaitTimeSecondsLabelValue(labels map[string]string, minDefault
 		return time.Duration(0), false
 	}
 
-	capacityCheckWaitTimeSeconds := time.Duration(ccwt) * time.Second
-	if capacityCheckWaitTimeSeconds < minDefaultTime {
+	waitTime := time.Duration(ccwt) * time.Second
+	if waitTime < minDefaultTime {
 		klog.Infof("CapacityCheckWaitTimeSeconds label %q value %q is lower than the default value %v; ignoring the label value and defaulting", gkelabels.CapacityCheckWaitTimeSecondsLabel, val, minDefaultTime)
 		return minDefaultTime, true
 	}
-	return capacityCheckWaitTimeSeconds, true
+	return waitTime, true
 }
 
 // InstanceByRef returns GceInstance from cache. It returns nil when the corresponding instance is not cached.

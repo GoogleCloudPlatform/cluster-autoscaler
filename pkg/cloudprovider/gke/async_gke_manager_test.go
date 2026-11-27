@@ -28,7 +28,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
-	"k8s.io/kubernetes/pkg/util/slice"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/interfaces"
@@ -281,7 +280,7 @@ func TestAsyncMgr_CreateNodePoolAsyncRetries(t *testing.T) {
 		},
 		{
 			name:                   "fail: retry after persistent error",
-			err:                    caerrors.NewAutoscalerError(gkeclient.GkePersistentOperationError, "presistent error"),
+			err:                    caerrors.NewAutoscalerError(gkeclient.GkePersistentOperationError, "persistent error"),
 			errNumberOfRepetitions: 1,
 			followedBySuccess:      false,
 			maxConcurrentRetries:   1,
@@ -530,19 +529,6 @@ func TestAsyncMgr_GkeOperationScheduling(t *testing.T) {
 	}
 }
 
-func waitOrFail(t *testing.T, groupName string, wg *sync.WaitGroup) {
-	c := make(chan struct{})
-	go func() {
-		defer close(c)
-		wg.Wait()
-	}()
-	select {
-	case <-c:
-	case <-time.After(testAsyncGkeMgrDefaultTimeout):
-		assert.FailNow(t, "timeout: waitGroup timeout reached", "timeout %v reached when waiting for %s", testAsyncGkeMgrDefaultTimeout, groupName)
-	}
-}
-
 func TestAsyncMgr_MigSizeDuringAsyncNodePoolCreation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := newAsyncGkeManagerTestContext(t)
@@ -752,8 +738,10 @@ func TestAsyncMgr_ReturnsFilteredAsyncGkeMigs(t *testing.T) {
 				ctx.gkeManager.mock.On("GetGkeMigsBlockedByNotFoundError").Return(append(upcomingMigs, createdMig))
 
 				migs := test.getMigs(asyncGkeManager)
-				wantMigIds := slice.SortStrings(test.wantMigs(createdMig, upcomingMigs))
-				migIds := slice.SortStrings(nodeGroupIds(migs))
+				wantMigIds := test.wantMigs(createdMig, upcomingMigs)
+				slices.Sort(wantMigIds)
+				migIds := nodeGroupIds(migs)
+				slices.Sort(migIds)
 				assert.Equal(t, wantMigIds, migIds)
 				for _, mig := range migs {
 					assert.Equal(t, asyncGkeManager, mig.gkeManager)

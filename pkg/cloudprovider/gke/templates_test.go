@@ -30,7 +30,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	gkelocalssdsize "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
@@ -38,7 +37,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	networkingutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/networking/util"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
-	"sigs.k8s.io/cluster-autoscaler/pkg/utils/gpu"
 	gpuUtils "sigs.k8s.io/cluster-autoscaler/pkg/utils/gpu"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/units"
 )
@@ -499,38 +497,38 @@ func TestAllocatableWithDraEnabled(t *testing.T) {
 		wantCapacity    apiv1.ResourceList
 	}{
 		"NoDriversEnabled_GPU": {
-			nodePoolLabels:  map[string]string{labels.GPULabel: "exists"},
-			extraResources:  map[string]resource.Quantity{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
-			wantAllocatable: apiv1.ResourceList{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
-			wantCapacity:    apiv1.ResourceList{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			nodePoolLabels:  map[string]string{gkelabels.GPULabel: "exists"},
+			extraResources:  map[string]resource.Quantity{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			wantAllocatable: apiv1.ResourceList{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			wantCapacity:    apiv1.ResourceList{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
 		},
 		"NoDriversEnabled_TPU": {
-			nodePoolLabels:  map[string]string{labels.TPULabel: "exists"},
+			nodePoolLabels:  map[string]string{gkelabels.TPULabel: "exists"},
 			extraResources:  map[string]resource.Quantity{tpu.ResourceGoogleTPU: *acceleratorCountQuantity},
 			wantAllocatable: apiv1.ResourceList{tpu.ResourceGoogleTPU: *acceleratorCountQuantity},
 			wantCapacity:    apiv1.ResourceList{tpu.ResourceGoogleTPU: *acceleratorCountQuantity},
 		},
 		"GPUDriverDisabled": {
-			nodePoolLabels:  map[string]string{labels.GPULabel: "exists", labels.DraGpuNodeLabel: "false"},
-			extraResources:  map[string]resource.Quantity{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
-			wantAllocatable: apiv1.ResourceList{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
-			wantCapacity:    apiv1.ResourceList{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			nodePoolLabels:  map[string]string{gkelabels.GPULabel: "exists", gkelabels.DraGpuNodeLabel: "false"},
+			extraResources:  map[string]resource.Quantity{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			wantAllocatable: apiv1.ResourceList{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			wantCapacity:    apiv1.ResourceList{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
 		},
 		"TPUDriverDisabled": {
-			nodePoolLabels:  map[string]string{labels.TPULabel: "exists", labels.DraGpuNodeLabel: "false"},
+			nodePoolLabels:  map[string]string{gkelabels.TPULabel: "exists", gkelabels.DraGpuNodeLabel: "false"},
 			extraResources:  map[string]resource.Quantity{tpu.ResourceGoogleTPU: *acceleratorCountQuantity},
 			wantAllocatable: apiv1.ResourceList{tpu.ResourceGoogleTPU: *acceleratorCountQuantity},
 			wantCapacity:    apiv1.ResourceList{tpu.ResourceGoogleTPU: *acceleratorCountQuantity},
 		},
 		"GPUDriverEnabled": {
-			nodePoolLabels:  map[string]string{labels.GPULabel: "exists", labels.DraGpuNodeLabel: "true"},
-			extraResources:  map[string]resource.Quantity{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			nodePoolLabels:  map[string]string{gkelabels.GPULabel: "exists", gkelabels.DraGpuNodeLabel: "true"},
+			extraResources:  map[string]resource.Quantity{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
 			wantAllocatable: apiv1.ResourceList{},
 			wantCapacity:    apiv1.ResourceList{},
 		},
 		"TPUDriverEnabled": {
-			nodePoolLabels:  map[string]string{labels.GPULabel: "exists", labels.DraGpuNodeLabel: "true"},
-			extraResources:  map[string]resource.Quantity{gpu.ResourceNvidiaGPU: *acceleratorCountQuantity},
+			nodePoolLabels:  map[string]string{gkelabels.GPULabel: "exists", gkelabels.DraGpuNodeLabel: "true"},
+			extraResources:  map[string]resource.Quantity{gpuUtils.ResourceNvidiaGPU: *acceleratorCountQuantity},
 			wantAllocatable: apiv1.ResourceList{},
 			wantCapacity:    apiv1.ResourceList{},
 		},

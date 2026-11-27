@@ -540,7 +540,7 @@ func (m *asyncGkeManager) runNodePoolInitializer(upcoming *upcomingNodePool) {
 	}
 	for _, mig := range creationResult.AllCreatedMigs() {
 		// It is also necessary to mark mig as injected for backoff
-		m.GkeManager.SetInjectedMig(mig, upcoming.injectedMig)
+		m.SetInjectedMig(mig, upcoming.injectedMig)
 		// Newly created mig must be registered in the cache so there are no vm duplication errors
 		// on scale-ups triggered after async mig intiailization and before the refresh.
 		m.cache.RegisterMig(mig)
@@ -1019,7 +1019,7 @@ func (m *asyncGkeManager) AdvanceResizeRequestCleanUp(resizeRequest resizereques
 	if upcomingNodePool, _ := m.getUpcomingNodePoolByGceRefLocked(ref); upcomingNodePool == nil {
 		return m.GkeManager.AdvanceResizeRequestCleanUp(resizeRequest)
 	}
-	return fmt.Errorf("Internal error: deleting a resize request from an upcoming node pool is not supported")
+	return fmt.Errorf("internal error: deleting a resize request from an upcoming node pool is not supported")
 }
 
 func (m *asyncGkeManager) toFilteredAsyncMigs(migs []*GkeMig) []*GkeMig {
