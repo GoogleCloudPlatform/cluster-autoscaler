@@ -101,7 +101,7 @@ func NewProviderConfigInformer(dynamicClientSet dynamic.Interface) *providerConf
 }
 
 // RegisterEventHandlers is used to register add and delete event handling functions for ProviderConfig.
-// For example, if a client if MT aware it can register functions here and recieve updates as MT cluster state changes.
+// For example, if a client if MT aware it can register functions here and receive updates as MT cluster state changes.
 func (p *providerConfigCRInformer) RegisterEventHandlers(name string, addEventFunc func(*ProviderConfig) error, deleteEventFunc func(*ProviderConfig) error) error {
 	handler := cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj any) {
@@ -153,7 +153,7 @@ func toUnstructured(obj any) (*unstructured.Unstructured, error) {
 	return providerConfig, nil
 }
 
-// TODO(b/392637714): Use typed ProviderConfig defintion.
+// TODO(b/392637714): Use typed ProviderConfig definition.
 func providerConfigFromUnstructured(pc *unstructured.Unstructured) (*ProviderConfig, error) {
 	projectID, err := stringFieldFromProviderConfig(pc, "spec", "projectID")
 	if err != nil {

@@ -106,13 +106,14 @@ func TestOverrideInformer(t *testing.T) {
 					if action.GetResource().Resource == tc.resource && action.GetVerb() == tc.verb {
 						var labelSelector, fieldSelector string
 
-						if tc.verb == "list" {
+						switch tc.verb {
+						case "list":
 							if listAction, ok := action.(k8stesting.ListAction); ok {
 								restrictions := listAction.GetListRestrictions()
 								labelSelector = restrictions.Labels.String()
 								fieldSelector = restrictions.Fields.String()
 							}
-						} else if tc.verb == "watch" {
+						case "watch":
 							if watchAction, ok := action.(k8stesting.WatchAction); ok {
 								restrictions := watchAction.GetWatchRestrictions()
 								labelSelector = restrictions.Labels.String()

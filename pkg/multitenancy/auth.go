@@ -108,7 +108,11 @@ func (ts *tenantTokenSource) Token() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch tenant token: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			klog.Warningf("Failed to close tenant token response body: %v", err)
+		}
+	}()
 
 	klog.Infof("Token request to %s returned status: %s", tokenURL, resp.Status)
 

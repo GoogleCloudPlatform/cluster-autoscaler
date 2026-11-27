@@ -168,7 +168,7 @@ func (c *ConfigMapEvaluator) Start(ctx context.Context) error {
 		},
 	)
 
-	informer.AddTypedEventHandler(cache.TypedResourceEventHandlerFuncs[*v1.ConfigMap]{
+	_, err := informer.AddTypedEventHandler(cache.TypedResourceEventHandlerFuncs[*v1.ConfigMap]{
 		AddFunc: func(cm *v1.ConfigMap) {
 			c.UpdateConfigMap(cm)
 		},
@@ -179,6 +179,9 @@ func (c *ConfigMapEvaluator) Start(ctx context.Context) error {
 			c.UpdateConfigMap(nil)
 		},
 	})
+	if err != nil {
+		return fmt.Errorf("failed to add event handler to experiments ConfigMap informer: %w", err)
+	}
 
 	informer.Run(ctx.Done())
 	return nil

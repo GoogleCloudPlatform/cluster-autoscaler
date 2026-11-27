@@ -17,7 +17,6 @@ package main
 import (
 	"context"
 	"flag"
-	"math/rand"
 	"net/http"
 	"os"
 	"strconv"
@@ -274,7 +273,6 @@ func defaultLeaderElectionConfiguration() componentbaseconfig.LeaderElectionConf
 func main() {
 	rootCtx := ctrl.SetupSignalHandler()
 
-	rand.Seed(time.Now().UnixNano())
 	klog.InitFlags(nil)
 	ctrl.SetLogger(klog.NewKlogr())
 	featureGate := utilfeature.DefaultMutableFeatureGate

@@ -79,7 +79,6 @@ import (
 
 	cc_resourcequota "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/resourcequota"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status"
-	npc_history "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status/history"
 	npc_validator "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status/validator"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
@@ -871,7 +870,7 @@ func (b *Builder) Build(
 
 	var observers []gke_backoff.BackoffObserver
 	if autoscalingOptions.EnhancedCrdStatusReporting {
-		inf := npc_history.NewCrdBackoffObserver(cccStatusUpdatesCh, b.npcCrdLister, cloudProvider, autoscalingOptions.ProvisioningErrorDetailsEnabled)
+		inf := cc_history.NewCrdBackoffObserver(cccStatusUpdatesCh, b.npcCrdLister, cloudProvider, autoscalingOptions.ProvisioningErrorDetailsEnabled)
 		observers = append(observers, inf)
 	}
 
@@ -946,7 +945,7 @@ func (b *Builder) Build(
 		estimationLimiter,
 		edps.NewExtendedDurationPodsFirstDecreasingPodOrderer(autoscalingOptions.AutopilotEnabled),
 		napResourceAnalyzerFunc,
-		autoscalingOptions.AutoscalingOptions.FastpathBinpackingEnabled,
+		autoscalingOptions.FastpathBinpackingEnabled,
 	)
 	if err != nil {
 		return nil, nil, err
@@ -1118,7 +1117,7 @@ func (b *Builder) Build(
 
 	var baseOrchestrator scaleup.Orchestrator = orchestrator.New()
 	if autoscalingOptions.ProvisioningRequestEnabled {
-		prOrchestrator := provreqorchestrator.New(b.prClient, []provreqorchestrator.ProvisioningClass{checkcapacity.New(b.prClient, b.prInjector), besteffortatomic.New(b.prClient), scaleup_pr.NewQueuedProvisioningClass(cloudProvider, b.prClient, b.prCache, autoscalingOptions.MaxProvReqBinpackingDuration, autoscalingOptions.AutoscalingOptions.FastpathBinpackingEnabled, experimentsManager, napResourceAnalyzerFunc)})
+		prOrchestrator := provreqorchestrator.New(b.prClient, []provreqorchestrator.ProvisioningClass{checkcapacity.New(b.prClient, b.prInjector), besteffortatomic.New(b.prClient), scaleup_pr.NewQueuedProvisioningClass(cloudProvider, b.prClient, b.prCache, autoscalingOptions.MaxProvReqBinpackingDuration, autoscalingOptions.FastpathBinpackingEnabled, experimentsManager, napResourceAnalyzerFunc)})
 		baseOrchestrator = provreqorchestrator.NewWrapperOrchestrator(prOrchestrator)
 	}
 	scaleUpEndProcessors := []flexadvisor.ScaleUpEndProcessor{
@@ -1209,8 +1208,8 @@ func (b *Builder) Build(
 
 	cloudProvider.RegisterInitializationFunc(initialization.RecoverPendingScaleUps(staticAutoscaler.AutoscalingContext, cloudProvider))
 	rrer.Init(staticAutoscaler.AutoscalingContext, cloudProvider, autoscalingProcessors.ScaleStateNotifier)
-	if staticAutoscaler.AutoscalingContext != nil && staticAutoscaler.AutoscalingContext.ClusterStateRegistry != nil {
-		cloudProvider.SetScaleUpTimeProvider(staticAutoscaler.AutoscalingContext.ClusterStateRegistry)
+	if staticAutoscaler.AutoscalingContext != nil && staticAutoscaler.ClusterStateRegistry != nil {
+		cloudProvider.SetScaleUpTimeProvider(staticAutoscaler.ClusterStateRegistry)
 	}
 
 	if autoscalingOptions.EnableKwokGceReconciler {

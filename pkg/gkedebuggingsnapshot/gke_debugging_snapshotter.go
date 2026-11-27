@@ -47,7 +47,7 @@ func (g *GkeDebuggingSnapshotter) CacheTemplateNodeLastUsedByNAP(templates map[s
 // isSnapshotterDisabledNoLock checked if the snapshotter is not in disabled state
 // This means it will be able to use captured data at some point
 func (g *GkeDebuggingSnapshotter) isSnapshotterDisabledNoLock() bool {
-	return *g.DebuggingSnapshotterImpl.State == debuggingsnapshot.SNAPSHOTTER_DISABLED
+	return *g.State == debuggingsnapshot.SNAPSHOTTER_DISABLED
 }
 
 // IsSnapshotterDisabled checked if the snapshotter is not in disabled state
