@@ -39,7 +39,7 @@ import (
 // the edit arrived still reports counters computed against the previous
 // configuration, which stand until the following loop replaces them.
 func SetupConfigDriftResetObserver(informer cache.SharedIndexInformer, updatesCh chan<- UpdateMessage, manager experiments.Manager) {
-	informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		UpdateFunc: func(oldObj, newObj any) {
 			if !computeclass.IsComputeClassConfigDriftStatusEnabled(manager) {
 				return
@@ -72,5 +72,7 @@ func SetupConfigDriftResetObserver(informer cache.SharedIndexInformer, updatesCh
 				},
 			})
 		},
-	})
+	}); err != nil {
+		klog.Errorf("Failed to add ComputeClass event handler for config drift reset observer: %v", err)
+	}
 }

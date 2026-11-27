@@ -819,8 +819,8 @@ func TestMinCapacityPodListProcessor_PlacedPodsDifferFromShortfallPods(t *testin
 	var placedNames, placedUIDs []string
 	for _, nodeInfo := range nodeInfos {
 		for _, podInfo := range nodeInfo.Pods() {
-			placedNames = append(placedNames, podInfo.Pod.Name)
-			placedUIDs = append(placedUIDs, string(podInfo.Pod.UID))
+			placedNames = append(placedNames, podInfo.Name)
+			placedUIDs = append(placedUIDs, string(podInfo.UID))
 		}
 	}
 	// With a min capacity of 4 and 2 nodes, Process places a pod on each node and

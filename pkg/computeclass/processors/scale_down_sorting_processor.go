@@ -119,15 +119,15 @@ func (p *crdScaleDownSortingProcessor) getCrdForNode(node *apiv1.Node) (crd.CRD,
 	}
 	nodeGroup, err := p.cloudProvider.NodeGroupForNode(context.TODO(), node)
 	if err != nil {
-		return nil, nil, fmt.Errorf("Failed to retrieve node group for node %s: %v", node.Name, err)
+		return nil, nil, fmt.Errorf("failed to retrieve node group for node %s: %v", node.Name, err)
 	}
 	if nodeGroup == nil {
-		return nil, nil, fmt.Errorf("Node group for node %s not found", node.Name)
+		return nil, nil, fmt.Errorf("node group for node %s not found", node.Name)
 	}
 
 	crd, crdName, err := p.lister.NodeGroupCrd(nodeGroup)
 	if err != nil {
-		return nil, nil, fmt.Errorf("Failed to retrieve Crd for node %s: %v", node.Name, err)
+		return nil, nil, fmt.Errorf("failed to retrieve Crd for node %s: %v", node.Name, err)
 	}
 
 	if crd == nil || crdName == "" {

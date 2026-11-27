@@ -16,12 +16,14 @@ package status
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
@@ -165,9 +167,15 @@ func (a *Aggregator) makeUpdates(ctx context.Context) {
 			continue
 		}
 		status := a.getOrCreateStatus(crd)
+		patchObj := status.GetCRDStatusPatch()
+		patchData, err := json.Marshal(patchObj)
+		if err != nil {
+			klog.Errorf("Failed to marshal status patch for CRD %s/%s: %v", crdId.CRDLabel, crdId.CRDName, err)
+			continue
+		}
 
 		start := time.Now()
-		err = a.ctrClient.Status().Patch(ctx, status.GetCRDStatusPatch(), ctrClient.Apply, ctrClient.FieldOwner("cluster-autoscaler"), ctrClient.ForceOwnership)
+		err = a.ctrClient.Status().Patch(ctx, patchObj, ctrClient.RawPatch(types.ApplyPatchType, patchData), ctrClient.FieldOwner("cluster-autoscaler"), ctrClient.ForceOwnership)
 		metrics.Metrics.ObserveCCApiPatch(time.Since(start), errorCode(err))
 
 		if err != nil {

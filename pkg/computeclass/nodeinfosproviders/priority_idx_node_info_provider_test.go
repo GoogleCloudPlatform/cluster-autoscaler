@@ -24,7 +24,6 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
@@ -159,7 +158,7 @@ func TestPriorityIdxNodeInfoProvider_Process(t *testing.T) {
 			} else {
 				assert.NoError(t, err, "Base provider error should not be returned")
 				for _, nodeInfo := range res {
-					assert.Equal(t, tc.wantPriorityIdxLabel, nodeInfo.Node().Labels[labels.ComputeClassPriorityIdxLabel], "Priority idx label must match expected value")
+					assert.Equal(t, tc.wantPriorityIdxLabel, nodeInfo.Node().Labels[gkelabels.ComputeClassPriorityIdxLabel], "Priority idx label must match expected value")
 				}
 			}
 		})

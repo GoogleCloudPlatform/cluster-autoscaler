@@ -69,7 +69,7 @@ func removeMinCapacityPods(snapshot clustersnapshot.ClusterSnapshot, pods []*api
 		// Collect first: unscheduling mutates the node info's pod list.
 		var toRemove []*apiv1.Pod
 		for _, podInfo := range ni.Pods() {
-			if crd.IsMinCapacityFakePod(podInfo.Pod) && names[podInfo.Pod.Name] {
+			if crd.IsMinCapacityFakePod(podInfo.Pod) && names[podInfo.Name] {
 				toRemove = append(toRemove, podInfo.Pod)
 			}
 		}

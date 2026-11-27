@@ -102,11 +102,12 @@ func (v *validator) observeHealthMetrics(healthConditionMap map[crd.CRD]metav1.C
 			healthinessPerCrdType[crdType] = &healthiness{}
 		}
 
-		if healthCondition.Status == metav1.ConditionTrue {
+		switch healthCondition.Status {
+		case metav1.ConditionTrue:
 			healthinessPerCrdType[crdType].healthy += 1
-		} else if healthCondition.Status == metav1.ConditionFalse {
+		case metav1.ConditionFalse:
 			healthinessPerCrdType[crdType].unhealthy += 1
-		} else {
+		default:
 			klog.Errorf("health condition with unexpected status %v in crd %s/%s, omitting this crd from health metrics", healthCondition.Status, c.Label(), c.Name())
 		}
 	}

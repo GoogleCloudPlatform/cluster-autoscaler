@@ -2287,10 +2287,6 @@ func TestPrioritizedFamiliesForRule(t *testing.T) {
 	}
 }
 
-func intPtr(i int) *int {
-	return &i
-}
-
 func stringPtr(s string) *string {
 	return &s
 }

@@ -22,7 +22,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/reservations"
 )
 
 func newMockReservationsPuller(localProject string, projects []string, rsvs []*gcereservation.Reservation) *gceclient.ReservationsPuller {
@@ -56,20 +55,6 @@ func withLister(lister lister.Lister) func(*Evaluator) {
 		if e.provider != nil {
 			e.matcher = computeclass.NewMatcher(lister, e.provider)
 		}
-	}
-}
-
-func withListerAndMatcher(lister lister.Lister, matcher computeclass.Matcher) func(*Evaluator) {
-	return func(e *Evaluator) {
-		e.lister = lister
-		e.matcher = matcher
-	}
-}
-
-func withReservations(cache ReservationProvider, blocksPuller *reservations.BlocksPuller) func(*Evaluator) {
-	return func(e *Evaluator) {
-		e.rsvCache = cache
-		e.reservationBlocksPuller = blocksPuller
 	}
 }
 

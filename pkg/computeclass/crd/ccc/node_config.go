@@ -58,7 +58,7 @@ func ruleOptsForNodeSystemConfig(cccNodeSystemConfig *ccc_api.NodeSystemConfig) 
 				case bool:
 					sysctlsStringMap[key] = boolToString(v)
 				default:
-					return nil, fmt.Errorf("error converting sysctl key: %s with value %v of type %T to string. Skipping...", key, value, v)
+					return nil, fmt.Errorf("error converting sysctl key: %s with value %v of type %T to string", key, value, v)
 				}
 			}
 			ruleOpts = append(ruleOpts, rules.WithSysctlsRule(sysctlsStringMap))
