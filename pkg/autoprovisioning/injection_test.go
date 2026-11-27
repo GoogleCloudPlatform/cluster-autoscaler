@@ -45,7 +45,6 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	base_backoff "sigs.k8s.io/cluster-autoscaler/pkg/utils/backoff"
-	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/gpu"
 	kube_util "sigs.k8s.io/cluster-autoscaler/pkg/utils/kubernetes"
@@ -68,9 +67,7 @@ import (
 	computeclass_lister "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
@@ -1515,7 +1512,7 @@ func TestNodeGroupParameters(t *testing.T) {
 					EnableComputeClassMinCapacity: !tc.disableComputeClassMinCapacity,
 				},
 				ExperimentsManager: em,
-				OptionsTracker:     tracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, em),
+				OptionsTracker:     optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{}, gkeclient.Cluster{}, em),
 			}
 			m := NewAutoprovisioningNodeGroupManager(opts)
 			gotParams, err := m.getNodeGroupParameters(tc.requirements, tc.options)
@@ -1680,7 +1677,7 @@ func TestNonGpuPodsRequirements(t *testing.T) {
 				CloudProvider:        provider,
 				Lister:               lister,
 				ExperimentsManager:   em,
-				OptionsTracker:       tracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, em),
+				OptionsTracker:       optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{}, gkeclient.Cluster{}, em),
 				ResourcePolicyPuller: &placement.FakeResourcePolicyPullerProvider{},
 			})
 			ctx := &injectionContext{status: NewProcessingStatus()}
@@ -1905,7 +1902,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 		pods                 []*apiv1.Pod
 		autopilotEnabled     bool
 		expectedRequirements [][]nodeGroupRequirements
-		expectedErrors       map[types.UID]errors.AutoscalerError
+		expectedErrors       map[types.UID]caerrors.AutoscalerError
 	}{
 		"no pods": {
 			pods:                 []*apiv1.Pod{},
@@ -1972,7 +1969,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 		"pods with incorrect workload separation config don't end up in any requirements": {
 			pods:                 []*apiv1.Pod{separationIncorrect1, separationIncorrect2},
 			expectedRequirements: [][]nodeGroupRequirements{},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"separationIncorrect-1": separationErr,
 				"separationIncorrect-2": separationErr,
 			},
@@ -1980,7 +1977,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 		"pods with incorrect machine requirements don't end up in any requirements": {
 			pods:                 []*apiv1.Pod{unknownFamily, unknownComputeClass, n2Rome},
 			expectedRequirements: [][]nodeGroupRequirements{},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"unknownFamily": machineselection.NewMachineFamilyUnknownError("unknown-family"),
 				"n2Rome":        machineselection.NewMinCpuPlatformInvalidError(`machine family "n2"`, "AMD Rome"),
 				"unknownClass":  NewComputeClassNotFoundError("unknown-class", "CCC", nil),
@@ -2017,7 +2014,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 		},
 		"pods with compute classes do not work outside autopilot": {
 			pods: []*apiv1.Pod{scaleOutClass},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"scaleOutClass": machineselection.NewComputeClassNonAutopilotError(`Scale-Out`),
 			},
 		},
@@ -2046,7 +2043,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					machineSelectionType: machinetypes.SelectionTypeSpecified,
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"scaleOutClassIceLake": machineselection.NewMinCpuPlatformInvalidError(`compute class "Scale-Out"`, "Intel Ice Lake"),
 			},
 		},
@@ -2139,7 +2136,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 		},
 		"pods with slice of hardware compute classes do not work outside autopilot": {
 			pods: []*apiv1.Pod{sohwPerformancePod1, sohwPerformancePod2},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"p1": machineselection.NewComputeClassNonAutopilotError(`Performance`),
 				"p2": machineselection.NewComputeClassNonAutopilotError(`Performance`),
 			},
@@ -2163,7 +2160,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					podIsolationCPUReq:   "2500m",
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{},
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{},
 		},
 		"pods with slice of hardware compute classes work correctly in autopilot with edp": {
 			pods:             []*apiv1.Pod{sohwPerformancePod1, sohwPerformancePod2, sohwPerformancePod3, sohwPerformancePodWithEDP},
@@ -2192,7 +2189,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					extendedDurationPodCPUReq: "2",
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{},
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{},
 		},
 		"pods with slice of hardware compute classes one with invalid machine family": {
 			pods:             []*apiv1.Pod{sohwPerformancePod1, sohwPerformancePodUnsupportedMachineFamily},
@@ -2206,7 +2203,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					podIsolationCPUReq:   "2",
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"soh-invalid-machine-family": machineselection.NewComputeClassWithInvalidMachineFamilyError("Performance", "m2"),
 			},
 		},
@@ -2243,7 +2240,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					podIsolationCPUReq:   "2",
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{},
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{},
 		},
 		"pods with slice of hardware compute classes with local ssd have different requirements": {
 			pods:             []*apiv1.Pod{sohwPerformancePod1, sohwPerformancePodLocalSSD},
@@ -2265,7 +2262,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					explicitlyRequiresLocalSSD: true,
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{},
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{},
 		},
 		"similar pods with local ssd have same requirements": {
 			pods:             []*apiv1.Pod{lssdPod1, lssdPod2},
@@ -2278,7 +2275,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					explicitlyRequiresLocalSSD: true,
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{},
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{},
 		},
 		"pods with local ssd without autopilot do not require localSSD taint": {
 			pods:             []*apiv1.Pod{lssdPod1, lssdPod2},
@@ -2291,7 +2288,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					explicitlyRequiresLocalSSD: true,
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{},
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{},
 		},
 		"pods with boot disk config have different requirements": {
 			pods:             []*apiv1.Pod{bootDiskConfigPod1, bootDiskConfigPod2, bootDiskConfigPod4, bootDiskConfigPod5},
@@ -2324,7 +2321,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					bootDiskEncryptionAnnotation: "key2",
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"bdc-pod-5": machineselection.NewBootDiskTypeIncompatibleError(fmt.Sprintf("machine family %q", testMachineFamilyName), diskTypeHyperdiskBalanced),
 			},
 		},
@@ -2339,7 +2336,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					bootDiskSize:         200,
 				}},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{},
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{},
 		},
 		"pod with custom compute class specified": {
 			pods:             []*apiv1.Pod{customComputeClassPod},
@@ -2677,7 +2674,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 						withBootDiskEncryptionKey(bootDiskEncryptionKey)),
 				},
 			},
-			expectedErrors: map[types.UID]errors.AutoscalerError{
+			expectedErrors: map[types.UID]caerrors.AutoscalerError{
 				"separationIncorrect-1":      separationErr,
 				"separationIncorrect-2":      separationErr,
 				"unknownFamily":              machineselection.NewMachineFamilyUnknownError("unknown-family"),
@@ -2710,7 +2707,7 @@ func TestComputePossibleRequirements(t *testing.T) {
 					},
 				},
 				ExperimentsManager: em,
-				OptionsTracker: tracking.TestOptionsTracker(options.AutoscalingOptions{
+				OptionsTracker: optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{
 					InternalOptions: internalopts.InternalOptions{
 						SpecificTypeReservationWithoutMatchEnabled: true,
 					},
@@ -5695,7 +5692,7 @@ func TestConsolidationDelayGenerator_UpdateRequirements(t *testing.T) {
 		podReq                             *podrequirements.Requirements
 		wantNgReq                          *nodeGroupRequirements
 		computeClass                       computeclass.CRD
-		wantErr                            errors.AutoscalerError
+		wantErr                            caerrors.AutoscalerError
 		nodePoolConsolidationDelayDisabled bool
 	}{
 		"noLabel_doesNotSetConsolidationDelay": {
@@ -7346,7 +7343,7 @@ func TestValidateRequirements(t *testing.T) {
 
 	for name, tc := range map[string]struct {
 		ngReq                               *nodeGroupRequirements
-		err                                 errors.AutoscalerError
+		err                                 caerrors.AutoscalerError
 		nodePoolConsolidationDelayDisabled  bool
 		provisioningRequestBulkMigsDisabled bool
 	}{
@@ -7511,7 +7508,7 @@ func TestValidateRequirements(t *testing.T) {
 				queuedProvisioningReq:   podrequirements.QueuedProvisioningRequirements{Enabled: true},
 				maxRunDurationInSeconds: "3600",
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "MaxRunDuration cannot be set on non-bulk QueuedProvisioning pools."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "MaxRunDuration cannot be set on non-bulk QueuedProvisioning pools."),
 		},
 		"queued provisioning enabled, pods with BulkProvisioning=false, MRD is set - throws": {
 			ngReq: &nodeGroupRequirements{
@@ -7521,7 +7518,7 @@ func TestValidateRequirements(t *testing.T) {
 					nonBulkPod,
 				},
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "MaxRunDuration cannot be set on non-bulk QueuedProvisioning pools."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "MaxRunDuration cannot be set on non-bulk QueuedProvisioning pools."),
 		},
 		"queued provisioning enabled, experiment disabled, has pod with BulkProvisioning=true, MRD is set - throws": {
 			ngReq: &nodeGroupRequirements{
@@ -7532,7 +7529,7 @@ func TestValidateRequirements(t *testing.T) {
 				},
 			},
 			provisioningRequestBulkMigsDisabled: true,
-			err:                                 errors.NewAutoscalerError(errors.ConfigurationError, "MaxRunDuration cannot be set on non-bulk QueuedProvisioning pools."),
+			err:                                 caerrors.NewAutoscalerError(caerrors.ConfigurationError, "MaxRunDuration cannot be set on non-bulk QueuedProvisioning pools."),
 		},
 		"queued provisioning enabled, experiment enabled, has pod with BulkProvisioning=true, MRD is set - ok": {
 			ngReq: &nodeGroupRequirements{
@@ -7547,19 +7544,19 @@ func TestValidateRequirements(t *testing.T) {
 			ngReq: &nodeGroupRequirements{
 				maxRunDurationInSeconds: strconv.FormatInt(minMRDInSeconds-1, 10),
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "MaxRunDuration is not within the allowed range (30 seconds - 120 days). Got 29 seconds."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "MaxRunDuration is not within the allowed range (30 seconds - 120 days). Got 29 seconds."),
 		},
 		"MRD is above the maximum allowed - throws": {
 			ngReq: &nodeGroupRequirements{
 				maxRunDurationInSeconds: strconv.FormatInt(maxMRDInSeconds+1, 10),
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "MaxRunDuration is not within the allowed range (30 seconds - 120 days). Got 10368001 seconds."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "MaxRunDuration is not within the allowed range (30 seconds - 120 days). Got 10368001 seconds."),
 		},
 		"MRD is not a number - throws": {
 			ngReq: &nodeGroupRequirements{
 				maxRunDurationInSeconds: "12h",
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "MaxRunDuration is not a valid int64."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "MaxRunDuration is not a valid int64."),
 		},
 		"MRD is valid": {
 			ngReq: &nodeGroupRequirements{
@@ -7590,19 +7587,19 @@ func TestValidateRequirements(t *testing.T) {
 			ngReq: &nodeGroupRequirements{
 				consolidationDelayInSeconds: "12h",
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "ConsolidationDelay is not a valid int64."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "ConsolidationDelay is not a valid int64."),
 		},
 		"ConsolidationDelay is below the minimum allowed": {
 			ngReq: &nodeGroupRequirements{
 				consolidationDelayInSeconds: "50",
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "ConsolidationDelay is not within the allowed range (1 minute - 1 day). Got 50 seconds."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "ConsolidationDelay is not within the allowed range (1 minute - 1 day). Got 50 seconds."),
 		},
 		"ConsolidationDelay is above the maximum allowed": {
 			ngReq: &nodeGroupRequirements{
 				consolidationDelayInSeconds: strconv.FormatInt(24*60*60+1, 10),
 			},
-			err: errors.NewAutoscalerError(errors.ConfigurationError, "ConsolidationDelay is not within the allowed range (1 minute - 1 day). Got 86401 seconds."),
+			err: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "ConsolidationDelay is not within the allowed range (1 minute - 1 day). Got 86401 seconds."),
 		},
 		"experiment disabled, ConsolidationDelay is above the maximum allowed - doesn't validate": {
 			ngReq: &nodeGroupRequirements{
@@ -7652,7 +7649,7 @@ func TestValidateRequirements(t *testing.T) {
 					},
 				},
 				ExperimentsManager: em,
-				OptionsTracker: tracking.TestOptionsTracker(options.AutoscalingOptions{
+				OptionsTracker: optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{
 					InternalOptions: internalopts.InternalOptions{
 						SpecificTypeReservationWithoutMatchEnabled: true,
 					},
@@ -7810,7 +7807,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 	resLocalSsd.SelfLink = "https://www.googleapis.com/compute/v1/projects/12345/zones/us-central1-a/reservations/res-localssd"
 
 	defaultPod := testPodCPUMem("respod-1", 1, 128)
-	defaultPod.ObjectMeta.UID = "uuid"
+	defaultPod.UID = "uuid"
 	resPod := addReservationLabels(defaultPod.DeepCopy(), "res-name", "12345")
 	resAnyPod := addReservationAffinity(defaultPod.DeepCopy(), "any")
 	resPodBadAffinity := addReservationAffinity(resPod.DeepCopy(), "foobar")
@@ -7954,7 +7951,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 		tpuRequest                      TpuRequest
 		enabledFeatures                 []string
 		wantRequirements                []nodeGroupRequirements
-		wantErrs                        map[types.UID]errors.AutoscalerError
+		wantErrs                        map[types.UID]caerrors.AutoscalerError
 	}{
 		"[Node Selectors] Non Reservation Pod": {
 			pods:                   []*apiv1.Pod{defaultPod},
@@ -7985,7 +7982,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			pods:                   []*apiv1.Pod{resPod},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{res1Any},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"SpecificReservationRequired is not enabled so reservation cannot be specifically targeted for consumption")},
 		},
@@ -8011,7 +8008,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			pods:                   []*apiv1.Pod{resPod},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{resTpu},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"Unable to consume aggregate reservation for non-TPU workloads")},
 		},
@@ -8041,7 +8038,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			enableReservationMatch:          false,
 			disableSpecificTypeReservations: true,
 			reservations:                    []*reservation.Reservation{},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"Specifying reservations without TPUs are not supported")},
 		},
@@ -8070,7 +8067,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			pods:                   []*apiv1.Pod{resPodBadAffinity},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{res1},
-			wantErrs:               map[types.UID]errors.AutoscalerError{"uuid": reservations.NewUnsupportedReservationAffinityError("foobar", "must be one of the supported values of [any any-reservation-then-fail none specific] or not set")},
+			wantErrs:               map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewUnsupportedReservationAffinityError("foobar", "must be one of the supported values of [any any-reservation-then-fail none specific] or not set")},
 		},
 		"[Node Selectors] Shared Reservation Pod": {
 			pods:                   []*apiv1.Pod{resPodShared},
@@ -8118,7 +8115,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			ccs:                    []computeclass.CRD{resCCWithOtherZones},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{res1, res2},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"Specified reservation either does not exist or has no ready capacity to consume")},
 		},
@@ -8127,7 +8124,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			ccs:                    []computeclass.CRD{resCC},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{res1Any},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"SpecificReservationRequired is not enabled so reservation cannot be specifically targeted for consumption")},
 		},
@@ -8150,7 +8147,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			ccs:                    []computeclass.CRD{resCC},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{resTpu},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"Unable to consume aggregate reservation for non-TPU workloads")},
 		},
@@ -8160,7 +8157,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			enableReservationMatch:          false,
 			disableSpecificTypeReservations: true,
 			reservations:                    []*reservation.Reservation{},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"Specifying reservations without TPUs are not supported")},
 		},
@@ -8214,7 +8211,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			ccs:                    []computeclass.CRD{resBadAffinityCC},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{res1},
-			wantErrs:               map[types.UID]errors.AutoscalerError{"uuid": reservations.NewUnsupportedReservationAffinityError("foobar", "must be one of the supported values of [any any-reservation-then-fail none specific] or not set")},
+			wantErrs:               map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewUnsupportedReservationAffinityError("foobar", "must be one of the supported values of [any any-reservation-then-fail none specific] or not set")},
 		},
 		"[CC] Shared Reservation Pod": {
 			pods:                   []*apiv1.Pod{resCCPod},
@@ -8248,7 +8245,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			pods:                   []*apiv1.Pod{resPodSpecificAffinity},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{resInvalidPlacementPolicy},
-			wantErrs: map[types.UID]errors.AutoscalerError{
+			wantErrs: map[types.UID]caerrors.AutoscalerError{
 				"uuid": reservations.NewErrUnusableReservation(
 					gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 					"Reservation res-name has invalid placement policy invalid-test-policy, it should follow ^projects/([a-z0-9\\-]+)/regions/([a-z0-9\\-]+)/resourcePolicies/([a-z0-9\\-]+)$ regexp"),
@@ -8280,7 +8277,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			pods:                   []*apiv1.Pod{addCompactPlacementPolicyLabel(resPodSpecificAffinity.DeepCopy(), "other-placement-policy")},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{resPlacementPolicy1},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "12345"},
 				"Unable to consume specific reservation with placement policy when conflicting placement policy (other-placement-policy) is provided via node selectors."),
 			},
@@ -8300,7 +8297,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 			pods:                   []*apiv1.Pod{resPodSpecificAffinityOtherProject},
 			enableReservationMatch: true,
 			reservations:           []*reservation.Reservation{resPlacementPolicyShared},
-			wantErrs: map[types.UID]errors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
+			wantErrs: map[types.UID]caerrors.AutoscalerError{"uuid": reservations.NewErrUnusableReservation(
 				gceclient.ReservationRef{Name: "res-name", Project: "other-project"},
 				"Shared reservations with placement policy are not supported")},
 		},
@@ -8323,7 +8320,7 @@ func TestReservations_ExtractRequirements(t *testing.T) {
 				CloudProvider:      provider,
 				ReservationsPuller: reservationsPuller,
 				ExperimentsManager: em,
-				OptionsTracker: tracking.TestOptionsTracker(options.AutoscalingOptions{
+				OptionsTracker: optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{
 					InternalOptions: internalopts.InternalOptions{
 						SpecificTypeReservationMatchEnabled:        tc.enableReservationMatch,
 						SpecificTypeReservationWithoutMatchEnabled: !tc.disableSpecificTypeReservations,
@@ -10432,7 +10429,7 @@ func TestComputePossibleRequirementsWithSecondaryBootDisksCC(t *testing.T) {
 		ccs              []computeclass.CRD
 		gpuRequest       machinetypes.GpuRequest
 		wantRequirements [][]nodeGroupRequirements
-		wantErr          map[types.UID]errors.AutoscalerError
+		wantErr          map[types.UID]caerrors.AutoscalerError
 	}{
 		"cc with single secondary boot disk": {
 			pods: []*apiv1.Pod{ccPod},
@@ -10528,7 +10525,7 @@ func TestComputePossibleRequirementsWithSecondaryBootDisksCC(t *testing.T) {
 					TpuAutoprovisioningEnabled: true,
 				},
 				ExperimentsManager:   em,
-				OptionsTracker:       tracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, em),
+				OptionsTracker:       optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{}, gkeclient.Cluster{}, em),
 				ResourcePolicyPuller: &placement.FakeResourcePolicyPullerProvider{},
 			})
 
@@ -10861,7 +10858,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 		useComputeClassDefaulting bool
 		gpuRequest                machinetypes.GpuRequest
 		wantRequirements          [][]nodeGroupRequirements
-		wantErr                   map[types.UID]errors.AutoscalerError
+		wantErr                   map[types.UID]caerrors.AutoscalerError
 	}{
 		"pod without cc selector, cc default disabled": {
 			pods:                      []*apiv1.Pod{pod},
@@ -10907,7 +10904,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 			pods:                      []*apiv1.Pod{defaultPod},
 			defaultCC:                 false,
 			useComputeClassDefaulting: true,
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				defaultPod.GetUID(): NewComputeClassNotFoundError(defaultCCName, ccType, nil),
 			},
 		},
@@ -10915,7 +10912,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 			pods:                      []*apiv1.Pod{ccPod},
 			defaultCC:                 false,
 			useComputeClassDefaulting: true,
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): NewComputeClassNotFoundError(ccName, ccType, nil),
 			},
 		},
@@ -10974,7 +10971,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 			pods:                      []*apiv1.Pod{defaultPod},
 			defaultCC:                 true,
 			useComputeClassDefaulting: true,
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				defaultPod.GetUID(): NewComputeClassNotFoundError(defaultCCName, ccType, nil),
 			},
 		},
@@ -10982,7 +10979,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 			pods:                      []*apiv1.Pod{ccPod},
 			defaultCC:                 true,
 			useComputeClassDefaulting: true,
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): NewComputeClassNotFoundError(ccName, ccType, nil),
 			},
 		},
@@ -11013,7 +11010,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 			ccs:                       []computeclass.CRD{defaultCC},
 			defaultCC:                 true,
 			useComputeClassDefaulting: true,
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): NewComputeClassNotFoundError(ccName, ccType, nil),
 			},
 		},
@@ -11039,7 +11036,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 		"pod without cc selector, default cc not found": {
 			pods:      []*apiv1.Pod{pod},
 			defaultCC: true,
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				pod.GetUID(): NewComputeClassNotFoundError(defaultCCName, ccType, nil),
 			},
 		},
@@ -11056,7 +11053,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 		"pod with default cc selector, default cc not found": {
 			pods:      []*apiv1.Pod{defaultPod},
 			defaultCC: true,
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				defaultPod.GetUID(): NewComputeClassNotFoundError(defaultCCName, ccType, nil),
 			},
 		},
@@ -11072,7 +11069,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 		},
 		"pod with non-default cc selector, non-default cc not found": {
 			pods: []*apiv1.Pod{ccPod},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): NewComputeClassNotFoundError(ccName, ccType, nil),
 			},
 		},
@@ -11109,28 +11106,28 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 		"pod with non-default cc selector, cc without NAP": {
 			pods: []*apiv1.Pod{ccPod},
 			ccs:  []computeclass.CRD{noAutoprovisioningCC},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): NewComputeClassAutoprovisioningDisabled(ccName, ccType),
 			},
 		},
 		"pod with non-default cc selector, cc with no rules": {
 			pods: []*apiv1.Pod{ccPod},
 			ccs:  []computeclass.CRD{noRulesCC},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): NewComputeClassPodIncompatibleError(ccName, ccType),
 			},
 		},
 		"pod with non-default cc selector, cc with nodepool rule": {
 			pods: []*apiv1.Pod{ccPod},
 			ccs:  []computeclass.CRD{singleNPRuleCC},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): NewComputeClassPodIncompatibleError(ccName, ccType),
 			},
 		},
 		"pod with non-default cc selector, cc with incorrect rule": {
 			pods: []*apiv1.Pod{ccPod},
 			ccs:  []computeclass.CRD{singleIncorrectRuleCC},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				ccPod.GetUID(): machineselection.NewMachineFamilyUnknownError("v10101"),
 			},
 		},
@@ -11255,7 +11252,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 			pods:       []*apiv1.Pod{gpuCCPod},
 			ccs:        []computeclass.CRD{instanceTypeWithIncorrectGpuCC},
 			gpuRequest: machinetypes.GpuRequest{},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				gpuCCPod.GetUID(): machineselection.NewGpuIncompatibleError(fmt.Sprintf("machine family %q", "e2"), "nvidia-tesla-v100"),
 			},
 		},
@@ -11353,7 +11350,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 				Count:            8,
 				PhysicalGPUCount: 8,
 			},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				gpuCCPod.GetUID(): NewComputeClassPodIncompatibleError(gpuCCName, ccType),
 			},
 		},
@@ -11392,7 +11389,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 				}),
 			},
 			ccs: []computeclass.CRD{mrdCC},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				types.UID("mrd-pod"): NewComputeClassPodIncompatibleError(mrdCCName, ccType),
 			},
 		},
@@ -11512,7 +11509,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 		"pod with non-default cc selector, CRD with incorrect TPU requirements": {
 			pods: []*apiv1.Pod{tpuPod},
 			ccs:  []computeclass.CRD{incorrectTPUCC},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				tpuPod.GetUID(): NewTpuTypeNotSupportedError("incorrect-tpu"),
 			},
 		},
@@ -11549,7 +11546,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 					requirementsForCC([]*apiv1.Pod{ccPod}, provider.GetAutoprovisioningDefaultFamily(), machinetypes.SelectionTypeDefault, everythingCC, nil),
 				},
 			},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				otherPod.GetUID(): NewComputeClassNotFoundError(otherCCName, ccType, nil),
 			},
 		},
@@ -11569,7 +11566,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 					requirementsForCC([]*apiv1.Pod{ccPod}, provider.GetAutoprovisioningDefaultFamily(), machinetypes.SelectionTypeDefault, everythingCC, nil),
 				},
 			},
-			wantErr: map[types.UID]errors.AutoscalerError{
+			wantErr: map[types.UID]caerrors.AutoscalerError{
 				otherPod.GetUID(): NewComputeClassNotFoundError(otherCCName, ccType, nil),
 			},
 		},
@@ -11772,7 +11769,7 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 					},
 				},
 				ExperimentsManager: em,
-				OptionsTracker: tracking.TestOptionsTracker(options.AutoscalingOptions{
+				OptionsTracker: optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{
 					InternalOptions: internalopts.InternalOptions{
 						SpecificTypeReservationWithoutMatchEnabled: true,
 					},
@@ -11797,9 +11794,9 @@ func TestComputePossibleRequirementsWithComputeClass(t *testing.T) {
 func TestResourceLabelsGeneratorFromPodToSpec(t *testing.T) {
 	tests := map[string]struct {
 		podRequirements     *podrequirements.Requirements
-		expectedReqsError   errors.AutoscalerError
-		expectedParamsError errors.AutoscalerError
-		expectedSpecError   errors.AutoscalerError
+		expectedReqsError   caerrors.AutoscalerError
+		expectedParamsError caerrors.AutoscalerError
+		expectedSpecError   caerrors.AutoscalerError
 		wantNodePoolSpec    *gkeclient.NodePoolSpec
 	}{
 		"extracts pod resource labels": {
@@ -11819,7 +11816,7 @@ func TestResourceLabelsGeneratorFromPodToSpec(t *testing.T) {
 					"cloud.google.com/resourcelabel_annotation": podrequirements.NewValues("one", "two"),
 				}),
 			},
-			expectedReqsError: errors.NewAutoscalerError(errors.ConfigurationError, "malformed resource label 'cloud.google.com/resourcelabel_annotation': too many values provided while 1 expected"),
+			expectedReqsError: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "malformed resource label 'cloud.google.com/resourcelabel_annotation': too many values provided while 1 expected"),
 		},
 		"malformed resource label value format": {
 			podRequirements: &podrequirements.Requirements{
@@ -11827,7 +11824,7 @@ func TestResourceLabelsGeneratorFromPodToSpec(t *testing.T) {
 					"cloud.google.com/resourcelabel_annotation": podrequirements.NewValues("label"),
 				}),
 			},
-			expectedSpecError: errors.NewAutoscalerError(errors.ConfigurationError, "malformed resource label 'cloud.google.com/resourcelabel_annotation': invalid annotation value format, should be <key:value>, while 'label' found"),
+			expectedSpecError: caerrors.NewAutoscalerError(caerrors.ConfigurationError, "malformed resource label 'cloud.google.com/resourcelabel_annotation': invalid annotation value format, should be <key:value>, while 'label' found"),
 		},
 	}
 
@@ -11897,7 +11894,7 @@ func TestNewLocalSSDCountGenerator_UpdateNodePoolSpec(t *testing.T) {
 		{
 			name:         "Invalid local ssd count set internally",
 			labels:       map[string]string{labelEphemeralLocalSsdDisksCount: "foobar", gkelabels.EphemeralLocalSsdLabel: gkelabels.EphemeralLocalSsdEnabledValue},
-			expectError:  errors.NewAutoscalerError(errors.InternalError, "invalid Local SSD count passed: foobar"),
+			expectError:  caerrors.NewAutoscalerError(caerrors.InternalError, "invalid Local SSD count passed: foobar"),
 			expectConfig: nil,
 			expectTaints: nil,
 		},
@@ -13148,7 +13145,7 @@ func TestLocalSSDConfigGenerator_OmittedCountWithSteeredReservation(t *testing.T
 	reservationsPuller := reservations.NewTestingReservationsPuller("12345", nil, []*reservation.Reservation{resWith4LSSDs, resWith2LSSDC3})
 	em := experiments.NewMockManager(experiments.SliceOfHardwareReservationSteerLocalSSDFlag)
 
-	optsTracker := tracking.TestOptionsTracker(options.AutoscalingOptions{
+	optsTracker := optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{
 		InternalOptions: internalopts.InternalOptions{
 			SpecificTypeReservationMatchEnabled:        true,
 			SpecificTypeReservationWithoutMatchEnabled: true,
@@ -14788,7 +14785,7 @@ func TestInjectNodeGroups(t *testing.T) {
 				CloudProvider:        provider,
 				Lister:               computeClassLister,
 				ExperimentsManager:   em,
-				OptionsTracker:       tracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, em),
+				OptionsTracker:       optstracking.TestOptionsTracker(internalopts.AutoscalingOptions{}, gkeclient.Cluster{}, em),
 				Backoff:              &MockCompositeBackoff{},
 				ResourcePolicyPuller: &placement.FakeResourcePolicyPullerProvider{},
 				Flags: AutoprovisioningNodeGroupManagerFlags{

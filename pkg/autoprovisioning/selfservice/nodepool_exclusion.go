@@ -83,7 +83,3 @@ func (w *maintenanceExclusion) ToNodepool(pool *gke_api_beta.NodePool, metadata 
 		}
 	}
 }
-
-func boolPtr(b bool) *bool {
-	return &b
-}

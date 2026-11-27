@@ -69,10 +69,10 @@ var (
 			return cmpReqs(y[i], y[j])
 		})
 		for _, el := range x {
-			xSig.WriteString(fmt.Sprintf("%v", el))
+			xSig.WriteString(el.String())
 		}
 		for _, el := range y {
-			ySig.WriteString(fmt.Sprintf("%v", el))
+			ySig.WriteString(el.String())
 		}
 		return ySig.String() < xSig.String()
 	})

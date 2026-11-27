@@ -217,7 +217,10 @@ func (p nodeGroupParameters) signature() string {
 	sort.Strings(keys)
 	for _, k := range keys {
 		q := p.extraResources[k]
-		buffer.WriteString(fmt.Sprintf("%s=%s,", k, q.String()))
+		buffer.WriteString(k)
+		buffer.WriteString("=")
+		buffer.WriteString(q.String())
+		buffer.WriteString(",")
 	}
 
 	return buffer.String()
@@ -356,45 +359,45 @@ func (r nodeGroupRequirements) String() string {
 
 	// Uses a similar approach as nodeGroupRequirements.Signature() to prevent having an extremely long fmt.Sprintf() call.
 	var buffer bytes.Buffer
-	buffer.WriteString(fmt.Sprintf("example pod: %q, ", examplePodDesc))
-	buffer.WriteString(fmt.Sprintf("pods count: %d, ", len(r.pods)))
-	buffer.WriteString(fmt.Sprintf("GPU request: <%s>, ", r.gpuRequest.String()))
-	buffer.WriteString(fmt.Sprintf("TPU request: <%s>, ", r.tpuRequest.String()))
-	buffer.WriteString(fmt.Sprintf("machine spec: <%s>, ", r.machineSpec.String()))
-	buffer.WriteString(fmt.Sprintf("flexStart: <%s>, ", r.flexStartReq.signature(r.computeClassRule)))
-	buffer.WriteString(fmt.Sprintf("queuedProvisioning: <%s>, ", r.queuedProvisioningReq.String()))
-	buffer.WriteString(fmt.Sprintf("workload separation: <%v>, ", r.workloadSeparationLabels))
-	buffer.WriteString(fmt.Sprintf("ExtendedDurationPodCPUReq: <%s>, ", r.extendedDurationPodCPUReq))
-	buffer.WriteString(fmt.Sprintf("ccName: <%s>, ", ccName))
-	buffer.WriteString(fmt.Sprintf("nodeVersion: <%s>, ", r.nodeVersion))
-	buffer.WriteString(fmt.Sprintf("pod-isolation-cpu: <%s>, ", r.podIsolationCPUReq))
-	buffer.WriteString(fmt.Sprintf("pod-capacity: <%v>, ", r.podCapacity))
-	buffer.WriteString(fmt.Sprintf("requires-localssd: <%t>, ", r.explicitlyRequiresLocalSSD))
-	buffer.WriteString(fmt.Sprintf("total lssd count: <%d>, ", r.totalLSSDCount))
-	buffer.WriteString(fmt.Sprintf("ephemeral capacity gb: <%d>, ", r.ephemeralCapacityGb))
-	buffer.WriteString(fmt.Sprintf("local nvme ssd block enabled: <%t>, ", r.localNvmeSsdBlockEnabled))
-	buffer.WriteString(fmt.Sprintf("ephemeral storage local ssd enabled: <%t>, ", r.ephemeralStorageLocalSsdEnabled))
-	buffer.WriteString(fmt.Sprintf("network-req: <%s>, ", strings.Join(r.networkReq.AdditionalNetworkResources, ",")))
-	buffer.WriteString(fmt.Sprintf("network-interface-annotation: <%s>, ", r.networkAnnotation))
-	buffer.WriteString(fmt.Sprintf("system labels: <%v>, ", r.systemLabels))
-	buffer.WriteString(fmt.Sprintf("boot disk type: <%s>, ", r.bootDiskType))
-	buffer.WriteString(fmt.Sprintf("boot disk size: <%v>, ", r.bootDiskSize))
-	buffer.WriteString(fmt.Sprintf("boot disk encryption key: <%v>, ", r.bootDiskEncryptionKey))
-	buffer.WriteString(fmt.Sprintf("boot disk encryption annotation: <%v>, ", r.bootDiskEncryptionAnnotation))
-	buffer.WriteString(fmt.Sprintf("boot disk provisioned iops: <%v>, ", r.bootDiskProvisionedIops))
-	buffer.WriteString(fmt.Sprintf("boot disk provisioned throughput: <%v>, ", r.bootDiskProvisionedThroughput))
-	buffer.WriteString(fmt.Sprintf("reservation request: <%s>, ", r.reservation.Signature()))
-	buffer.WriteString(fmt.Sprintf("secondary boot disks: <%s>, ", r.secondaryBootDisksSignature()))
-	buffer.WriteString(fmt.Sprintf("boot disk storage pools: <%v>, ", r.bootDiskStoragePools))
-	buffer.WriteString(fmt.Sprintf("node system config: <%s>, ", linuxNodeConfigSignature(r.linuxNodeConfig)))
-	buffer.WriteString(fmt.Sprintf("kubelet config: <%s>, ", kubeletConfigSignature(r.kubeletConfig)))
-	buffer.WriteString(fmt.Sprintf("max pods per node: <%v>, ", r.maxPodsPerNode))
-	buffer.WriteString(fmt.Sprintf("maxRunDurationInSeconds: <%v>, ", r.maxRunDurationInSeconds))
-	buffer.WriteString(fmt.Sprintf("specified zones: <%v>, ", r.specifiedZones))
-	buffer.WriteString(fmt.Sprintf("confidential nodes instance type: <%v>, ", r.confidentialNodeType))
-	buffer.WriteString(fmt.Sprintf("capacityCheckWaitTimeSeconds: <%s>", capacityCheckWaitTimeSecondsSignature(r.computeClassRule)))
-	buffer.WriteString(fmt.Sprintf("selfServiceMetadata: <%v>", r.selfServiceMetadata))
-	buffer.WriteString(fmt.Sprintf("consolidationDelayInSeconds: <%v>", r.consolidationDelayInSeconds))
+	_, _ = fmt.Fprintf(&buffer, "example pod: %q, ", examplePodDesc)
+	_, _ = fmt.Fprintf(&buffer, "pods count: %d, ", len(r.pods))
+	_, _ = fmt.Fprintf(&buffer, "GPU request: <%s>, ", r.gpuRequest.String())
+	_, _ = fmt.Fprintf(&buffer, "TPU request: <%s>, ", r.tpuRequest.String())
+	_, _ = fmt.Fprintf(&buffer, "machine spec: <%s>, ", r.machineSpec.String())
+	_, _ = fmt.Fprintf(&buffer, "flexStart: <%s>, ", r.flexStartReq.signature(r.computeClassRule))
+	_, _ = fmt.Fprintf(&buffer, "queuedProvisioning: <%s>, ", r.queuedProvisioningReq.String())
+	_, _ = fmt.Fprintf(&buffer, "workload separation: <%v>, ", r.workloadSeparationLabels)
+	_, _ = fmt.Fprintf(&buffer, "ExtendedDurationPodCPUReq: <%s>, ", r.extendedDurationPodCPUReq)
+	_, _ = fmt.Fprintf(&buffer, "ccName: <%s>, ", ccName)
+	_, _ = fmt.Fprintf(&buffer, "nodeVersion: <%s>, ", r.nodeVersion)
+	_, _ = fmt.Fprintf(&buffer, "pod-isolation-cpu: <%s>, ", r.podIsolationCPUReq)
+	_, _ = fmt.Fprintf(&buffer, "pod-capacity: <%v>, ", r.podCapacity)
+	_, _ = fmt.Fprintf(&buffer, "requires-localssd: <%t>, ", r.explicitlyRequiresLocalSSD)
+	_, _ = fmt.Fprintf(&buffer, "total lssd count: <%d>, ", r.totalLSSDCount)
+	_, _ = fmt.Fprintf(&buffer, "ephemeral capacity gb: <%d>, ", r.ephemeralCapacityGb)
+	_, _ = fmt.Fprintf(&buffer, "local nvme ssd block enabled: <%t>, ", r.localNvmeSsdBlockEnabled)
+	_, _ = fmt.Fprintf(&buffer, "ephemeral storage local ssd enabled: <%t>, ", r.ephemeralStorageLocalSsdEnabled)
+	_, _ = fmt.Fprintf(&buffer, "network-req: <%s>, ", strings.Join(r.networkReq.AdditionalNetworkResources, ","))
+	_, _ = fmt.Fprintf(&buffer, "network-interface-annotation: <%s>, ", r.networkAnnotation)
+	_, _ = fmt.Fprintf(&buffer, "system labels: <%v>, ", r.systemLabels)
+	_, _ = fmt.Fprintf(&buffer, "boot disk type: <%s>, ", r.bootDiskType)
+	_, _ = fmt.Fprintf(&buffer, "boot disk size: <%v>, ", r.bootDiskSize)
+	_, _ = fmt.Fprintf(&buffer, "boot disk encryption key: <%v>, ", r.bootDiskEncryptionKey)
+	_, _ = fmt.Fprintf(&buffer, "boot disk encryption annotation: <%v>, ", r.bootDiskEncryptionAnnotation)
+	_, _ = fmt.Fprintf(&buffer, "boot disk provisioned iops: <%v>, ", r.bootDiskProvisionedIops)
+	_, _ = fmt.Fprintf(&buffer, "boot disk provisioned throughput: <%v>, ", r.bootDiskProvisionedThroughput)
+	_, _ = fmt.Fprintf(&buffer, "reservation request: <%s>, ", r.reservation.Signature())
+	_, _ = fmt.Fprintf(&buffer, "secondary boot disks: <%s>, ", r.secondaryBootDisksSignature())
+	_, _ = fmt.Fprintf(&buffer, "boot disk storage pools: <%v>, ", r.bootDiskStoragePools)
+	_, _ = fmt.Fprintf(&buffer, "node system config: <%s>, ", linuxNodeConfigSignature(r.linuxNodeConfig))
+	_, _ = fmt.Fprintf(&buffer, "kubelet config: <%s>, ", kubeletConfigSignature(r.kubeletConfig))
+	_, _ = fmt.Fprintf(&buffer, "max pods per node: <%v>, ", r.maxPodsPerNode)
+	_, _ = fmt.Fprintf(&buffer, "maxRunDurationInSeconds: <%v>, ", r.maxRunDurationInSeconds)
+	_, _ = fmt.Fprintf(&buffer, "specified zones: <%v>, ", r.specifiedZones)
+	_, _ = fmt.Fprintf(&buffer, "confidential nodes instance type: <%v>, ", r.confidentialNodeType)
+	_, _ = fmt.Fprintf(&buffer, "capacityCheckWaitTimeSeconds: <%s>", capacityCheckWaitTimeSecondsSignature(r.computeClassRule))
+	_, _ = fmt.Fprintf(&buffer, "selfServiceMetadata: <%v>", r.selfServiceMetadata)
+	_, _ = fmt.Fprintf(&buffer, "consolidationDelayInSeconds: <%v>", r.consolidationDelayInSeconds)
 
 	return buffer.String()
 }
@@ -418,51 +421,51 @@ func (r nodeGroupRequirements) secondaryBootDisksSignature() string {
 // TODO(b/267142470): Move sinature to generator level.
 func (r nodeGroupRequirements) signature() string {
 	var buffer bytes.Buffer
-	buffer.WriteString(fmt.Sprintf("%s\n", r.tpuRequest.Signature()))
-	buffer.WriteString(fmt.Sprintf("%s\n", r.gpuRequest.Signature()))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.machineSpec.Signature()))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.flexStartReq.signature(r.computeClassRule)))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.queuedProvisioningReq.Signature()))
-	buffer.WriteString(fmt.Sprintf("%s\n", utils.TaintsToCanonicalString(r.workloadSeparationTaints)))
-	buffer.WriteString(fmt.Sprintf("%s\n", utils.LabelsToCanonicalString(r.workloadSeparationLabels)))
-	buffer.WriteString(fmt.Sprintf("%s\n", r.extendedDurationPodCPUReq))
-	buffer.WriteString(fmt.Sprintf("%s\n", r.podIsolationCPUReq))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.podCapacity))
-	buffer.WriteString(fmt.Sprintf("%q\n", r.placementGroup))
-	buffer.WriteString(fmt.Sprintf("%q\n", r.sandboxType))
-	buffer.WriteString(fmt.Sprintf("%q\n", r.reservation.Signature()))
-	buffer.WriteString(fmt.Sprintf("%t\n", r.explicitlyRequiresLocalSSD))
-	buffer.WriteString(fmt.Sprintf("%d\n", r.totalLSSDCount))
-	buffer.WriteString(fmt.Sprintf("%d\n", r.ephemeralCapacityGb))
-	buffer.WriteString(fmt.Sprintf("%t\n", r.localNvmeSsdBlockEnabled))
-	buffer.WriteString(fmt.Sprintf("%t\n", r.ephemeralStorageLocalSsdEnabled))
-	buffer.WriteString(fmt.Sprintf("%s\n", strings.Join(r.networkReq.AdditionalNetworkResources, ",")))
-	buffer.WriteString(fmt.Sprintf("%s\n", r.networkAnnotation))
-	buffer.WriteString(fmt.Sprintf("%s\n", utils.LabelsToCanonicalString(r.systemLabels)))
-	buffer.WriteString(fmt.Sprintf("%s\n", r.bootDiskType))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.bootDiskSize))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.bootDiskEncryptionKey))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.bootDiskEncryptionAnnotation))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.bootDiskProvisionedIops))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.bootDiskProvisionedThroughput))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.secondaryBootDisksSignature()))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.bootDiskStoragePools))
-	buffer.WriteString(fmt.Sprintf("%v\n", linuxNodeConfigSignature(r.linuxNodeConfig)))
-	buffer.WriteString(fmt.Sprintf("%v\n", kubeletConfigSignature(r.kubeletConfig)))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.maxPodsPerNode))
-	buffer.WriteString(fmt.Sprintf("%s\n", r.maxRunDurationInSeconds))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.specifiedZones))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.confidentialNodeType))
-	buffer.WriteString(fmt.Sprintf("%v\n", capacityCheckWaitTimeSecondsSignature(r.computeClassRule)))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.selfServiceMetadata))
-	buffer.WriteString(fmt.Sprintf("%v\n", r.consolidationDelayInSeconds))
-	buffer.WriteString(fmt.Sprintf("%s\n", r.nodeVersion))
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.tpuRequest.Signature())
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.gpuRequest.Signature())
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.machineSpec.Signature())
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.flexStartReq.signature(r.computeClassRule))
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.queuedProvisioningReq.Signature())
+	_, _ = fmt.Fprintf(&buffer, "%s\n", utils.TaintsToCanonicalString(r.workloadSeparationTaints))
+	_, _ = fmt.Fprintf(&buffer, "%s\n", utils.LabelsToCanonicalString(r.workloadSeparationLabels))
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.extendedDurationPodCPUReq)
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.podIsolationCPUReq)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.podCapacity)
+	_, _ = fmt.Fprintf(&buffer, "%q\n", r.placementGroup)
+	_, _ = fmt.Fprintf(&buffer, "%q\n", r.sandboxType)
+	_, _ = fmt.Fprintf(&buffer, "%q\n", r.reservation.Signature())
+	_, _ = fmt.Fprintf(&buffer, "%t\n", r.explicitlyRequiresLocalSSD)
+	_, _ = fmt.Fprintf(&buffer, "%d\n", r.totalLSSDCount)
+	_, _ = fmt.Fprintf(&buffer, "%d\n", r.ephemeralCapacityGb)
+	_, _ = fmt.Fprintf(&buffer, "%t\n", r.localNvmeSsdBlockEnabled)
+	_, _ = fmt.Fprintf(&buffer, "%t\n", r.ephemeralStorageLocalSsdEnabled)
+	_, _ = fmt.Fprintf(&buffer, "%s\n", strings.Join(r.networkReq.AdditionalNetworkResources, ","))
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.networkAnnotation)
+	_, _ = fmt.Fprintf(&buffer, "%s\n", utils.LabelsToCanonicalString(r.systemLabels))
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.bootDiskType)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.bootDiskSize)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.bootDiskEncryptionKey)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.bootDiskEncryptionAnnotation)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.bootDiskProvisionedIops)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.bootDiskProvisionedThroughput)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.secondaryBootDisksSignature())
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.bootDiskStoragePools)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", linuxNodeConfigSignature(r.linuxNodeConfig))
+	_, _ = fmt.Fprintf(&buffer, "%v\n", kubeletConfigSignature(r.kubeletConfig))
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.maxPodsPerNode)
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.maxRunDurationInSeconds)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.specifiedZones)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.confidentialNodeType)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", capacityCheckWaitTimeSecondsSignature(r.computeClassRule))
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.selfServiceMetadata)
+	_, _ = fmt.Fprintf(&buffer, "%v\n", r.consolidationDelayInSeconds)
+	_, _ = fmt.Fprintf(&buffer, "%s\n", r.nodeVersion)
 
 	ccName := ""
 	if r.RequiresComputeClass() {
 		ccName = r.computeClass.Name()
 	}
-	buffer.WriteString(fmt.Sprintf("%s\n", ccName))
+	_, _ = fmt.Fprintf(&buffer, "%s\n", ccName)
 	return buffer.String()
 }
 
@@ -1681,7 +1684,7 @@ func (fsg *FlexStartGenerator) UpdateParameters(params *nodeGroupParameters, ngR
 }
 
 func defaultDwsUpgradeStrategy(spec *gkeclient.NodePoolSpec) {
-	if !(spec.FlexStart || spec.QueuedProvisioning) {
+	if !spec.FlexStart && !spec.QueuedProvisioning {
 		return
 	}
 	// Default the upgrade strategy to SHORT_LIVED - the only strategy supported by DWS node pools
@@ -2435,9 +2438,10 @@ func (pog PreemeptionOptionGenerator) UpdateNodePoolSpec(spec *gkeclient.NodePoo
 		spec.Labels[preemptionLabelKey] = preemptionLabelValue
 	}
 
-	if vmPreemptionType == preemption.Spot {
+	switch vmPreemptionType {
+	case preemption.Spot:
 		spec.Spot = true
-	} else if vmPreemptionType == preemption.LegacyPreemptible {
+	case preemption.LegacyPreemptible:
 		spec.Preemptible = true
 	}
 	if value, found := systemLabels[gkelabels.ProvisioningLabel]; found {
@@ -2703,8 +2707,7 @@ func (rg ReservationGenerator) generateRequirements(ngReq nodeGroupRequirements,
 		SubBlockName: ngReq.reservation.subBlock,
 	}
 
-	var groupedReqs reqGroups
-	groupedReqs = make(map[string]*groupedReq)
+	groupedReqs := make(reqGroups)
 	var errs []reservationError
 
 	for _, r := range rg.reservationsPuller.GetReservationsInProject(ngReq.reservation.project) {
@@ -2821,7 +2824,7 @@ func (rg ReservationGenerator) generateRequirements(ngReq nodeGroupRequirements,
 	return nil, reservations.NewErrUnusableReservation(ref, "Specified reservation either does not exist or has no ready capacity to consume")
 }
 
-// validateSpecifiedZones validates that if user specified any zones explictly for their
+// validateSpecifiedZones validates that if user specified any zones explicitly for their
 // reservations, that the:
 //  1. All matched reservations across the specified zones must have identical requirements
 //     so they can fit into a single multi-zonal node pool (groupedReqs == 1).
@@ -3036,9 +3039,7 @@ func (rg ReservationGenerator) UpdateParameters(params *nodeGroupParameters, ngR
 	if ngReq.reservation.affinity != "" {
 		params.systemLabels[gkelabels.ReservationAffinityLabel] = ngReq.reservation.affinity
 	}
-	if ngReq.reservation.totalLSSDCount > 0 {
-		// Do nothing; local SSD labels are handled in LocalSSDConfigGenerator.UpdateParameters
-	}
+	// Local SSD labels (ngReq.reservation.totalLSSDCount) are handled in LocalSSDConfigGenerator.UpdateParameters.
 	if ngReq.reservation.block != "" {
 		params.systemLabels[gkelabels.ReservationBlocksLabel] = ngReq.reservation.block
 		params.systemLabels[gkelabels.ReservationBlocksCountLabel] = fmt.Sprintf("%d", ngReq.reservation.blockCount)

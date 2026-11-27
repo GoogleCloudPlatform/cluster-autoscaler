@@ -16,7 +16,6 @@ package autoprovisioning
 
 import (
 	"context"
-	"math"
 	"math/rand"
 	"reflect"
 	"slices"
@@ -83,14 +82,13 @@ func (w *ReportingInitializerWrapper) InitializeNodeGroup(result interfaces.Asyn
 
 // AutoprovisioningNodeGroupManager is responsible for creating/deleting autoprovisioned node groups.
 type AutoprovisioningNodeGroupManager struct {
-	cloudProvider           napcloudprovider.AutoprovisioningCloudProvider
-	nodeGroupBackoff        backoff.CompositeBackoff
-	scaleBlockingProcessor  *scaleblocking.Processor
-	reservationsPuller      *gceclient.ReservationsPuller
-	reservationBlocksPuller *reservations.BlocksPuller
-	machineSelector         machineselection.Selector
-	computeClassLister      computeclass_lister.Lister
-	experimentsManager      experiments.Manager
+	cloudProvider          napcloudprovider.AutoprovisioningCloudProvider
+	nodeGroupBackoff       backoff.CompositeBackoff
+	scaleBlockingProcessor *scaleblocking.Processor
+	reservationsPuller     *gceclient.ReservationsPuller
+	machineSelector        machineselection.Selector
+	computeClassLister     computeclass_lister.Lister
+	experimentsManager     experiments.Manager
 
 	provisioningLabelEnabled                bool
 	tpuAutoprovisioningEnabled              bool
@@ -419,21 +417,6 @@ func (m *AutoprovisioningNodeGroupManager) CreateNodeGroupAsync(context *ca_cont
 
 	// no reporting as node group is just scheduled to be created
 	return convertCreateNodeGroupResult(createResult), nil
-}
-
-func mapTargetSizesToInt(sizes map[string]int64) map[string]int {
-	mapped := make(map[string]int, len(sizes))
-	for key, value := range sizes {
-		casted := int(value)
-		if int64(casted) == value {
-			mapped[key] = casted
-		} else {
-			// TODO(b/517093780): It's already fixed in DWS integration gkecl/1130820 where int64 is passed to OSS initiator as it suppose to be.
-			klog.Errorf("Target size for async created node group exceeded max int value. Using max int value instead target_size=%v max_int=%v", value, math.MaxInt)
-			mapped[key] = math.MaxInt
-		}
-	}
-	return mapped
 }
 
 func (m *AutoprovisioningNodeGroupManager) reportNodePoolCreation(

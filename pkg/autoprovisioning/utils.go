@@ -78,7 +78,7 @@ func configuredMaxPodsPerNodeFromLabels(systemLabels map[string]string) (int, er
 			return 0, err
 		}
 		if mppn < 0 {
-			return 0, fmt.Errorf("Invalid MaxPodsPerNode found, expected an int >= 0, instead found: %v", mppn)
+			return 0, fmt.Errorf("invalid MaxPodsPerNode found, expected an int >= 0, instead found: %v", mppn)
 		}
 		return mppn, nil
 	}
