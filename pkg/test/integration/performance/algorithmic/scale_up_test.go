@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	integrationsynctest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/synctest"
@@ -66,11 +65,9 @@ func TestLargeScaleUp(t *testing.T) {
 		// Add targetNodeCount unschedulable pods to the Tracker before setting up the autoscaler (and informers).
 		// This causes the initial Informer List to fetch all targetNodeCount pods at once,
 		// bypassing targetNodeCount individual watch events and significantly expediting the test.
-		var pods []*apiv1.Pod
 		for i := 0; i < targetNodeCount; i++ {
 			// n1-standard-2 has 2 CPUs, so requesting 1500m guarantees 1 pod per node
 			pod := tu.BuildTestPod(fmt.Sprintf("my-pod-%d", i), 1500, 4000, tu.MarkUnschedulable())
-			pods = append(pods, pod)
 			assert.NoError(t, infra.Fakes.KubeClient.Tracker().Add(pod))
 		}
 

@@ -104,7 +104,7 @@ func TestCCCDomainDiscovery(t *testing.T) {
 		// Verify that two new node pools were dynamically created by NAP matching Rule 1 ("domain-a") and Rule 2 ("domain-b")
 		cluster := integration.GetTestCluster(t, infra, testConfig)
 		// Since the default machineType is n2-standard-2 which has 2 cpu we cannot put pods on the same node.
-		// If we do not force minDomains and with feature enabled, NAP correctly triggers to create two separete node pools and scales them both up.
+		// If we do not force minDomains and with feature enabled, NAP correctly triggers to create two separate node pools and scales them both up.
 		// With feature disabled, NAP creates only one node pool and creates two nodes there.
 		assert.Len(t, cluster.NodePools, 2, "Expected NAP to create two new node pools")
 		assertNodePoolWithLabels(t, cluster, map[string]string{

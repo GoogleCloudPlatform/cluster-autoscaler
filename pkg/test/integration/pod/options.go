@@ -168,9 +168,10 @@ func WithFlexStart() func(p *apiv1.Pod) {
 
 func WithProvisioningMode(mode instanceavailability.ProvisioningMode) func(*apiv1.Pod) {
 	return func(p *apiv1.Pod) {
-		if mode == instanceavailability.FlexStart {
+		switch mode {
+		case instanceavailability.FlexStart:
 			WithFlexStart()(p)
-		} else if mode == instanceavailability.Spot {
+		case instanceavailability.Spot:
 			if p.Spec.NodeSelector == nil {
 				p.Spec.NodeSelector = make(map[string]string)
 			}

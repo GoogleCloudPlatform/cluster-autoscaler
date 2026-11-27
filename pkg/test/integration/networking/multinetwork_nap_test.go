@@ -95,7 +95,7 @@ func TestMultiNetworkNapNetdInitialization(t *testing.T) {
 		// the VM finishes booting and registers with Kubernetes. In this in-memory test
 		// the fake registers the node synchronously during scale-up, so we refresh the
 		// cloud provider cache to match production reality.
-		assert.NoError(t, autoscaler.AutoscalingContext.CloudProvider.Refresh(ctx))
+		assert.NoError(t, autoscaler.CloudProvider.Refresh(ctx))
 
 		// MultiNetworkingProcessor demotes the node to ResourceUnready while netd is missing.
 		// CA counts it as NotStarted, so upcoming capacity satisfies the pod and

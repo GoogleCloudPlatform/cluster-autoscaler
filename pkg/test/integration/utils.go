@@ -273,11 +273,14 @@ func DefaultAutoscalingBuilder(
 		return nil, err
 	}
 	for _, dc := range config.DeviceClasses {
-		infra.Fakes.KubeClient.ResourceV1().DeviceClasses().Create(
+		_, err = infra.Fakes.KubeClient.ResourceV1().DeviceClasses().Create(
 			context.Background(),
 			&resourceapi.DeviceClass{ObjectMeta: metav1.ObjectMeta{Name: dc}},
 			metav1.CreateOptions{},
 		)
+		if err != nil {
+			return nil, fmt.Errorf("creating device class %q: %w", dc, err)
+		}
 	}
 
 	gkeClient := autoscaler.MustCreateGKEClient(fakeGkeService, nil, config.ProjectID, config.Location, fakeOptions, provConfigInformer, machineConfigProvider, fakeExperimentsManager)

@@ -167,7 +167,7 @@ func TestComputeClassLocalSSDModes(t *testing.T) {
 				}
 
 				foundNapGroup := false
-				for _, ng := range autoscaler.AutoscalingContext.CloudProvider.NodeGroups(ctx) {
+				for _, ng := range autoscaler.CloudProvider.NodeGroups(ctx) {
 					if ng.Autoprovisioned(ctx) {
 						foundNapGroup = true
 						gkeMig, ok := ng.(*gke.GkeMig)

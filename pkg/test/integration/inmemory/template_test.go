@@ -55,3 +55,6 @@ func templateTestAdvancedScenario(t *testing.T) {
 		// assert.Equal(t, ... )
 	})
 }
+
+// Keep templateTestAdvancedScenario referenced so it stays compiled without running as a test.
+var _ = templateTestAdvancedScenario

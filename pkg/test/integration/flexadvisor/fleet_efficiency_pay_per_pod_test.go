@@ -105,9 +105,9 @@ func payPerPodExperimentFlags(mode payPerPodExperimentMode) (map[string]bool, ma
 // podFamily workloads are served by classic machine families (e2, n4a, c4a) which the test infrastructure supports.
 func withClassicMachineFamilies() integration.Option[*internalopts.AutoscalingOptions] {
 	return func(o *internalopts.AutoscalingOptions) *internalopts.AutoscalingOptions {
-		o.InternalOptions.EkAutoprovisioning = string(ekvmstypes.EkAutoprovisioningDisabled)
-		o.InternalOptions.E4Autoprovisioning = string(ekvmstypes.E4AutoprovisioningDisabled)
-		o.InternalOptions.E4aAutoprovisioning = string(ekvmstypes.E4aAutoprovisioningDisabled)
+		o.EkAutoprovisioning = string(ekvmstypes.EkAutoprovisioningDisabled)
+		o.E4Autoprovisioning = string(ekvmstypes.E4AutoprovisioningDisabled)
+		o.E4aAutoprovisioning = string(ekvmstypes.E4aAutoprovisioningDisabled)
 		return o
 	}
 }

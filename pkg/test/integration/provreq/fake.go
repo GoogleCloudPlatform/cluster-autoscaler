@@ -33,7 +33,7 @@ func NewFakeClientset() *FakeClientset {
 		Clientset: clientset,
 	}
 
-	fakeClient.Fake.PrependReactor("patch", "provisioningrequests", fakeClient.handlePatch)
+	fakeClient.PrependReactor("patch", "provisioningrequests", fakeClient.handlePatch)
 
 	return fakeClient
 }

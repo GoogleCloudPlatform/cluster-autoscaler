@@ -497,7 +497,7 @@ func TestComputeClassLabelsAndTaints(t *testing.T) {
 				testConfig.WithOverrides(func(options *config.AutoscalingOptions) *config.AutoscalingOptions {
 					options.AutopilotEnabled = true
 					options.NapDefaultMachineTypeFamily = "e2"
-					options.InternalOptions.EkAutoprovisioning = "EK_AUTOPROVISIONING_DISABLED"
+					options.EkAutoprovisioning = "EK_AUTOPROVISIONING_DISABLED"
 					return options
 				})
 			}

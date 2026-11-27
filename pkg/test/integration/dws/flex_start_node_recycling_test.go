@@ -221,7 +221,7 @@ func TestNodeRecyclingCustomComputeClass(t *testing.T) {
 				// Second loop evaluates target sizes and executes the actual CA Scale-Up.
 				integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, time.Second)
 
-				nodeGroups := autoscaler.AutoscalingContext.CloudProvider.NodeGroups(context.TODO())
+				nodeGroups := autoscaler.CloudProvider.NodeGroups(context.TODO())
 				initialNgId := validateInitialNodeGroupSize(t, nodeGroups, numPods)
 				if initialNgId == "" {
 					return
@@ -273,7 +273,7 @@ func TestNodeRecyclingCustomComputeClass(t *testing.T) {
 				// This simulates the nodes getting closer to their max duration.
 				integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, maxRunDuration-setupTimeout+1*time.Minute)
 
-				nodeGroups = autoscaler.AutoscalingContext.CloudProvider.NodeGroups(context.TODO())
+				nodeGroups = autoscaler.CloudProvider.NodeGroups(context.TODO())
 				validateReplacementNodeGroupCreated(t, nodeGroups, initialNgId, numPods)
 			})
 		})
