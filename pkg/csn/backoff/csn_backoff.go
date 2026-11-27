@@ -74,5 +74,5 @@ func (c *CSNCompositeBackoff) ReportResumptionError(nodeGroup cloudprovider.Node
 		errInfo.ErrorMessage = errorMessage
 	}
 
-	c.CompositeBackoff.Backoff(nodeGroup, nodeInfo, *errInfo, time.Now())
+	c.Backoff(nodeGroup, nodeInfo, *errInfo, time.Now())
 }

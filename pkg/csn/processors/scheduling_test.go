@@ -977,14 +977,6 @@ func TestSuspendedNodesBecomesReadySuccessfully(t *testing.T) {
 	assert.True(t, readiness.Ready, "Node should be ready")
 }
 
-func nodeStates(nodes []*apiv1.Node) map[string]csn.NodeState {
-	nodeStates := map[string]csn.NodeState{}
-	for _, node := range nodes {
-		nodeStates[node.Name] = csn.ClassifyNode(node)
-	}
-	return nodeStates
-}
-
 func TestAssignNodeToBufferForProcessors(t *testing.T) {
 	testCases := []struct {
 		description         string

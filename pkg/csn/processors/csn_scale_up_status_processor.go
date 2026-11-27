@@ -86,11 +86,11 @@ func (p *CSNScaleUpStatusProcessor) Process(ctx context.Context, autoscalingCtx 
 		if _, seen := blockedBuffers[buffer.UID]; seen {
 			continue
 		}
-		strat := buffer.Status.ProvisioningStrategy
-		if strat == nil {
-			strat = buffer.Spec.ProvisioningStrategy
+		strategy := buffer.Status.ProvisioningStrategy
+		if strategy == nil {
+			strategy = buffer.Spec.ProvisioningStrategy
 		}
-		if strat == nil || *strat != capacitybuffers.ColdProvisioningStrategy {
+		if strategy == nil || *strategy != capacitybuffers.ColdProvisioningStrategy {
 			continue
 		}
 		if message, blocked := blockedBySuspensionConstraints(ctx, info, consideredNodeGroups, constraints); blocked {

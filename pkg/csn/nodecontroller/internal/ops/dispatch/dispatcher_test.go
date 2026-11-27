@@ -338,10 +338,7 @@ func TestDispatcher(t *testing.T) {
 			opCounter := make(map[ops.OperationType]int)
 			// TODO(b/493892863): Consider refactoring this part to make errors
 			// clearer and avoid timeouts.
-			for {
-				if maps.Equal(opCounter, tc.expectedCounts) {
-					break
-				}
+			for !maps.Equal(opCounter, tc.expectedCounts) {
 				opCounter[<-handleChan]++
 			}
 			close(opsCh)

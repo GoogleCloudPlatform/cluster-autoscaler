@@ -31,7 +31,6 @@ import (
 	internalmetrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	cbmetrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics/capacitybuffer"
 	"k8s.io/klog/v2"
-	"k8s.io/kubernetes/pkg/util/taints"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-autoscaler/pkg/capacitybuffer"
 	"sigs.k8s.io/cluster-autoscaler/pkg/capacitybuffer/fakepods"
@@ -114,7 +113,7 @@ func (p *CSNPodsLifecycleProcessor) Process(ctx context.Context, autoscalingCtx 
 	}
 	klog.V(4).Infof("%s created %v CSN pods", csnPodsLifecycleLogPrefix, len(csnPods))
 
-	csnPods = core_utils.FilterOutExpendablePods(csnPods, autoscalingCtx.AutoscalingOptions.ExpendablePodsPriorityCutoff)
+	csnPods = core_utils.FilterOutExpendablePods(csnPods, autoscalingCtx.ExpendablePodsPriorityCutoff)
 
 	if len(csnPods) == 0 {
 		return unschedulablePods, nil
@@ -154,9 +153,9 @@ func (p *CSNPodsLifecycleProcessor) Process(ctx context.Context, autoscalingCtx 
 		return unschedulablePods, nil // Snapshot is reverted, so we should return the original unschedulable pods.
 	}
 	if err := snapshot.Commit(); err != nil {
-		klog.Errorf("%s error while commiting the snapshot: %v", csnPodsLifecycleLogPrefix, err)
+		klog.Errorf("%s error while committing the snapshot: %v", csnPodsLifecycleLogPrefix, err)
 		p.metrics.SetCSNInvalidCondition(internalmetrics.CommitSnapshotError)
-		return nil, fmt.Errorf("error while commiting the snapshot: %v", err)
+		return nil, fmt.Errorf("error while committing the snapshot: %v", err)
 	}
 
 	return newUnschedulablePods, nil
@@ -262,13 +261,6 @@ func getRefreshFrequency(buffer *v1beta1.CapacityBuffer, defaultRefreshFrequency
 		return defaultRefreshFrequency, true
 	}
 	return refreshFrequency, true
-}
-
-func addTaint(node *apiv1.Node, taint apiv1.Taint) {
-	if taints.TaintExists(node.Spec.Taints, &taint) {
-		return
-	}
-	node.Spec.Taints = append(node.Spec.Taints, taint)
 }
 
 // Note: scheduleAndMarkSuspendableNodes assumes that it is already under a forked snapshot.

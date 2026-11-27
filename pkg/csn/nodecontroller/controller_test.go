@@ -220,6 +220,7 @@ func TestReconciliation(t *testing.T) {
 
 		// Node should not be recognizable as a CSN node.
 		n, err := suite.ClientSet.CoreV1().Nodes().Get(t.Context(), suspendedNode.Name, metav1.GetOptions{})
+		assert.NoError(t, err)
 		assert.Equal(t, csn.NodeStateConsumed, csn.ClassifyNode(n))
 	})
 
@@ -978,10 +979,10 @@ func TestCustomCallerFilters(t *testing.T) {
 		c.UpdateBackoffStatus()
 
 		customFilter := func(n CSNNode) (bool, string) {
-			if !((n.State == csn.NodeStateSuspended && n.IsBackedOff) || (n.State == csn.NodeStateChilling && n.Name == "n3")) {
-				return false, "custom"
+			if (n.State == csn.NodeStateSuspended && n.IsBackedOff) || (n.State == csn.NodeStateChilling && n.Name == "n3") {
+				return true, ""
 			}
-			return true, ""
+			return false, "custom"
 		}
 
 		filtered, counts, err := c.List(WithoutBackedOffSuspendedFilter, customFilter)

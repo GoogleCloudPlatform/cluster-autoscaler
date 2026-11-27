@@ -16,7 +16,6 @@ package ops
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -241,7 +240,7 @@ func TestOperationType_String(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, fmt.Sprintf("%s", tc.op))
+			assert.Equal(t, tc.want, tc.op.String())
 		})
 	}
 }
