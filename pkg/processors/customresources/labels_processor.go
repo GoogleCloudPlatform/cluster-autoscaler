@@ -27,7 +27,7 @@ const (
 )
 
 // LabelsProcessor marks as unready nodes that have
-// missing labels neccessary for proper scheduling,
+// missing labels necessary for proper scheduling,
 // such as missing user labels present in the nodeGroup template node
 // or gke node pool label
 type LabelsProcessor struct {

@@ -92,7 +92,7 @@ func (t *BillingModelTranslator) CleanUp() {
 
 // setBufferAsNotReadyForProvisioningWithError sets the buffer status as not ready for provisioning with the passed error message
 func setBufferAsNotReadyForProvisioningWithError(buffer *v1beta1.CapacityBuffer, errMessage string) error {
-	err := fmt.Errorf("Failed to translate capacity buffer %s/%s: %s", buffer.Namespace, buffer.Name, errMessage)
+	err := fmt.Errorf("failed to translate capacity buffer %s/%s: %s", buffer.Namespace, buffer.Name, errMessage)
 	common.SetBufferAsNotReadyForProvisioning(buffer, nil, nil, nil, nil, err)
 	return err
 }

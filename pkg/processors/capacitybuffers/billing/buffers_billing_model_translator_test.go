@@ -24,7 +24,6 @@ import (
 	"k8s.io/autoscaler/cluster-autoscaler/apis/capacitybuffer/autoscaling.x-k8s.io/v1beta1"
 	fakeClient "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
-	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd/ccc"
 	lister "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
@@ -80,7 +79,7 @@ func TestBillingModelTranslator(t *testing.T) {
 	podTempUsesPerformanceCC := getPodTemplateWithNodeSelectors("podTempUsesPerformanceCC", map[string]string{labels.ComputeClassLabel: "Performance"})
 	podTempUsesScaleOutCC := getPodTemplateWithNodeSelectors("podTempUsesScaleOutCC", map[string]string{labels.ComputeClassLabel: "Scale-Out"})
 	podTempWithNoCrd := getPodTemplateWithNodeSelectors("podTempWithNoCrd", map[string]string{})
-	podTempUsesTPUNodeSel := getPodTemplateWithNodeSelectors("podTempUsesTPUNodeSel", map[string]string{gkelabels.TPULabel: ""})
+	podTempUsesTPUNodeSel := getPodTemplateWithNodeSelectors("podTempUsesTPUNodeSel", map[string]string{labels.TPULabel: ""})
 	podTempUsesMachineFamilyForSoHW := getPodTemplateWithNodeSelectors("podTempUsesMachineFamilyForSoHW", map[string]string{labels.MachineFamilyLabel: "C3"})
 	podTempUsesGPUResource := getPodTemplateWithResourceLimits("podTempUsesGPUResource", corev1.ResourceList{
 		gpu.ResourceNvidiaGPU: *resource.NewQuantity(1, resource.DecimalSI),
@@ -91,7 +90,7 @@ func TestBillingModelTranslator(t *testing.T) {
 				{
 					MatchExpressions: []corev1.NodeSelectorRequirement{
 						{
-							Key:      gkelabels.ComputeClassLabel,
+							Key:      labels.ComputeClassLabel,
 							Operator: corev1.NodeSelectorOpIn,
 							Values:   []string{"Performance"},
 						},

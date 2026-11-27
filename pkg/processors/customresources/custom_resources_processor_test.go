@@ -42,7 +42,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	clock "k8s.io/utils/clock/testing"
 
-	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
@@ -407,7 +406,7 @@ func TestErrorCases(t *testing.T) {
 		Name:    "node2",
 	}
 	nodeGroupErr := fmt.Errorf("Error")
-	resultErr := fmt.Sprintf("1 error(s) in total: Couldn't find NodeGroup for node: %s, error: %v;", node2.Name, nodeGroupErr)
+	resultErr := fmt.Sprintf("1 error(s) in total: finding NodeGroup for node %s: %v", node2.Name, nodeGroupErr)
 	gkeManagerMock.On("GetMigForInstance", node2Ref).Return(nil, nodeGroupErr)
 
 	err = p.compareNodesWithNodeTemplates([]*apiv1.Node{node2})
@@ -615,12 +614,12 @@ func TestGetNodeResourceTargets_DraGpuTpu(t *testing.T) {
 	draGpuNode.Labels[labels.GPULabel] = "nvidia-tesla-t4"
 
 	nonDraTpuNode := BuildTestNode("non-dra-tpu", 1000, 1000)
-	nonDraTpuNode.Labels[labels.TPULabel] = gkelabels.TpuV3SliceValue
+	nonDraTpuNode.Labels[labels.TPULabel] = labels.TpuV3SliceValue
 	nonDraTpuNode.Status.Allocatable[apiv1.ResourceName("google.com/tpu")] = *resource.NewQuantity(8, resource.DecimalSI)
 
 	draTpuNode := BuildTestNode("dra-tpu", 1000, 1000)
 	draTpuNode.Labels[labels.DraTpuNodeLabel] = "true"
-	draTpuNode.Labels[labels.TPULabel] = gkelabels.TpuV3SliceValue
+	draTpuNode.Labels[labels.TPULabel] = labels.TpuV3SliceValue
 
 	tests := []struct {
 		name        string
@@ -667,7 +666,7 @@ func TestGetNodeResourceTargets_DraGpuTpu(t *testing.T) {
 			nodeGroup: nil,
 			wantTargets: []customresources.CustomResourceTarget{
 				{
-					ResourceType:  gkelabels.TpuV3SliceValue,
+					ResourceType:  labels.TpuV3SliceValue,
 					ResourceCount: 8,
 				},
 			},
@@ -682,7 +681,7 @@ func TestGetNodeResourceTargets_DraGpuTpu(t *testing.T) {
 				Build(),
 			wantTargets: []customresources.CustomResourceTarget{
 				{
-					ResourceType:  gkelabels.TpuV3SliceValue,
+					ResourceType:  labels.TpuV3SliceValue,
 					ResourceCount: 8,
 				},
 			},

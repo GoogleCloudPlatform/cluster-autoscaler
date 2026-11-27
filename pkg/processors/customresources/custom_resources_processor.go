@@ -123,7 +123,7 @@ func (p *Processor) compareNodesWithNodeTemplates(nodes []*apiv1.Node) error {
 
 		nodeGroup, err := p.gpuPartitioningProcessor.autoscalingCtx.CloudProvider.NodeGroupForNode(context.TODO(), node)
 		if err != nil {
-			finalErr.Append(fmt.Errorf("Couldn't find NodeGroup for node: %s, error: %v;", node.Name, err))
+			finalErr.Append(fmt.Errorf("finding NodeGroup for node %s: %v", node.Name, err))
 			continue
 		} else if nodeGroup == nil {
 			// Node Group has disabled autoscaling, skipping.
@@ -162,7 +162,7 @@ func (p *Processor) compareNodesWithNodeTemplates(nodes []*apiv1.Node) error {
 func (p *Processor) compareAndUpdateTheMetric(node *apiv1.Node, key, machineType, osDistribution string) error {
 	result, err := p.nodeTemplateCache.Compare(key, node)
 	if err != nil {
-		return fmt.Errorf("Get an error during comparison between node %s and template, err: %v,", node.Name, err)
+		return fmt.Errorf("comparing node %s with template: %v", node.Name, err)
 	}
 	if result.ResourceDiff != nil {
 		p.updateWorstAllocatableEstimation(result.ResourceDiff, node.Name, machineType, osDistribution)
