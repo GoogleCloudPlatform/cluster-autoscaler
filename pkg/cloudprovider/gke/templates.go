@@ -123,9 +123,8 @@ func (t *GkeTemplateBuilder) BuildNodeFromMigSpec(mig *GkeMig, migOsInfo *GkeMig
 	nodeName := fmt.Sprintf("%s-autoprovisioned-template-%d", mig.GceRef().Name, rand.Int63())
 
 	node.ObjectMeta = metav1.ObjectMeta{
-		Name:     nodeName,
-		SelfLink: fmt.Sprintf("/api/v1/nodes/%s", nodeName),
-		Labels:   map[string]string{},
+		Name:   nodeName,
+		Labels: map[string]string{},
 	}
 
 	localSSDCfg := mig.Spec().LocalSSDConfig
@@ -422,7 +421,7 @@ func getGKEDaemonSetLabels(conditions *DaemonSetConditions, os gce.OperatingSyst
 		labels["iam.gke.io/gke-metadata-server-enabled"] = "true"
 	}
 
-	if conditions.WIImagePullMinVersion != nil && !(conditions.DisableWIImagePullForRiptide && riptideEnabled) && gkeMetadataEnabled {
+	if conditions.WIImagePullMinVersion != nil && (!conditions.DisableWIImagePullForRiptide || !riptideEnabled) && gkeMetadataEnabled {
 		nv, err := version.FromString(nodeVersion)
 		if err == nil {
 			if !nv.LessThan(*conditions.WIImagePullMinVersion) && conditions.WorkloadIdentityEnabled {

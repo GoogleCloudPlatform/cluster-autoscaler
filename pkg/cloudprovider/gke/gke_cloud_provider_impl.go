@@ -57,15 +57,13 @@ import (
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
 	ekvms_utils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor/api"
 	flexadvisorapi "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor/api"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/gkedebuggingsnapshot"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/multitenancy"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/networking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
 	provreqcache "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/cache"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/manager"
-	prmanager "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/manager"
+	provreqmanager "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/manager"
 	prpods "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/reconciler"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
@@ -876,10 +874,13 @@ func generateNewNodeGroupName(machineType string, preemptionType preemption.VmPr
 	nameBuilder.WriteString(cropMachineType(machineType))
 	nameBuilder.WriteRune('-')
 	if preemptionName := preemptionType.ShortName(); preemptionName != "" {
-		nameBuilder.WriteString(fmt.Sprintf("%s-", preemptionName))
+		nameBuilder.WriteString(preemptionName)
+		nameBuilder.WriteRune('-')
 	}
 	if gpuRequest.Value() > 0 {
-		nameBuilder.WriteString(fmt.Sprintf("gpu%d-", gpuRequest.Value()))
+		nameBuilder.WriteString("gpu")
+		nameBuilder.WriteString(strconv.FormatInt(gpuRequest.Value(), 10))
+		nameBuilder.WriteRune('-')
 	}
 	nameBuilder.WriteString(GenerateRandomId(8))
 	return nameBuilder.String()
@@ -1069,13 +1070,13 @@ func (p *gkeCloudProviderImpl) IsDefaultCCCEnabled() bool {
 
 // FetchCapacityGuidance queries the GCE for current capacity availability insights
 // for a given set of desired instance configurations.
-func (p *gkeCloudProviderImpl) FetchCapacityGuidance(ctx context.Context, flexibilityScopeKey string, instanceConfigs map[string]*api.InstanceConfig) (map[string]*api.InstanceAvailability, error) {
+func (p *gkeCloudProviderImpl) FetchCapacityGuidance(ctx context.Context, flexibilityScopeKey string, instanceConfigs map[string]*flexadvisorapi.InstanceConfig) (map[string]*flexadvisorapi.InstanceAvailability, error) {
 	return p.gkeManager.FetchCapacityGuidance(ctx, flexibilityScopeKey, instanceConfigs)
 }
 
 // SendCapacityDecision notifies a final provisioning decision, allowing it to
 // propagate the decision back to GCE
-func (p *gkeCloudProviderImpl) SendCapacityDecision(ctx context.Context, decision api.ProvisioningDecisionNotification) error {
+func (p *gkeCloudProviderImpl) SendCapacityDecision(ctx context.Context, decision flexadvisorapi.ProvisioningDecisionNotification) error {
 	return p.gkeManager.SendCapacityDecision(ctx, decision)
 }
 
@@ -1677,7 +1678,7 @@ func (mig *GkeMig) IncreaseSize(ctx context.Context, delta int) error {
 }
 
 // CreateQueuedInstances queues creation of VMs
-func (mig *GkeMig) CreateQueuedInstances(pr prpods.ProvReqID, delta int, shouldUpdateProvReqDetails manager.ShouldUpdateProvReqDetails) error {
+func (mig *GkeMig) CreateQueuedInstances(pr prpods.ProvReqID, delta int, shouldUpdateProvReqDetails provreqmanager.ShouldUpdateProvReqDetails) error {
 	if err := mig.validateSizeIncrease(delta); err != nil {
 		return err
 	}
@@ -1963,7 +1964,7 @@ func (mig *GkeMig) Exist(ctx context.Context) bool {
 
 // Create is not implemented. Use AutoprovisionedCreate instead.
 func (mig *GkeMig) Create(ctx context.Context) (cloudprovider.NodeGroup, error) {
-	return nil, fmt.Errorf("Not implemented. Use AutoprovisionedCreate")
+	return nil, fmt.Errorf("not implemented. Use AutoprovisionedCreate")
 }
 
 // AutoprovisionedCreate creates the node group on the cloud provider side.
@@ -2572,7 +2573,7 @@ type InternalClient struct {
 	AtomicResizeRequest        resizerequestclient.ResizeRequestClient
 	FlexResizeRequest          resizerequestclient.ResizeRequestClient
 	FlexAdvisor                flexadvisorapi.AdviceProvider
-	ProvisioningRequestManager prmanager.ProvisioningRequestManager
+	ProvisioningRequestManager provreqmanager.ProvisioningRequestManager
 	MachineConfigProvider      *machinetypes.MachineConfigProvider
 }
 
@@ -2654,9 +2655,9 @@ func BuildGKE(ctx context.Context, config Config) (*gkeCloudProviderImpl, error)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create GKE Manager: %v", err)
 	}
-	gkePriceInfo := NewGkePriceInfo(config.InternalClient.MachineConfigProvider, opts.AutopilotEnabled)
+	gkePriceInfo := NewGkePriceInfo(config.MachineConfigProvider, opts.AutopilotEnabled)
 	priceModel := gce.NewGcePriceModel(gkePriceInfo, opts.GCEOptions.LocalSSDDiskSizeProvider)
-	provider, err := BuildGkeCloudProvider(manager, priceModel, rl, opts.AutopilotEnabled, opts.Location, config.GkeDebuggingSnapshotter, opts.CompactPlacementEnabled, opts.ResolveInstanceRefUsingNodePoolLabel, config.Listers.AllPodLister(), opts.GceEndpoint, config.AutoscalingOptionsTracker.ExperimentsManager(), config.InternalClient.MachineConfigProvider, gkePriceInfo, opts.NapMaxNodes)
+	provider, err := BuildGkeCloudProvider(manager, priceModel, rl, opts.AutopilotEnabled, opts.Location, config.GkeDebuggingSnapshotter, opts.CompactPlacementEnabled, opts.ResolveInstanceRefUsingNodePoolLabel, config.Listers.AllPodLister(), opts.GceEndpoint, config.AutoscalingOptionsTracker.ExperimentsManager(), config.MachineConfigProvider, gkePriceInfo, opts.NapMaxNodes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create GKE cloud provider: %v", err)
 	}

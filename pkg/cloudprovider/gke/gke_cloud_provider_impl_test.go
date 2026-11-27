@@ -438,7 +438,7 @@ func TestNodeGroupForNode(t *testing.T) {
 				node.Annotations[annotations.NodeUpcomingAnnotation] = "true"
 			}
 			if test.gkeNodePoolLabel != "" {
-				node.ObjectMeta.Labels[gkelabels.GkeNodePoolLabel] = test.gkeNodePoolLabel
+				node.Labels[gkelabels.GkeNodePoolLabel] = test.gkeNodePoolLabel
 			}
 
 			nodeGroup, err := gke.NodeGroupForNode(context.TODO(), node)
@@ -829,7 +829,7 @@ func TestMig(t *testing.T) {
 	assert.NotNil(t, templateNodeInfo.Node())
 	foundKubeProxy := false
 	for _, p := range templateNodeInfo.Pods() {
-		if strings.Contains(p.Pod.Name, "kube-proxy") {
+		if strings.Contains(p.Name, "kube-proxy") {
 			foundKubeProxy = true
 			break
 		}

@@ -188,11 +188,7 @@ func isUnreachableError(err error) bool {
 	// Hostname resolution failures (no such host, resolver unreachable); not
 	// covered by the helpers above unless the lookup timed out.
 	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
-		return true
-	}
-
-	return false
+	return errors.As(err, &dnsErr)
 }
 
 func isServerError(err error) bool {

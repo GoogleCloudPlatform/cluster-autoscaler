@@ -30,7 +30,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	gce_api "google.golang.org/api/compute/v1"
-	gce_api_compute "google.golang.org/api/compute/v1"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/reservation"
 
@@ -1525,7 +1524,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			machineType:        machineTypeB,
 			zone:               zoneB,
 			locations:          []string{zoneB},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b",
 			expectedLocations:  nil,
 		},
 		{
@@ -1561,7 +1560,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			gpuCount:           1,
 			zone:               zoneB,
 			locations:          []string{zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; GPU configuration (gpuType nvidia-tesla-k80, gpuCount 1, machineType n1-standard-1) is not supported in zone us-central1-b",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; GPU configuration (gpuType nvidia-tesla-k80, gpuCount 1, machineType n1-standard-1) is not supported in zone us-central1-b",
 			expectedLocations:  nil,
 		},
 		{
@@ -1571,7 +1570,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Szacher Macher",
 			zone:               zoneC,
 			locations:          []string{zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-c; CPU platform Szacher Macher is not supported in zone us-central1-c; supported CPU platforms []string{\"Cienki Bolek\", \"Trala Lala\"}",
+			expectErrorMessage: "cannot create node pool for master location us-central1-c; CPU platform Szacher Macher is not supported in zone us-central1-c; supported CPU platforms []string{\"Cienki Bolek\", \"Trala Lala\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1581,7 +1580,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Gruby Jasio",
 			zone:               zoneC,
 			locations:          []string{zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-c; CPU platform Gruby Jasio is not supported in zone us-central1-c; supported CPU platforms []string{\"Cienki Bolek\", \"Trala Lala\"}",
+			expectErrorMessage: "cannot create node pool for master location us-central1-c; CPU platform Gruby Jasio is not supported in zone us-central1-c; supported CPU platforms []string{\"Cienki Bolek\", \"Trala Lala\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1618,7 +1617,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			gpuCount:           1,
 			zone:               zoneB,
 			locations:          []string{zoneB},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b",
 			expectedLocations:  nil,
 		},
 		{
@@ -1646,7 +1645,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Trala Lala",
 			zone:               zoneA,
 			locations:          []string{zoneA, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-a; CPU platform Trala Lala is not supported in zone us-central1-a; supported CPU platforms []string{\"Gruby Jasio\", \"Cienki Bolek\"}",
+			expectErrorMessage: "cannot create node pool for master location us-central1-a; CPU platform Trala Lala is not supported in zone us-central1-a; supported CPU platforms []string{\"Gruby Jasio\", \"Cienki Bolek\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1656,7 +1655,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Gruby Jasio",
 			zone:               zoneB,
 			locations:          []string{zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b",
 			expectedLocations:  nil,
 		},
 		{
@@ -1666,7 +1665,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Trala Lala",
 			zone:               zoneB,
 			locations:          []string{zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b; CPU platform Trala Lala is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; Machine type e2-standard-1 is not supported in zone us-central1-b; CPU platform Trala Lala is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1697,7 +1696,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Trala Lala",
 			zone:               zoneA,
 			locations:          []string{zoneA, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-a; CPU platform Trala Lala is not supported in zone us-central1-a; supported CPU platforms []string{\"Gruby Jasio\", \"Cienki Bolek\"}",
+			expectErrorMessage: "cannot create node pool for master location us-central1-a; CPU platform Trala Lala is not supported in zone us-central1-a; supported CPU platforms []string{\"Gruby Jasio\", \"Cienki Bolek\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1708,7 +1707,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Gruby Jasio",
 			zone:               zoneB,
 			locations:          []string{zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; GPU configuration (gpuType nvidia-tesla-k80, gpuCount 1, machineType n1-standard-1) is not supported in zone us-central1-b",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; GPU configuration (gpuType nvidia-tesla-k80, gpuCount 1, machineType n1-standard-1) is not supported in zone us-central1-b",
 			expectedLocations:  nil,
 		},
 		{
@@ -1719,7 +1718,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			minCpuPlatform:     "Trala Lala",
 			zone:               zoneB,
 			locations:          []string{zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; GPU configuration (gpuType nvidia-tesla-k80, gpuCount 1, machineType n1-standard-1) is not supported in zone us-central1-b; CPU platform Trala Lala is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; GPU configuration (gpuType nvidia-tesla-k80, gpuCount 1, machineType n1-standard-1) is not supported in zone us-central1-b; CPU platform Trala Lala is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1738,7 +1737,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			zone:               zoneB,
 			compactPlacement:   true,
 			locations:          []string{zoneA, zoneB},
-			expectErrorMessage: "Cannot create node pool for master location us-central1-b; Disk type pd-ssd is not supported in zone us-central1-b; supported disk types: []string{\"pd-balanced\"}",
+			expectErrorMessage: "cannot create node pool for master location us-central1-b; Disk type pd-ssd is not supported in zone us-central1-b; supported disk types: []string{\"pd-balanced\"}",
 		},
 		{
 			scenario:          "machine type available everywhere, but disk type only in one zone",
@@ -1772,7 +1771,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			locations:          []string{zoneA},
 			allAvailableZones:  []string{zoneA},
 			specifiedLocations: []string{zoneA, zoneB},
-			expectErrorMessage: "Cannot create node pool for specified locations: [us-central1-a us-central1-b]; location us-central1-b not configured for autoprovisioning",
+			expectErrorMessage: "cannot create node pool for specified locations: [us-central1-a us-central1-b]; location us-central1-b not configured for autoprovisioning",
 			expectedLocations:  nil,
 		},
 		{
@@ -1782,7 +1781,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			locations:          []string{zoneA},
 			allAvailableZones:  []string{zoneA},
 			specifiedLocations: []string{zoneA, zoneB, zoneC},
-			expectErrorMessage: "Cannot create node pool for specified locations: [us-central1-a us-central1-b us-central1-c]; location us-central1-b not configured for autoprovisioning; location us-central1-c not configured for autoprovisioning",
+			expectErrorMessage: "cannot create node pool for specified locations: [us-central1-a us-central1-b us-central1-c]; location us-central1-b not configured for autoprovisioning; location us-central1-c not configured for autoprovisioning",
 			expectedLocations:  nil,
 		},
 		{
@@ -1792,7 +1791,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			zone:               zoneA,
 			locations:          []string{zoneA, zoneB, zoneC},
 			specifiedLocations: []string{zoneA, zoneB},
-			expectErrorMessage: "Cannot create node pool for specified locations: [us-central1-a us-central1-b]; CPU platform Cienki Bolek is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
+			expectErrorMessage: "cannot create node pool for specified locations: [us-central1-a us-central1-b]; CPU platform Cienki Bolek is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1803,7 +1802,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			locations:          []string{zoneB, zoneC},
 			allAvailableZones:  []string{zoneB, zoneC},
 			specifiedLocations: []string{zoneA, zoneB},
-			expectErrorMessage: "Cannot create node pool for specified locations: [us-central1-a us-central1-b]; location us-central1-a not configured for autoprovisioning; CPU platform Cienki Bolek is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
+			expectErrorMessage: "cannot create node pool for specified locations: [us-central1-a us-central1-b]; location us-central1-a not configured for autoprovisioning; CPU platform Cienki Bolek is not supported in zone us-central1-b; supported CPU platforms []string{\"Gruby Jasio\"}",
 			expectedLocations:  nil,
 		},
 		{
@@ -1846,7 +1845,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			locations:          []string{zoneA, zoneB},
 			allAvailableZones:  []string{zoneA, zoneB, zoneC, zoneAIA},
 			specifiedLocations: []string{zoneAIB},
-			expectErrorMessage: "Cannot create node pool for specified locations: [us-central1-ai1b]; location us-central1-ai1b not configured for autoprovisioning",
+			expectErrorMessage: "cannot create node pool for specified locations: [us-central1-ai1b]; location us-central1-ai1b not configured for autoprovisioning",
 			expectedLocations:  nil,
 		},
 		{
@@ -2458,7 +2457,7 @@ func TestDeleteInstances(t *testing.T) {
 				"/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool/listManagedInstances":                   getManagedInstancesResponse1(zoneB),
 				"/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-nodeautoprovisioning-323233232/listManagedInstances": getManagedInstancesResponse2(zoneB),
 			},
-			wantErr: "cannot delete instances which don't belong to the same MIG.",
+			wantErr: "cannot delete instances which don't belong to the same MIG",
 		},
 		{
 			desc: "instance not in any known MIG",
@@ -3756,9 +3755,8 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			name: "no pod-capacity label",
 			inputNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
-					Labels:   map[string]string{},
+					Name:   "gk3-nap-1",
+					Labels: map[string]string{},
 				},
 				Status: apiv1.NodeStatus{
 					Capacity:    apiv1.ResourceList{},
@@ -3767,9 +3765,8 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			},
 			wantNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
-					Labels:   map[string]string{},
+					Name:   "gk3-nap-1",
+					Labels: map[string]string{},
 				},
 				Status: apiv1.NodeStatus{
 					Capacity:    apiv1.ResourceList{},
@@ -3781,8 +3778,7 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			name: "pod-capacity label valid",
 			inputNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
+					Name: "gk3-nap-1",
 					Labels: map[string]string{
 						gkelabels.PodCapacityLabel: "1",
 					},
@@ -3794,8 +3790,7 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			},
 			wantNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
+					Name: "gk3-nap-1",
 					Labels: map[string]string{
 						gkelabels.PodCapacityLabel: "1",
 					},
@@ -3814,8 +3809,7 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			name: "pod-capacity label valid 2",
 			inputNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
+					Name: "gk3-nap-1",
 					Labels: map[string]string{
 						gkelabels.PodCapacityLabel: "2",
 					},
@@ -3827,8 +3821,7 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			},
 			wantNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
+					Name: "gk3-nap-1",
 					Labels: map[string]string{
 						gkelabels.PodCapacityLabel: "2",
 					},
@@ -3847,8 +3840,7 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			name: "pod-capacity label invalid",
 			inputNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
+					Name: "gk3-nap-1",
 					Labels: map[string]string{
 						gkelabels.PodCapacityLabel: "abc",
 					},
@@ -3860,8 +3852,7 @@ func TestAddPodBucketingCapacity(t *testing.T) {
 			},
 			wantNode: &apiv1.Node{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:     "gk3-nap-1",
-					SelfLink: "/api/v1/nodes/gk3-nap-1",
+					Name: "gk3-nap-1",
 					Labels: map[string]string{
 						gkelabels.PodCapacityLabel: "abc",
 					},
@@ -5492,9 +5483,9 @@ func (fagc *mockAutoscalingGceClient) FetchMigInstances(ctx context.Context, mig
 	return args.Get(0).([]gce.GceInstance), args.Error(1)
 }
 
-func (fagc *mockAutoscalingGceClient) FetchAllMigs(zone string) ([]*gce_api_compute.InstanceGroupManager, error) {
+func (fagc *mockAutoscalingGceClient) FetchAllMigs(zone string) ([]*gce_api.InstanceGroupManager, error) {
 	args := fagc.Called(zone)
-	return args.Get(0).([]*gce_api_compute.InstanceGroupManager), args.Error(1)
+	return args.Get(0).([]*gce_api.InstanceGroupManager), args.Error(1)
 }
 
 type mockAutoscalingOptionsProvider struct {
@@ -5803,7 +5794,7 @@ func TestInstanceByRef(t *testing.T) {
 				gceCache.InvalidateMigInstances(context.TODO(), migRef)
 				gceClient.On("FetchMigInstances", migRef).Return(tc.instances, nil).Once()
 				gceClient.On("FetchAllMigs", migRef.Zone).Return(
-					[]*gce_api_compute.InstanceGroupManager{
+					[]*gce_api.InstanceGroupManager{
 						{
 							Name:             migRef.Name,
 							BaseInstanceName: migRef.Name,
@@ -5811,7 +5802,7 @@ func TestInstanceByRef(t *testing.T) {
 							Zone:             fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s", migRef.Project, migRef.Zone),
 							InstanceGroup:    fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s/instanceGroups/%s", migRef.Project, migRef.Zone, migRef.Name),
 							TargetSize:       int64(len(tc.instances)),
-							Status: &gce_api_compute.InstanceGroupManagerStatus{
+							Status: &gce_api.InstanceGroupManagerStatus{
 								IsStable: true,
 							},
 						},
@@ -5915,7 +5906,7 @@ func TestDropInstanceTemplatesForUnregisteredMigs(t *testing.T) {
 			cache.RegisterMig(&GkeMig{gceRef: unblockedMigRef})
 			cache.MarkIrretrievableMig(blockedMigRef, 1, IrretrievableMigReasonServerError)
 			for _, ref := range []gce.GceRef{blockedMigRef, unblockedMigRef, unregisteredMigRef} {
-				gceCache.SetMigInstanceTemplate(ref, &gce_api_compute.InstanceTemplate{Name: ref.Name})
+				gceCache.SetMigInstanceTemplate(ref, &gce_api.InstanceTemplate{Name: ref.Name})
 			}
 			m := &gkeManagerImpl{
 				cache:     cache,
@@ -5940,7 +5931,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 		capCheckWaitTimeFlexStartExpDisabled    bool
 		capCheckWaitTimeMultiHostTpuExpDisabled bool
 		singleHostTpuMaxNodeProvisionTimeExp    string
-		wantCapacityCheckWaitTimeSeconds        time.Duration
+		wantCapacityCheckWaitTime               time.Duration
 		wantErrFmt                              string
 	}{
 		{
@@ -5950,8 +5941,8 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					FlexStart: false,
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: time.Duration(0),
-			wantErrFmt:                       "CapacityCheckWaitTimeSeconds not supported for non Flex Start mig %v",
+			wantCapacityCheckWaitTime: time.Duration(0),
+			wantErrFmt:                "CapacityCheckWaitTimeSeconds not supported for non Flex Start mig %v",
 		},
 		{
 			name: "no flex start, single-host TPU - use default",
@@ -5964,7 +5955,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-1t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: tpuMigMaxNodeProvisionTime - maxNodeProvisionTimeOffset,
+			wantCapacityCheckWaitTime: tpuMigMaxNodeProvisionTime - maxNodeProvisionTimeOffset,
 		},
 		{
 			name: "flex start, single-host TPU - use default",
@@ -5977,7 +5968,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-1t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name: "no flex start, multi-host TPU, no label - use default",
@@ -5990,7 +5981,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-4t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: tpuMigMaxNodeProvisionTime - maxNodeProvisionTimeOffset,
+			wantCapacityCheckWaitTime: tpuMigMaxNodeProvisionTime - maxNodeProvisionTimeOffset,
 		},
 		{
 			name: "no flex start, multi-host TPU, label valid, custom value",
@@ -6006,7 +5997,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 12 * time.Hour,
+			wantCapacityCheckWaitTime: 12 * time.Hour,
 		},
 		{
 			name:                       "no flex start, multi-host TPU, label valid, default override, custom value",
@@ -6025,7 +6016,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 1 * time.Hour,
+			wantCapacityCheckWaitTime: 1 * time.Hour,
 		},
 		{
 			name:                       "no flex start, multi-host TPU, no label, defult override exp - use exp default",
@@ -6041,7 +6032,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-4t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 3 * time.Minute,
+			wantCapacityCheckWaitTime: 3 * time.Minute,
 		},
 		{
 			name:                                    "no flex start, multi host tpu- exp disabled - no CapacityCheckWaitTimeSeconds",
@@ -6068,7 +6059,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-4t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name:                       "flex start, multi-host TPU, no label, defult override exp - use exp default",
@@ -6084,7 +6075,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-4t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 4 * time.Minute,
+			wantCapacityCheckWaitTime: 4 * time.Minute,
 		},
 		{
 			name:                       "flex start, multi-host TPU, label valid, custom value",
@@ -6103,7 +6094,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 2 * time.Hour,
+			wantCapacityCheckWaitTime: 2 * time.Hour,
 		},
 		{
 			name: "flex start, no TPU, no label - use default",
@@ -6112,7 +6103,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					FlexStart: true,
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name:                       "flex start, no TPU, no label, defult override exp - use exp default",
@@ -6124,7 +6115,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					FlexStart: true,
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 2 * time.Minute,
+			wantCapacityCheckWaitTime: 2 * time.Minute,
 		},
 		{
 			name: "label valid - use custom from label",
@@ -6136,7 +6127,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 1 * time.Hour,
+			wantCapacityCheckWaitTime: 1 * time.Hour,
 		},
 		{
 			name:                                 "label valid - exp disabled - use default",
@@ -6149,7 +6140,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name: "invalid label below 1 - use default",
@@ -6161,7 +6152,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name: "invalid label value type - use default",
@@ -6173,7 +6164,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name: "invalid label below default - use default",
@@ -6185,7 +6176,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					},
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: DefaultFlexStartCapacityCheckWaitTime,
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
 		},
 		{
 			name:                                 "single_host_tpu_max_node_provision_time_exp_returns_exp_value",
@@ -6199,7 +6190,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					MachineType:  "ct6e-standard-1t",
 				},
 			},
-			wantCapacityCheckWaitTimeSeconds: 15 * time.Minute,
+			wantCapacityCheckWaitTime: 15 * time.Minute,
 		},
 		{
 			name: "queued_provisioning_single_host_tpu_not_supported",
@@ -6255,7 +6246,7 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 				wantErr = fmt.Errorf(tc.wantErrFmt, tc.mig.gceRef)
 			}
 			assert.Equal(t, wantErr, gotErr)
-			assert.Equal(t, tc.wantCapacityCheckWaitTimeSeconds, got)
+			assert.Equal(t, tc.wantCapacityCheckWaitTime, got)
 		})
 	}
 }

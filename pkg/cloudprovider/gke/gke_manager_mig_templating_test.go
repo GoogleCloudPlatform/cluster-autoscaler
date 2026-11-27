@@ -584,7 +584,7 @@ func TestGetMigTemplateNodeInfo(t *testing.T) {
 			// Assert the returned Pods are as expected.
 			foundKubeProxy := false
 			for _, p := range nodeInfo.Pods() {
-				if strings.Contains(p.Pod.Name, "kube-proxy") {
+				if strings.Contains(p.Name, "kube-proxy") {
 					foundKubeProxy = true
 					break
 				}
