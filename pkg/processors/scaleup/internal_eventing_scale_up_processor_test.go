@@ -28,7 +28,6 @@ import (
 	kube_record "k8s.io/client-go/tools/record"
 	cr_types "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/capacityrequests/apis/internal.autoscaling.gke.io/v1"
 	cr_fake "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/capacityrequests/client/clientset/versioned/fake"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/capacityrequests/utils"
 	cr_utils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/capacityrequests/utils"
 	pr_pods "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/queuedwrapper"
@@ -163,7 +162,7 @@ func TestEventingScaleUpStatusProcessor(t *testing.T) {
 			crs = append(crs, tc.CRsRemainUnschedulable...)
 			crs = append(crs, tc.CRsAwaitEvaluation...)
 
-			crState := utils.NewTestCapacityRequestState(fakeClient, crs)
+			crState := cr_utils.NewTestCapacityRequestState(fakeClient, crs)
 			tc.scaleUpStatus.PodsTriggeredScaleUp = cr_utils.AppendCRPods(t, tc.scaleUpStatus.PodsTriggeredScaleUp, crState, tc.CRsTrigerredScaleUp)
 			tc.scaleUpStatus.PodsRemainUnschedulable = cr_utils.AppendCRNoScaleUpInfos(t, tc.scaleUpStatus.PodsRemainUnschedulable, crState, tc.CRsRemainUnschedulable)
 			tc.scaleUpStatus.PodsRemainUnschedulable = appendPRNoScaleUpInfos(t, tc.scaleUpStatus.PodsRemainUnschedulable, tc.PRsRemainUnschedulable)

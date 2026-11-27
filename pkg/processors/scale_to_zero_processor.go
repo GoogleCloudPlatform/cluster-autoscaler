@@ -174,8 +174,8 @@ func (p *ScaleToZeroPodListProcessor) filterOutSystemPods(snapshot clustersnapsh
 			// This copies nodeInfo every time pod is removed. Filtering all pods here
 			// and doing RemoveNode / AddNodeWithPods could be used if this ever needs
 			// to be optimized.
-			ns := podInfo.Pod.Namespace
-			name := podInfo.Pod.Name
+			ns := podInfo.Namespace
+			name := podInfo.Name
 			if !p.systemPodsClassifier.IsSystemPod(podInfo.Pod) {
 				klog.Errorf("Aborting cluster scale-to-0. Encountered user pod %s/%s when filtering out pods", ns, name)
 				snapshot.Revert()

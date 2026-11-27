@@ -451,20 +451,6 @@ func (m *nodeGroupSetProcessorMock) BalanceScaleUpBetweenGroups(ctx context.Cont
 func (m *nodeGroupSetProcessorMock) CleanUp() {
 }
 
-type metricsAggregatorMock struct {
-	mock.Mock
-}
-
-func singleCallMetricsAggregatorMock(locationPolicy gke.LocationPolicyEnum, status string) *metricsAggregatorMock {
-	aggregator := &metricsAggregatorMock{}
-	aggregator.On("ProcessStatus", locationPolicy, status).Once()
-	return aggregator
-}
-
-func (m *metricsAggregatorMock) ProcessStatus(locationPolicy gke.LocationPolicyEnum, status string) {
-	m.Called(locationPolicy, status)
-}
-
 func TestGetNodeGroupSetCapacity(t *testing.T) {
 	testCases := []struct {
 		name             string

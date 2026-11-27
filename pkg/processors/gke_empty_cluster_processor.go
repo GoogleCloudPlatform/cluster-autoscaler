@@ -48,7 +48,7 @@ func (e *GkeEmptyClusterProcessor) ShouldAbort(ctx context.Context,
 		return true, nil
 	}
 
-	if !autoscalingCtx.AutoscalingOptions.ScaleUpFromZero {
+	if !autoscalingCtx.ScaleUpFromZero {
 		if len(allNodes) == 0 {
 			klog.Errorf("Scale from Zero is disabled and cluster is empty. Aborting the loop.")
 			return true, nil

@@ -321,8 +321,9 @@ func TestDraCrpInternalOverride_FilterOutNodesWithUnreadyResources(t *testing.T)
 			if tc.wantUnready {
 				assert.Len(t, gotReadyNodes, 0)
 				assert.Len(t, gotAllNodes, 1)
-				ready, _, _ := kube_util.GetReadinessState(gotAllNodes[0])
-				assert.False(t, ready)
+				readiness, err := kube_util.GetNodeReadiness(gotAllNodes[0])
+				assert.NoError(t, err)
+				assert.False(t, readiness.Ready)
 			} else {
 				// In the case where nodePoolSpec is provided, we don't mark it as unready.
 				// The OSS wrap might still mark it as unready if it sees no slices in draSnapshot,
