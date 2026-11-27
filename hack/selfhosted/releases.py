@@ -92,12 +92,7 @@ def load_releases(loaded: manifest.Manifest, github_states: dict[str, ReleaseSta
     previous_by_track: dict[str, versions.Version] = {}
     releases = []
     for version, entry in tags:
-        if not entry.qualified:
-            state = ReleaseState.DRAFT
-        elif version == highest:
-            state = ReleaseState.LATEST
-        else:
-            state = ReleaseState.REGULAR
+        state = ReleaseState.LATEST if version == highest else ReleaseState.REGULAR
         releases.append(
             Release(
                 version=version,
@@ -166,7 +161,6 @@ class Plan:
 
     # Releases whose git tag does not exist on GitHub yet, created before any release.
     missing_tags: list[Release]
-    draft: list[Release]
     regular: list[Release]
     latest: Release | None
 
@@ -175,7 +169,7 @@ class Plan:
 
     def releases(self) -> list[Release]:
         """The releases to create or update, in the order they are applied: latest goes last, nothing can replace it."""
-        return self.draft + self.regular + ([self.latest] if self.latest else [])
+        return self.regular + ([self.latest] if self.latest else [])
 
     def format(self, current_latest: str | None) -> str:
         """Renders the plan like 'terraform plan', current_latest is the latest release of GitHub before it.
@@ -210,7 +204,7 @@ class Plan:
 
 
 def make_plan(releases: list[Release], existing_tags: dict[str, str]) -> Plan:
-    missing_tags, draft, regular, latest = [], [], [], None
+    missing_tags, regular, latest = [], [], None
     for release in releases:
         if release.tag not in existing_tags:
             if not commit_exists(release.github_commit):
@@ -220,11 +214,6 @@ def make_plan(releases: list[Release], existing_tags: dict[str, str]) -> Plan:
         if release.github_state is release.state:
             continue
         match release.state:
-            case ReleaseState.DRAFT:
-                if release.github_state is None:
-                    draft.append(release)
-                else:
-                    print(f">>> Warning: release {release.tag} is published but not qualified, it is left as it is.")
             case ReleaseState.REGULAR:
                 # The latest release of GitHub is never updated to regular: it stays latest until
                 # another release takes its place, GitHub would pick a latest release of its own.
@@ -232,7 +221,7 @@ def make_plan(releases: list[Release], existing_tags: dict[str, str]) -> Plan:
                     regular.append(release)
             case ReleaseState.LATEST:
                 latest = release
-    return Plan(missing_tags=missing_tags, draft=draft, regular=regular, latest=latest)
+    return Plan(missing_tags=missing_tags, regular=regular, latest=latest)
 
 
 def check_conflicts(releases: list[Release], existing_tags: dict[str, str]) -> None:

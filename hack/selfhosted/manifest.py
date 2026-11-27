@@ -22,7 +22,6 @@
           "date": "<tag date>",
           "gerrit_commit": "<gerrit sha>",
           "github_commit": "<github sha>",
-          "qualified": false,
           "release_notes": [
             "<note>"
           ]
@@ -69,7 +68,6 @@ class TagEntry:
     date: str
     gerrit_commit: str
     github_commit: str
-    qualified: bool
     release_notes: list[str]
 
     @classmethod
@@ -79,8 +77,6 @@ class TagEntry:
             isinstance(value, str) and value for value in (entry.date, entry.gerrit_commit, entry.github_commit)
         ):
             raise versions.ErrorOccurred(f"{where}: date, gerrit_commit and github_commit must be non-empty strings")
-        if not isinstance(entry.qualified, bool):
-            raise versions.ErrorOccurred(f"{where}: qualified must be a boolean")
         if not isinstance(entry.release_notes, list) or not all(isinstance(note, str) for note in entry.release_notes):
             raise versions.ErrorOccurred(f"{where}: release_notes must be a list of strings")
         return entry
@@ -168,8 +164,6 @@ class Manifest:
         return sorted(tags, key=lambda tag: tag[0])
 
     def append(self, version: versions.Version, entry: TagEntry) -> None:
-        if entry.qualified:
-            raise versions.ErrorOccurred(f"{version.tag}: tags are qualified by hand, not when appended")
         tags = self.releases.setdefault(version.track, TrackEntry()).tags
         if version.tag in tags:
             raise versions.ErrorOccurred(f"{version.tag} is already in {PATH}, recorded tags are never modified")
