@@ -42,9 +42,9 @@ func (r ReservationRef) String() string {
 	var sb strings.Builder
 	sb.WriteString(path.Join(r.Project, r.Zone, r.Name))
 	if r.BlockName != "" {
-		sb.WriteString(fmt.Sprintf("/%s", r.BlockName))
+		sb.WriteString("/" + r.BlockName)
 		if r.SubBlockName != "" {
-			sb.WriteString(fmt.Sprintf("/%s", r.SubBlockName))
+			sb.WriteString("/" + r.SubBlockName)
 		}
 	}
 	return sb.String()

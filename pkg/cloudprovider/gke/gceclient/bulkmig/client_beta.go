@@ -62,7 +62,7 @@ type bulkMigClientBeta struct {
 // If gceEndpoint is not empty the base path is overridden.
 func NewBulkMigClientBeta(client *http.Client, projectID, userAgent, gceEndpoint string, migClient gceMigClient, migCache GceMigCache) (*bulkMigClientBeta, error) {
 	if migClient == nil {
-		return nil, fmt.Errorf("Cannot create bulkMigClientBeta: autoscalingGceClient used for resizing MIGs was nil")
+		return nil, fmt.Errorf("cannot create bulkMigClientBeta: autoscalingGceClient used for resizing MIGs was nil")
 	}
 	gceBetaService, err := gce_api_beta.NewService(context.Background(), option.WithHTTPClient(client))
 	if err != nil {
