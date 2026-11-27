@@ -154,7 +154,7 @@ type defragNodeFilter struct {
 	clock                  clock.PassiveClock
 	// nodeGroupSize is fetched and set in NewDefragNodeFilter function.
 	// Then it is updated during filterNodesViolatingMinSize function
-	// to help calculate the future nodePoolSize and maintian its min size.
+	// to help calculate the future nodePoolSize and maintain its min size.
 	nodeGroupSize map[string]int
 
 	scaleDownCandidatesCache sets.Set[string]

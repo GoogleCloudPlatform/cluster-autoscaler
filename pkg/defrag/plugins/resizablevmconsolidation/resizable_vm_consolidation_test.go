@@ -1265,8 +1265,8 @@ func buildTestPod(name, nodeName string, cpu, mem int64) *v1.Pod {
 
 func buildTestSystemPod(name, nodeName string, cpu, mem int64) *v1.Pod {
 	return test.BuildTestPod(name, cpu, mem*giBToBytes, func(pod *v1.Pod) {
-		pod.ObjectMeta.Namespace = "kube-system"
-		pod.ObjectMeta.Annotations = map[string]string{
+		pod.Namespace = "kube-system"
+		pod.Annotations = map[string]string{
 			drain.PodSafeToEvictKey: "true",
 		}
 		pod.Spec.NodeName = nodeName
@@ -1275,8 +1275,8 @@ func buildTestSystemPod(name, nodeName string, cpu, mem int64) *v1.Pod {
 
 func buildTestDaemonSetPod(name, nodeName string, cpu, mem int64) *v1.Pod {
 	return test.BuildTestPod(name, cpu, mem*giBToBytes, func(pod *v1.Pod) {
-		pod.ObjectMeta.Namespace = "kube-system"
-		pod.ObjectMeta.Annotations = map[string]string{
+		pod.Namespace = "kube-system"
+		pod.Annotations = map[string]string{
 			podutils.DaemonSetPodAnnotationKey: "true",
 		}
 		pod.Spec.NodeName = nodeName
@@ -1285,8 +1285,8 @@ func buildTestDaemonSetPod(name, nodeName string, cpu, mem int64) *v1.Pod {
 
 func buildTestBalloonPod(name, nodeName string, cpu, mem int64) *v1.Pod {
 	return test.BuildTestPod(name, cpu, mem*giBToBytes, func(pod *v1.Pod) {
-		pod.ObjectMeta.Name = fmt.Sprintf("gke-system-balloon-pod-%s", name)
-		pod.ObjectMeta.Namespace = "kube-system"
+		pod.Name = fmt.Sprintf("gke-system-balloon-pod-%s", name)
+		pod.Namespace = "kube-system"
 		pod.Spec.NodeName = nodeName
 	})
 }

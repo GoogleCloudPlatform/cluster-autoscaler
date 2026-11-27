@@ -32,7 +32,6 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/status"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/testsnapshot"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
-	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
@@ -630,7 +629,7 @@ type mockScaleDownActuator struct {
 	mock.Mock
 }
 
-func (m *mockScaleDownActuator) StartDeletion(ctx context.Context, empty, drain []*apiv1.Node) (status.ScaleDownResult, []*status.ScaleDownNode, errors.AutoscalerError) {
+func (m *mockScaleDownActuator) StartDeletion(ctx context.Context, empty, drain []*apiv1.Node) (status.ScaleDownResult, []*status.ScaleDownNode, caerrors.AutoscalerError) {
 	args := m.Called(empty, drain)
 
 	result := args.Get(0).(status.ScaleDownResult)
@@ -641,7 +640,7 @@ func (m *mockScaleDownActuator) StartDeletion(ctx context.Context, empty, drain 
 	return result, nodes, args.Get(2).(caerrors.AutoscalerError)
 }
 
-func (m *mockScaleDownActuator) StartForceDeletion(ctx context.Context, empty, drain []*apiv1.Node) (status.ScaleDownResult, []*status.ScaleDownNode, errors.AutoscalerError) {
+func (m *mockScaleDownActuator) StartForceDeletion(ctx context.Context, empty, drain []*apiv1.Node) (status.ScaleDownResult, []*status.ScaleDownNode, caerrors.AutoscalerError) {
 	args := m.Called(empty, drain)
 
 	result := args.Get(0).(status.ScaleDownResult)

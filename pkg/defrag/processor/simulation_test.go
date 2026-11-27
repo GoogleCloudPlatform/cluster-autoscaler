@@ -819,7 +819,7 @@ func TestSimulateNodeRemovals(t *testing.T) {
 				}
 				gotPods := make([]string, 0)
 				for _, pod := range nodeInfo.Pods() {
-					gotPods = append(gotPods, pod.Pod.Name)
+					gotPods = append(gotPods, pod.Name)
 				}
 				if diff := cmp.Diff(wantPods, gotPods); diff != "" {
 					t.Errorf("pods mismatch on node %s (-want +got):\n%s", nodeName, diff)
@@ -907,7 +907,7 @@ func (m *mockSnapshotStore) RemoveNodeInfo(ctx context.Context, nodeName string)
 func (m *mockSnapshotStore) StorePodInfo(podInfo *framework.PodInfo, nodeName string) error {
 	expectedErr := m.m.Called(podInfo.Pod, nodeName).Error(0)
 	if expectedErr == nil {
-		m.s.StorePodInfo(podInfo, nodeName)
+		return m.s.StorePodInfo(podInfo, nodeName)
 	}
 	return expectedErr
 }
