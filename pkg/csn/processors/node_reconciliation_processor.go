@@ -90,9 +90,9 @@ func (p *NodeReconciliationProcessor) Preprocess(ctx *ca_context.AutoscalingCont
 	}
 
 	if err := snapshot.Commit(); err != nil {
-		klog.Errorf("%s error while commiting the snapshot: %v", nodeReconciliationLogPrefix, err)
+		klog.Errorf("%s error while committing the snapshot: %v", nodeReconciliationLogPrefix, err)
 		p.metrics.SetCSNInvalidCondition(internalmetrics.CommitSnapshotError)
-		return fmt.Errorf("error while commiting the snapshot: %v", err)
+		return fmt.Errorf("error while committing the snapshot: %v", err)
 	}
 	return nil
 }
@@ -206,7 +206,6 @@ func (p *NodeReconciliationProcessor) markUpcomingCSNNode(ni *framework.NodeInfo
 		return
 	}
 	ni.SetNode(node)
-	return
 }
 
 // NodeInCSNNodeGroup checks if the node belongs to a CSN node group.

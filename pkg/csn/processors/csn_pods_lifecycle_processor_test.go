@@ -412,7 +412,7 @@ func TestCSNPodsLifecycleProcess(t *testing.T) {
 			expectedBufferAssignments: nil,
 		},
 		{
-			name: "Nodes with unknown assignments have their assignment overriden",
+			name: "Nodes with unknown assignments have their assignment overridden",
 			initialNodes: []*apiv1.Node{
 				create8CPUTestNode(t, "node-1", csn.NodeStateChilling, withBufferAssignmentMutator(bufferAssignmentUnknown)),
 			},
@@ -721,7 +721,7 @@ func TestCSNPodsLifecycleProcess(t *testing.T) {
 				ClusterSnapshot:      clusterSnapshot,
 				ClusterStateRegistry: clusterstate.NewClusterStateRegistry(nil, nil, nil, nil, nil),
 			}
-			autoscalingContext.AutoscalingOptions.ExpendablePodsPriorityCutoff = -10
+			autoscalingContext.ExpendablePodsPriorityCutoff = -10
 			remainingPods, err := processor.Process(context.TODO(), autoscalingContext, tc.unschedulablePods)
 
 			if tc.expectErr {
@@ -831,7 +831,7 @@ func getAllScheduledPods(t *testing.T, snapshot clustersnapshot.ClusterSnapshot)
 	for _, ni := range nodeInfos {
 		podInfos := ni.Pods()
 		for _, p := range podInfos {
-			scheduledPods[p.Pod.Name] = p.Pod
+			scheduledPods[p.Name] = p.Pod
 		}
 	}
 	return scheduledPods

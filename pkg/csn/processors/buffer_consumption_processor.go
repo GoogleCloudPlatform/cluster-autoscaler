@@ -130,9 +130,9 @@ func (p *BufferConsumptionProcessor) Process(ctx context.Context, autoscalingCtx
 	})
 
 	if err := snapshot.Commit(); err != nil {
-		klog.Errorf("%s error while commiting the snapshot: %v", bufferConsumptionLogPrefix, err)
+		klog.Errorf("%s error while committing the snapshot: %v", bufferConsumptionLogPrefix, err)
 		p.metrics.SetCSNInvalidCondition(internalmetrics.CommitSnapshotError)
-		return nil, fmt.Errorf("error while commiting the snapshot: %v", err)
+		return nil, fmt.Errorf("error while committing the snapshot: %v", err)
 	}
 
 	return unschedulablePods, nil

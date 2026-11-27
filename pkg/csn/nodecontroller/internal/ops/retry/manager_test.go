@@ -191,7 +191,6 @@ func TestBackoffManager_Run(t *testing.T) {
 
 	type step struct {
 		name           string
-		action         func(m *BackoffManager)
 		nodesToFail    set.Set[string]
 		expectedEvents []Event
 		expectEnqueued []string // node names expected to be enqueued in this step

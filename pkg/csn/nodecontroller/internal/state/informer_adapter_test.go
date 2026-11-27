@@ -47,7 +47,7 @@ func TestNodeStateManager_InformerAdapter(t *testing.T) {
 	node := test.CreateNode(nodeName, test.StateOpt(csn.NodeStateChilling))
 
 	// 1. Add CSN node (Chilling)
-	_, err := client.CoreV1().Nodes().Create(nil, node, metav1.CreateOptions{})
+	_, err := client.CoreV1().Nodes().Create(t.Context(), node, metav1.CreateOptions{})
 	assert.NoError(t, err)
 	ev := <-eventChan
 	if assert.IsType(t, NodeAdded{}, ev) {
@@ -62,7 +62,7 @@ func TestNodeStateManager_InformerAdapter(t *testing.T) {
 	// 2. Transition Chilling -> Suspended
 	suspendedNode, err := csn.SetNodeAs(node.DeepCopy(), csn.NodeStateSuspended)
 	assert.NoError(t, err)
-	_, err = client.CoreV1().Nodes().Update(nil, suspendedNode, metav1.UpdateOptions{})
+	_, err = client.CoreV1().Nodes().Update(t.Context(), suspendedNode, metav1.UpdateOptions{})
 	assert.NoError(t, err)
 	ev = <-eventChan
 	if assert.IsType(t, NodeUpdated{}, ev) {
@@ -75,7 +75,7 @@ func TestNodeStateManager_InformerAdapter(t *testing.T) {
 	assert.Equal(t, csn.NodeStateSuspended, tn.State)
 
 	// 3. Delete node
-	err = client.CoreV1().Nodes().Delete(nil, nodeName, metav1.DeleteOptions{})
+	err = client.CoreV1().Nodes().Delete(t.Context(), nodeName, metav1.DeleteOptions{})
 	assert.NoError(t, err)
 	assert.IsType(t, NodeUntracked{}, <-eventChan)
 	assert.IsType(t, NodeDeleted{}, <-eventChan)
