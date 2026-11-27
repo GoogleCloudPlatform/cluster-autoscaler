@@ -50,8 +50,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podsharding"
 	provreqcache "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/cache"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
-	pr_pods "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
+	prpods "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
 	provreq_processors "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/processors"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/provreqstate"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/queuedwrapper"
@@ -224,7 +223,7 @@ func TestOrchestrator_ScaleUp(t *testing.T) {
 				{Name: podName(1), Cpu: 1, Memory: 0, Gpu: 1, ToleratesGpu: true},
 				{Name: podName(2), Cpu: 8, Memory: 0, Gpu: 1, ToleratesGpu: true},
 			},
-			podOptions:   []func(*apiv1.Pod){pods.PopulatePodToleration},
+			podOptions:   []func(*apiv1.Pod){prpods.PopulatePodToleration},
 			ossScaleUp:   true,
 			shardOptions: []shardOption{withOssScaleUp},
 			options:      defaultOptions,
@@ -247,7 +246,7 @@ func TestOrchestrator_ScaleUp(t *testing.T) {
 				{Name: podName(1), Cpu: 1, Memory: 0, Gpu: 1, ToleratesGpu: true},
 				{Name: podName(2), Cpu: 8, Memory: 0, Gpu: 1, ToleratesGpu: true},
 			},
-			podOptions:   []func(*apiv1.Pod){pods.PopulatePodToleration},
+			podOptions:   []func(*apiv1.Pod){prpods.PopulatePodToleration},
 			ossScaleUp:   true,
 			shardOptions: []shardOption{withOssScaleUp},
 			options:      defaultOptions,
@@ -2186,7 +2185,7 @@ func TestOrchestrator_highestMaxRunDuration(t *testing.T) {
 					provreqstate.WithMaxRunDuration(*durationInSeconds)(queuedwrapper.ToQueuedProvisioningRequest(*pr))
 				}
 				prs = append(prs, pr)
-				partialOptions = append(partialOptions, PartialOption{ProvReqID: pods.ProvReqID{Name: pr.Name, Namespace: pr.Namespace}})
+				partialOptions = append(partialOptions, PartialOption{ProvReqID: prpods.ProvReqID{Name: pr.Name, Namespace: pr.Namespace}})
 			}
 
 			orchestrator := Orchestrator{}
@@ -2221,7 +2220,7 @@ func preparePods(t *testing.T, podConfigs []PodConfig, podOptions []func(*apiv1.
 	}
 	extraPods := []*apiv1.Pod{}
 	for _, pr := range prs {
-		prPods, err := pr_pods.PodsForProvisioningRequest(gkeCloudProvider, experimentsManager, pr)
+		prPods, err := prpods.PodsForProvisioningRequest(gkeCloudProvider, experimentsManager, pr)
 		assert.NoError(t, err)
 		extraPods = append(extraPods, prPods...)
 	}
@@ -2288,7 +2287,7 @@ func prepareNodes(t *testing.T, migConfigs []migConfig, napInjectedMigConfigs []
 			if standardNodes {
 				gkeManagerMock.On("CreateInstances", mig, int64(o.SizeChange)).Return(nil)
 			} else {
-				gkeManagerMock.On("CreateQueuedInstances", pods.GetProvReqID(prs[prIdx]), mig, int64(o.SizeChange)).Return(nil).Once()
+				gkeManagerMock.On("CreateQueuedInstances", prpods.GetProvReqID(prs[prIdx]), mig, int64(o.SizeChange)).Return(nil).Once()
 			}
 		}
 	}
@@ -2501,9 +2500,9 @@ func container(name, image string, command []string, cpu, memory string, gpuReso
 	}
 
 	container := apiv1.Container{
-		Name:    "pi",
-		Image:   "perl",
-		Command: []string{"/bin/sh"},
+		Name:    name,
+		Image:   image,
+		Command: command,
 		Resources: apiv1.ResourceRequirements{
 			Limits: apiv1.ResourceList{
 				apiv1.ResourceCPU:    resource.MustParse(cpu),
@@ -2655,7 +2654,7 @@ func simplifyScaleUpStatus(scaleUpStatus *status.ScaleUpStatus) ScaleUpStatusInf
 
 func podNamesForProvReq(pr *provreqwrapper.ProvisioningRequest) []string {
 	var names []string
-	pods, err := pr_pods.PodsForProvisioningRequest(nil, nil, pr)
+	pods, err := prpods.PodsForProvisioningRequest(nil, nil, pr)
 	if err != nil {
 		return names
 	}
@@ -2750,12 +2749,6 @@ func withNodePool(np string) migOption {
 func withTotalMaxSize() migOption {
 	return func(m *migConfig) {
 		m.useTotalMaxSize = true
-	}
-}
-
-func withSpec(spec *gkeclient.NodePoolSpec) migOption {
-	return func(m *migConfig) {
-		m.spec = spec
 	}
 }
 
@@ -2868,7 +2861,7 @@ func podName(i int) string {
 }
 
 func migUrl(i int, zone ...string) string {
-	if zone == nil || len(zone) == 0 {
+	if len(zone) == 0 {
 		zone = []string{defaultZone}
 	}
 	return fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/project/zones/%s/instanceGroups/%s", zone[0], migName(i))
@@ -2877,7 +2870,7 @@ func migUrl(i int, zone ...string) string {
 func expectStringSliceDetail(t *testing.T, pr *provreqwrapper.ProvisioningRequest, detail string, want []string) {
 	t.Helper()
 	if len(want) > 0 {
-		got := pr.ProvisioningRequest.Status.ProvisioningClassDetails[detail]
+		got := pr.Status.ProvisioningClassDetails[detail]
 		split := strings.Split(string(got), ",")
 		sort.Strings(split)
 		if diff := cmp.Diff(want, split); diff != "" {

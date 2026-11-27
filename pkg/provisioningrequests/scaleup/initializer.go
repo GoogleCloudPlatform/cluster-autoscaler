@@ -231,6 +231,6 @@ func (s *AsyncDWSNodeGroupInitializer) executeInitializationPlans(plans map[stri
 }
 
 func (s *AsyncDWSNodeGroupInitializer) emitScaleUpStatus(scaleUpStatus *status.ScaleUpStatus, err errors.AutoscalerError) {
-	status.UpdateScaleUpError(scaleUpStatus, err)
+	scaleUpStatus, _ = status.UpdateScaleUpError(scaleUpStatus, err)
 	s.scaleUpStatusProcessor.Process(context.TODO(), s.context, scaleUpStatus)
 }

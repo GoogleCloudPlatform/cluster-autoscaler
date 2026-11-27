@@ -294,9 +294,7 @@ func NewCouldNotParallelizeScaleup(reason status.Reasons) *CouldNotParallelizeSc
 func (c *CouldNotParallelizeScaleup) Reasons() []string {
 	result := []string{}
 	if c.reason != nil {
-		for _, reason := range c.reason.Reasons() {
-			result = append(result, reason)
-		}
+		result = append(result, c.reason.Reasons()...)
 	}
 	return result
 }

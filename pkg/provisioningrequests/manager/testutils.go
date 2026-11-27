@@ -93,7 +93,7 @@ func (f *ProvReqManagerFake) CreateQueuedBulkInstances(mig common.GkeMigWrapper,
 	}
 
 	if f.acceptProvReq(spec, "") != nil {
-		return fmt.Errorf("Couldn't update ProvReq (BulkMig mode) to Accepted state, spec %+v", spec)
+		return fmt.Errorf("couldn't update ProvReq (BulkMig mode) to Accepted state, spec %+v", spec)
 	}
 
 	if f.labels[ref] == nil {
@@ -113,11 +113,11 @@ func (f *ProvReqManagerFake) CreateResizeRequest(spec *ProvisioningRequestDetail
 	rrName := resizerequestclient.ResizeRequestName(spec.ProvReqNamespace, spec.ProvReqName)
 	_, found := f.rrs[spec.MigName][rrName]
 	if found {
-		return fmt.Errorf("Resize Request %q in mig %s already exists", spec.ProvReqName, spec.MigName)
+		return fmt.Errorf("resize request %q in mig %s already exists", spec.ProvReqName, spec.MigName)
 	}
 
 	if shouldUpdateProvReqDetails && f.acceptProvReq(spec, rrName) != nil {
-		return fmt.Errorf("Couldn't update ProvReq (ResizeRequest mode) to Accepted state, spec %+v", spec)
+		return fmt.Errorf("couldn't update ProvReq (ResizeRequest mode) to Accepted state, spec %+v", spec)
 	}
 
 	f.rrs[spec.MigName][rrName] = resizerequestclient.ResizeRequestStatus{
@@ -138,10 +138,10 @@ func (f *ProvReqManagerFake) CreateResizeRequest(spec *ProvisioningRequestDetail
 
 func (f *ProvReqManagerFake) ResizeRequests(mig gce.GceRef) ([]resizerequestclient.ResizeRequestStatus, error) {
 	if f.rrs == nil {
-		return nil, fmt.Errorf("Couldn't retrieve Resize Requests, got nil")
+		return nil, fmt.Errorf("couldn't retrieve Resize Requests, got nil")
 	}
 	if f.rrs[mig.Name] == nil {
-		return nil, fmt.Errorf("Couldn't retrieve Resize Requests, mig %s not found.", mig)
+		return nil, fmt.Errorf("couldn't retrieve Resize Requests, mig %s not found", mig)
 	}
 	return slices.Collect(maps.Values(f.rrs[mig.Name])), nil
 }
@@ -150,7 +150,7 @@ func (f *ProvReqManagerFake) acceptProvReq(spec *ProvisioningRequestDetailsSpec,
 	prID := prpods.ProvReqID{Namespace: spec.ProvReqNamespace, Name: spec.ProvReqName}
 	pr := f.prs[prID]
 	if pr == nil {
-		return fmt.Errorf("Provisioning Request %v not found", prID)
+		return fmt.Errorf("provisioning request %v not found", prID)
 	}
 	var podTemplateNames []string
 	for _, podTemplate := range pr.PodTemplates {

@@ -267,7 +267,8 @@ func GetDwsErrorInfoFromResizeRequestOperationError(err error, nodepool, zone st
 	return DwsErrorInfo{failedResizeRequestCreationReason, failedResizeRequestCreationMessage(nodepool, zone, err), nil}, true
 }
 
-func GroupResizeRequestErrors(failedRRs []resizerequestclient.ResizeRequestStatus, capacityCheckWaitTimeSeconds time.Duration, currentTime time.Time) (map[ErrorReasonMessage]int, DwsErrorInfo) {
+// GroupResizeRequestErrors groups errors from failed Resize Requests by reason and returns the main error.
+func GroupResizeRequestErrors(failedRRs []resizerequestclient.ResizeRequestStatus, capacityCheckWaitTime time.Duration, currentTime time.Time) (map[ErrorReasonMessage]int, DwsErrorInfo) {
 	// Report cancelled/failed requests
 	// errorReasonMessageCount is used for recording failed scale up events per specific error and number of affected VMs
 	errorReasonMessageCount := map[ErrorReasonMessage]int{}
@@ -275,7 +276,7 @@ func GroupResizeRequestErrors(failedRRs []resizerequestclient.ResizeRequestStatu
 	// or as an error reason/message for OBTAINABILITY strategy Provisioning Requests
 	var mainErrorEntry DwsErrorInfo
 	for _, rr := range failedRRs {
-		_, rrErrorInfo := ResizeRequestCategoryReasonMessage(rr, capacityCheckWaitTimeSeconds, currentTime)
+		_, rrErrorInfo := ResizeRequestCategoryReasonMessage(rr, capacityCheckWaitTime, currentTime)
 		if rrErrorInfo == nil {
 			continue
 		}
@@ -297,12 +298,12 @@ func GroupResizeRequestErrors(failedRRs []resizerequestclient.ResizeRequestStatu
 
 // ResizeRequestCategoryReasonMessage returns failed/successful/queueing/unexpected Flex Resize Request category, along with the reason/message to report.
 // Reason/message is extracted from appropriate error(s) based on the Resize Request state.
-func ResizeRequestCategoryReasonMessage(rr resizerequestclient.ResizeRequestStatus, capacityCheckWaitTimeSeconds time.Duration, currentTime time.Time) (ResizeRequestCategory, *DwsErrorInfo) {
+func ResizeRequestCategoryReasonMessage(rr resizerequestclient.ResizeRequestStatus, capacityCheckWaitTime time.Duration, currentTime time.Time) (ResizeRequestCategory, *DwsErrorInfo) {
 	rrErrorInfo := DwsErrorInfo{Reason: noReasonProvidedReason, Message: noReasonProvidedMessage, InstanceError: nil}
 	switch rr.State {
 	case resizerequestclient.ResizeRequestStateAccepted:
-		if rr.CreationTime.Add(capacityCheckWaitTimeSeconds).After(currentTime) {
-			klog.Infof("Resize Request %s is %s and new (created %+v), will expire in %+v, skipping", rr.Ref(), rr.State, rr.CreationTime, capacityCheckWaitTimeSeconds-currentTime.Sub(rr.CreationTime))
+		if rr.CreationTime.Add(capacityCheckWaitTime).After(currentTime) {
+			klog.Infof("Resize Request %s is %s and new (created %+v), will expire in %+v, skipping", rr.Ref(), rr.State, rr.CreationTime, capacityCheckWaitTime-currentTime.Sub(rr.CreationTime))
 			return QueueingCategory, nil
 		}
 

@@ -203,7 +203,7 @@ func (m *provReqManager) CreateResizeRequest(spec *ProvisioningRequestDetailsSpe
 		klog.Errorf("While getting MaxRunDuration for ProvReq %s/%s got error: %v", pr.Namespace, pr.Name, err)
 		if shouldUpdateProvReqDetails {
 			if err = provreqstate.SetStateCustomReasonMessage(pr, provreqstate.FailedState, maxRunDurationParseErrorReason, maxRunDurationParseErrorMessage, metav1.Now()); err != nil {
-				return fmt.Errorf("Error while updating state of Provisioning Request %s/%s to %q with reason %q and message %q: %v", pr.Namespace, pr.Name, provreqstate.FailedState, maxRunDurationParseErrorReason, maxRunDurationParseErrorMessage, err)
+				return fmt.Errorf("error while updating state of Provisioning Request %s/%s to %q with reason %q and message %q: %v", pr.Namespace, pr.Name, provreqstate.FailedState, maxRunDurationParseErrorReason, maxRunDurationParseErrorMessage, err)
 			}
 			pr.ProvisioningRequest, err = m.prClient.UpdateProvisioningRequest(context.TODO(), pr.ProvisioningRequest)
 		}
