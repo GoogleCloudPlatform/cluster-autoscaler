@@ -277,7 +277,7 @@ func TestCappedKeysMap_ScopeIsUpdatedWhenCrdChanges(t *testing.T) {
 
 		mockProvider.On("FetchCapacityGuidance").Return(map[string]*api.InstanceAvailability{}, nil).Twice()
 
-		fa.RegisterFlexibilityScope("scope-1")
+		assert.NoError(t, fa.RegisterFlexibilityScope("scope-1"))
 		return mockLister, fa
 	}
 

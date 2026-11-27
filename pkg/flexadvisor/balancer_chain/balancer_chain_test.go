@@ -489,10 +489,8 @@ func TestBalancerChainScaleUpTimeoutFallback_GceClient(t *testing.T) {
 
 				// Mock FetchCapacityGuidance to simulate high latency from GCE (exceeding the timeout threshold)
 				mockAdviceProvider.On("FetchCapacityGuidance", mock.Anything, "ccc-1", mock.Anything).Run(func(args mock.Arguments) {
-					select {
 					// this blocks execution until end of test
-					case <-ctx.Done():
-					}
+					<-ctx.Done()
 				}).Return(nil, fmt.Errorf("GCE timeout")).Once()
 			},
 			wantScaleUpInfos: getScaleUpInfos(locationBalancedMig1, locationBalancedMig2, locationBalancedMig3),

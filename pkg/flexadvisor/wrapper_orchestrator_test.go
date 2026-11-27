@@ -45,11 +45,9 @@ import (
 )
 
 type fakeInnerOrchestrator struct {
-	initialized         bool
-	minSizeCalled       bool
-	onScaleUp           func(bypassTracker RecommendationsBypassTracker, limiterTracker ScaleUpLimiterTracker) (*status.ScaleUpStatus, errors.AutoscalerError)
-	pausedDuringScaleUp map[string]bool
-	scopesToQuery       []string
+	initialized   bool
+	minSizeCalled bool
+	onScaleUp     func(bypassTracker RecommendationsBypassTracker, limiterTracker ScaleUpLimiterTracker) (*status.ScaleUpStatus, errors.AutoscalerError)
 }
 
 func (f *fakeInnerOrchestrator) Initialize(

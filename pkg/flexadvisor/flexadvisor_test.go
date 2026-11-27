@@ -47,20 +47,10 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-var (
-	testStartTime = time.Date(2026, 1, 1, 1, 1, 1, 1, time.UTC)
-)
-
 // withInstanceConfigGenerator is an Option to set a custom instance config generator, typically for testing.
 func withInstanceConfigGenerator(instanceConfigGenerator *instanceConfigGenerator) flexAdvisorConstructorOption {
 	return func(f *flexAdvisor) {
 		f.instanceConfigGenerator = instanceConfigGenerator
-	}
-}
-
-func withMetrics(metrics flexAdvisorMetrics) flexAdvisorConstructorOption {
-	return func(f *flexAdvisor) {
-		f.metrics = metrics
 	}
 }
 
@@ -213,7 +203,7 @@ func TestFlexAdvisor_GetAvailabilitySnapshot(t *testing.T) {
 			name: "Scope found but instance config key not found",
 			initialSetup: func(f *flexAdvisor, p *mockAdviceProvider) {
 				p.On("FetchCapacityGuidance").Return(nil, nil)
-				f.RegisterFlexibilityScope("scope-1")
+				assert.NoError(t, f.RegisterFlexibilityScope("scope-1"))
 			},
 			scopeKeyToCheck:    "scope-1",
 			instanceKeyToCheck: "non-existent-key",
@@ -227,7 +217,7 @@ func TestFlexAdvisor_GetAvailabilitySnapshot(t *testing.T) {
 					"InstanceConfig-key-1": wantedAvailability,
 				}
 				p.On("FetchCapacityGuidance").Return(mockApiResponse, nil)
-				f.RegisterFlexibilityScope("scope-1")
+				assert.NoError(t, f.RegisterFlexibilityScope("scope-1"))
 				snapShot, err := f.AwaitAvailabilitySnapshotWithTimeout("scope-1", "InstanceConfig-key-1", firstFetchTimeout)
 				assert.NotNil(t, snapShot)
 				assert.Nil(t, err)
@@ -244,7 +234,7 @@ func TestFlexAdvisor_GetAvailabilitySnapshot(t *testing.T) {
 					"InstanceConfig-key-1": wantedAvailability,
 				}
 				p.On("FetchCapacityGuidance").Return(mockApiResponse, nil)
-				f.RegisterFlexibilityScope("scope-1")
+				assert.NoError(t, f.RegisterFlexibilityScope("scope-1"))
 				snapShot, err := f.AwaitAvailabilitySnapshotWithTimeout("scope-1", "InstanceConfig-key-1", firstFetchTimeout)
 				assert.NotNil(t, snapShot)
 				assert.Nil(t, err)
@@ -272,12 +262,14 @@ func TestFlexAdvisor_GetAvailabilitySnapshot(t *testing.T) {
 					"InstanceConfig-key-1": wantedAvailability,
 				}
 				p.On("FetchCapacityGuidance").Return(mockApiResponse, nil)
-				f.RegisterFlexibilityScope("scope-1")
+				assert.NoError(t, f.RegisterFlexibilityScope("scope-1"))
 
 				snapShot, err := f.AwaitAvailabilitySnapshotWithTimeout("scope-1", "InstanceConfig-key-1", firstFetchTimeout)
 				assert.NotNil(t, snapShot)
 				assert.Nil(t, err)
 				snapShot, err = f.AwaitAvailabilitySnapshotWithTimeout("scope-1", "non-existent-key", firstFetchTimeout)
+				assert.Nil(t, snapShot)
+				assert.Error(t, err)
 			},
 			scopeKeyToCheck:    "scope-1",
 			instanceKeyToCheck: "InstanceConfig-key-1",
@@ -291,7 +283,7 @@ func TestFlexAdvisor_GetAvailabilitySnapshot(t *testing.T) {
 					"InstanceConfig-key-1": wantedAvailability,
 				}
 				p.On("FetchCapacityGuidance").Return(mockApiResponse, nil)
-				f.RegisterFlexibilityScope("scope-1")
+				assert.NoError(t, f.RegisterFlexibilityScope("scope-1"))
 				snapShot, err := f.AwaitAvailabilitySnapshotWithTimeout("scope-1", "InstanceConfig-key-1", firstFetchTimeout)
 				assert.NotNil(t, snapShot)
 				assert.Nil(t, err)
@@ -310,7 +302,7 @@ func TestFlexAdvisor_GetAvailabilitySnapshot(t *testing.T) {
 					"InstanceConfig-key-1": wantedAvailability,
 				}
 				p.On("FetchCapacityGuidance").Return(mockApiResponse, nil)
-				f.RegisterFlexibilityScope("scope-1")
+				assert.NoError(t, f.RegisterFlexibilityScope("scope-1"))
 				snapShot, err := f.AwaitAvailabilitySnapshotWithTimeout("scope-1", "InstanceConfig-key-1", firstFetchTimeout)
 				assert.NotNil(t, snapShot)
 				assert.Nil(t, err)
@@ -401,7 +393,7 @@ func TestFlexAdvisor_RegisterFlexibilityScope(t *testing.T) {
 					"InstanceConfig-key-1": api.NewTestInstanceAvailabilityBuilder("existing-scope", "InstanceConfig-key-1").Build(),
 				}
 				p.On("FetchCapacityGuidance").Return(mockApiResponse, nil)
-				f.RegisterFlexibilityScope("existing-scope")
+				assert.NoError(t, f.RegisterFlexibilityScope("existing-scope"))
 				snapShot, err := f.AwaitAvailabilitySnapshotWithTimeout("existing-scope", "InstanceConfig-key-1", firstFetchTimeout)
 				assert.NotNil(t, snapShot)
 				assert.Nil(t, err)
@@ -420,7 +412,7 @@ func TestFlexAdvisor_RegisterFlexibilityScope(t *testing.T) {
 				fa, err := NewFlexAdvisor(ctx, mockProvider, lister.NewMockCrdLister([]crd.CRD{crd1, crd2}), instanceConfigCloudProvider, optionsTracker, nil, nil)
 				assert.NoError(t, err)
 				tc.initialSetup(fa, mockProvider)
-				fa.RegisterFlexibilityScope(tc.scopeKey)
+				assert.NoError(t, fa.RegisterFlexibilityScope(tc.scopeKey))
 
 				result, err := fa.AwaitAvailabilitySnapshotWithTimeout(tc.scopeKey, "InstanceConfig-key-1", firstFetchTimeout)
 				assert.NoError(t, err)
@@ -624,9 +616,7 @@ func TestFlexAdvisor_AwaitInstanceAvailability(t *testing.T) {
 			initialSetup: func(f *flexAdvisor, p *mockAdviceProvider) {
 				p.On("FetchCapacityGuidance").Run(func(args mock.Arguments) {
 					// block execution until end of test
-					select {
-					case <-f.context.Done():
-					}
+					<-f.context.Done()
 				}).Return(nil, fmt.Errorf("GCE timeout")).Once()
 			},
 			want: nil,
@@ -667,9 +657,7 @@ func TestFlexAdvisor_AwaitInstanceAvailability(t *testing.T) {
 			instanceKey: "InstanceConfig-key-1",
 			initialSetup: func(f *flexAdvisor, p *mockAdviceProvider) {
 				p.On("FetchCapacityGuidance").Run(func(args mock.Arguments) {
-					select {
-					case <-f.context.Done():
-					}
+					<-f.context.Done()
 				}).Return(nil, fmt.Errorf("GCE timeout")).Once()
 			},
 			enabledFeatures: map[string]string{
@@ -689,9 +677,7 @@ func TestFlexAdvisor_AwaitInstanceAvailability(t *testing.T) {
 			instanceKey: "InstanceConfig-key-1",
 			initialSetup: func(f *flexAdvisor, p *mockAdviceProvider) {
 				p.On("FetchCapacityGuidance").Run(func(args mock.Arguments) {
-					select {
-					case <-f.context.Done():
-					}
+					<-f.context.Done()
 				}).Return(nil, fmt.Errorf("GCE timeout")).Once()
 			},
 			enabledFeatures: map[string]string{
@@ -952,7 +938,7 @@ func TestFlexAdvisor_MarkUsed(t *testing.T) {
 			zonalInstancesToProvision: map[string]int{"us-central1-a": 1},
 			initialSetup: func(f *flexAdvisor, p *mockAdviceProvider) {
 				p.On("FetchCapacityGuidance").Return(nil, nil)
-				f.RegisterFlexibilityScope("flex-scope-1")
+				assert.NoError(t, f.RegisterFlexibilityScope("flex-scope-1"))
 			},
 			wantErr: fmt.Errorf("availability data not found for flexibilityScopeKey=flex-scope-1, instanceConfigKey=non-existent-config"),
 		},
@@ -1131,9 +1117,9 @@ func TestFlexAdvisor_IncrementFlexAdvisorCacheQueryCount(t *testing.T) {
 			addScopeDataRaceBackgroundJob(fa, "ccc-scale-up-anyway")
 			addScopeDataRaceBackgroundJob(fa, "Scale-Out")
 
-			fa.RegisterFlexibilityScope("scope-1")
-			fa.RegisterFlexibilityScope("ccc-scale-up-anyway")
-			fa.RegisterFlexibilityScope("Scale-Out")
+			assert.NoError(t, fa.RegisterFlexibilityScope("scope-1"))
+			assert.NoError(t, fa.RegisterFlexibilityScope("ccc-scale-up-anyway"))
+			assert.NoError(t, fa.RegisterFlexibilityScope("Scale-Out"))
 
 			mockMetrics := &mockFlexAdvisorMetrics{}
 			fa.metrics = mockMetrics
@@ -2193,7 +2179,8 @@ func TestFlexAdvisor_BumpScopeTtl_AndReadMethodsDoNotUpdateKeepAlive(t *testing.
 		{
 			name: "GetInstanceAvailability on existing scope - keep-alive untouched",
 			action: func(t *testing.T, f *flexAdvisor) {
-				f.GetAvailabilitySnapshot("scope-1", "InstanceConfig-key-1")
+				_, err := f.GetAvailabilitySnapshot("scope-1", "InstanceConfig-key-1")
+				assert.NoError(t, err)
 			},
 			wantScopeExists: true,
 			wantActiveFor:   7 * time.Minute,
