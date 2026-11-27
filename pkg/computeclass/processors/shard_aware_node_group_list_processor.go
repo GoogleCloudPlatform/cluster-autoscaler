@@ -150,11 +150,12 @@ func (p *shardAwareNodeGroupListProcessor) getToleratedCCCNodesMetadata(pods []*
 			if !crdLabels[toleration.Key] {
 				continue
 			}
-			if toleration.Operator == apiv1.TolerationOpExists {
+			switch toleration.Operator {
+			case apiv1.TolerationOpExists:
 				toleratedAllCccs = true
-			} else if toleration.Operator == apiv1.TolerationOpEqual || toleration.Operator == "" {
+			case apiv1.TolerationOpEqual, "":
 				tolerations[toleration.Value] = true
-			} else {
+			default:
 				klog.Warningf("Unsupported toleration operator %v for key %v", toleration.Operator, toleration.Key)
 				tolerations[toleration.Value] = true
 			}

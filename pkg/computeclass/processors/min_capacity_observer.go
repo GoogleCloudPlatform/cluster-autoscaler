@@ -140,7 +140,7 @@ func NewMinCapacityObserver(metrics minCapacityMetrics, updatesCh chan status.Up
 
 // SubscribeToComputeClassInformer registers event handlers on the informer to update the MinCapacityObserver.
 func SubscribeToComputeClassInformer(informer cache.SharedIndexInformer, observer MinCapacityObserver, autoscalerNames ...string) {
-	informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 		AddFunc: func(obj interface{}, isInInitialList bool) {
 			cc, ok := obj.(*cc_api.ComputeClass)
 			if !ok || !lister.IsOwned(cc.Annotations, autoscalerNames) {
@@ -174,7 +174,9 @@ func SubscribeToComputeClassInformer(informer cache.SharedIndexInformer, observe
 			}
 			observer.OnComputeClassDeleted(cc.Name)
 		},
-	})
+	}); err != nil {
+		klog.Errorf("Failed to add ComputeClass event handler for MinCapacityObserver: %v", err)
+	}
 }
 
 // OnScaleUpDecision updates min target nodes reaction latency.

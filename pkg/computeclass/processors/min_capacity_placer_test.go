@@ -150,6 +150,6 @@ func TestMinCapacityPodListProcessor_PlaceInSnapshotRemoveDeletesOnlyThePodsItPl
 		t.Fatalf("GetNodeInfo(\"n1\") failed: %v", err)
 	}
 	if assert.Len(t, n1.Pods(), 1, "remove() must keep the real pod on n1") {
-		assert.Equal(t, realPod.Name, n1.Pods()[0].Pod.Name)
+		assert.Equal(t, realPod.Name, n1.Pods()[0].Name)
 	}
 }

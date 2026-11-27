@@ -33,7 +33,7 @@ import (
 // SetupHistoryResetObserver watches for ComputeClass updates and resets scaling
 // history if the priorities list changes or CA was restarted.
 func SetupHistoryResetObserver(informer cache.SharedIndexInformer, updatesCh chan<- npc_status.UpdateMessage, manager experiments.Manager, autoscalerNames ...string) {
-	informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 		AddFunc: func(obj interface{}, isInInitialList bool) {
 			if !computeclass.IsComputeClassEnhancedObservabilityEnabled(manager) {
 				return
@@ -87,7 +87,9 @@ func SetupHistoryResetObserver(informer cache.SharedIndexInformer, updatesCh cha
 				})
 			}
 		},
-	})
+	}); err != nil {
+		klog.Errorf("Failed to add ComputeClass event handler for history reset observer: %v", err)
+	}
 }
 
 func hashPriorities(priorities []cccv1.Priority) (string, error) {

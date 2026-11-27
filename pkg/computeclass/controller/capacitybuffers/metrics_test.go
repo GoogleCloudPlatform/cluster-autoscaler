@@ -300,16 +300,16 @@ func TestCapacityBuffersCollector(t *testing.T) {
 		if err := m.Write(&pb); err != nil {
 			t.Fatalf("Failed to write metric protobuf: %v", err)
 		}
-		var strat, stat string
+		var strategy, stat string
 		for _, lp := range pb.Label {
 			if lp.GetName() == "provisioning_strategy" {
-				strat = lp.GetValue()
+				strategy = lp.GetValue()
 			}
 			if lp.GetName() == "status" {
 				stat = lp.GetValue()
 			}
 		}
-		metricsMap[strat+":"+stat] = pb.GetGauge().GetValue()
+		metricsMap[strategy+":"+stat] = pb.GetGauge().GetValue()
 	}
 
 	// Check populated metrics

@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	npc_status "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status"
@@ -319,7 +320,7 @@ func TestAutoscalingStatusHistoryProcessor(t *testing.T) {
 			mockProvider := &mockCloudProviderForTargetSize{nodeGroups: nodeGroups}
 			ctx := &ca_context.AutoscalingContext{CloudProvider: mockProvider}
 
-			processor.process(context.TODO(), ctx, mockCsr, now)
+			require.NoError(t, processor.process(context.TODO(), ctx, mockCsr, now))
 
 			// Track current state of each CRD's rules
 			currentStatusState := make(map[npc_status.CRDId]map[string]crd.ScalingEventsHistory)
@@ -500,7 +501,7 @@ func TestAutoscalingStatusHistoryProcessor_Conditions(t *testing.T) {
 			mockProvider := &mockCloudProviderForTargetSize{nodeGroups: nodeGroups}
 			ctx := &ca_context.AutoscalingContext{CloudProvider: mockProvider}
 
-			processor.process(context.TODO(), ctx, mockCsr, now)
+			require.NoError(t, processor.process(context.TODO(), ctx, mockCsr, now))
 
 			select {
 			case msg := <-updatesCh:

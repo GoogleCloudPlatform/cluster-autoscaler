@@ -160,7 +160,7 @@ func (m *MockGKEProvider) ValidateMachineTypeConfig(machineType, zone string) er
 	if isValid {
 		return nil
 	}
-	return fmt.Errorf("Machine type %s is not available in zone %s.", machineType, zone)
+	return fmt.Errorf("machine type %s is not available in zone %s", machineType, zone)
 }
 
 func (m *MockGKEProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {

@@ -259,7 +259,11 @@ func createTagClient(config string) (resourcemanager.TagClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open gce config file %s: %#v", config, err)
 	}
-	defer configReader.Close()
+	defer func() {
+		if err := configReader.Close(); err != nil {
+			klog.Warningf("Failed to close gce config file %s: %v", config, err)
+		}
+	}()
 	var configFile provider_gce.ConfigFile
 	if err := gcfg.ReadInto(&configFile, configReader); err != nil {
 		return nil, fmt.Errorf("couldn't read config from file %s: %v", config, err)

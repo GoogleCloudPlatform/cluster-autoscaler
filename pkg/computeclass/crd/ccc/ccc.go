@@ -770,7 +770,7 @@ func (ccc *cccCrd) UpdateConditions(client client.Client, conditions []metav1.Co
 	defer cancel()
 
 	ccc.Status.Conditions = conditions
-	cccCopy := ccc.ComputeClass.DeepCopy()
+	cccCopy := ccc.DeepCopy()
 	cccCopy.Spec = v1.ComputeClassSpec{}
 	_, err := client.CccClient().CloudV1().ComputeClasses().UpdateStatus(ctx, cccCopy, metav1.UpdateOptions{})
 

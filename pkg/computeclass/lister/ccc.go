@@ -159,7 +159,7 @@ func (l *cccLister) CrdAnnotations(name string) (map[string]string, error) {
 	if machinetypes.IsPredefinedComputeClass(name) {
 		return nil, nil
 	}
-	cc, err := l.ComputeClassLister.Get(name)
+	cc, err := l.Get(name)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (l *cccLister) GetCrd(name string) (crd.CRD, error) {
 	if machinetypes.IsPredefinedComputeClass(name) {
 		return nil, nil
 	}
-	cc, err := l.ComputeClassLister.Get(name)
+	cc, err := l.Get(name)
 	if err != nil {
 		return nil, err
 	}

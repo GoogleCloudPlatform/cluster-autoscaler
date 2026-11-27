@@ -1566,9 +1566,3 @@ func TestFirstMatchedRuleGroup(t *testing.T) {
 		})
 	}
 }
-
-type machineConfigProvider struct{}
-
-func (p *machineConfigProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {
-	return machinetypes.NewMachineConfigProvider(nil)
-}
