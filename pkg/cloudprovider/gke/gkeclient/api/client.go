@@ -15,9 +15,12 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	gkeapibeta "google.golang.org/api/container/v1beta1"
+	"google.golang.org/api/option"
 )
 
 // Client is an interface that abstracts the raw GKE API calls.
@@ -35,7 +38,10 @@ type clientImpl struct {
 
 // NewClient creates the wrapper around the Google client.
 func NewClient(client *http.Client, userAgent, endpoint string) (Client, error) {
-	betaService, err := gkeapibeta.New(client)
+	if client == nil {
+		return nil, errors.New("client is nil")
+	}
+	betaService, err := gkeapibeta.NewService(context.Background(), option.WithHTTPClient(client))
 	if err != nil {
 		return nil, err
 	}

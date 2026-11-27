@@ -25,7 +25,6 @@ import (
 	"strings"
 	"time"
 
-	container "google.golang.org/api/container/v1beta1"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	"google.golang.org/api/googleapi"
 
@@ -357,7 +356,7 @@ func (m *autoscalingGkeClientV1beta1) GetCluster() (Cluster, error) {
 	return cluster, nil
 }
 
-func placementGroup(pool *container.NodePool) placement.Spec {
+func placementGroup(pool *gke_api_beta.NodePool) placement.Spec {
 	placementPolicy := pool.PlacementPolicy
 	placementGroup := placement.Spec{}
 
@@ -369,7 +368,7 @@ func placementGroup(pool *container.NodePool) placement.Spec {
 	return placementGroup
 }
 
-func isHighThroughputLoggingEnabled(clusterResponse *container.Cluster) bool {
+func isHighThroughputLoggingEnabled(clusterResponse *gke_api_beta.Cluster) bool {
 	if clusterResponse.NodePoolDefaults == nil {
 		return false
 	}
@@ -388,7 +387,7 @@ func isHighThroughputLoggingEnabled(clusterResponse *container.Cluster) bool {
 // downgradableVersion returns the version GKE assigns to new node pools created without an explicit
 // version during phase 1 of a rollback-safe upgrade (while the control plane emulates the previous
 // minor version), or "" otherwise.
-func downgradableVersion(clusterResponse *container.Cluster) string {
+func downgradableVersion(clusterResponse *gke_api_beta.Cluster) string {
 	if clusterResponse.CurrentEmulatedVersion == "" || clusterResponse.Master == nil || clusterResponse.Master.CompatibilityStatus == nil {
 		return ""
 	}
@@ -608,7 +607,7 @@ func getArchV1Beta1(pool *gke_api_beta.NodePool) (*gce.SystemArchitecture, error
 	}
 	arch := gce.ToSystemArchitecture(archLabel)
 	if arch == gce.UnknownArch {
-		return nil, fmt.Errorf("Unknown System Arch %q", archLabel)
+		return nil, fmt.Errorf("unknown system arch %q", archLabel)
 	}
 	return &arch, nil
 }
@@ -959,7 +958,7 @@ func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *N
 		QueuedProvisioning: queuedProvisioning,
 		AutopilotConfig:    autopilotConfig,
 		UpgradeSettings:    spec.UpgradeSettings,
-		Management: &container.NodeManagement{
+		Management: &gke_api_beta.NodeManagement{
 			// Both fields are set to true by default.
 
 			// It mostly replicates logic from node pool management defaulter:
@@ -1085,13 +1084,13 @@ func parseNodePoolCreationError(err error, placementPolicy *gke_api_beta.Placeme
 	}
 
 	if placementPolicy.Type == placement.Compact {
-		if apierr.Code == http.StatusBadRequest {
+		switch apierr.Code {
+		case http.StatusBadRequest:
 			if placementPolicy.TpuTopology != "" {
 				return tpu.NewInvalidTpuTopologyError(placementPolicy.TpuTopology, msg)
-			} else {
-				return placement.NewUnsupportedCompactPlacementConfigError(spec.PlacementGroup.GroupId, msg)
 			}
-		} else if apierr.Code == http.StatusConflict {
+			return placement.NewUnsupportedCompactPlacementConfigError(spec.PlacementGroup.GroupId, msg)
+		case http.StatusConflict:
 			return placement.NewNodeGroupAlreadyExistsError(spec.PlacementGroup.GroupId)
 		}
 	}
@@ -1099,7 +1098,7 @@ func parseNodePoolCreationError(err error, placementPolicy *gke_api_beta.Placeme
 	return caerrors.NewAutoscalerError(caerrors.CloudProviderError, msg)
 }
 
-func parseOperationError(statusErr *container.Status) caerrors.AutoscalerError {
+func parseOperationError(statusErr *gke_api_beta.Status) caerrors.AutoscalerError {
 	if statusErr == nil {
 		return nil
 	}
@@ -1348,7 +1347,7 @@ func calculateMaxSizeForNewNodePools(provider *machinetypes.MachineConfigProvide
 		return maxNodes - maxSurgeFromUpgradeSettings(spec), nil
 	}
 	if spec.ReservationBlockCount != 0 {
-		// TODO(b/468235302, b/432406833): possibly substract surge from block counts
+		// TODO(b/468235302, b/432406833): possibly subtract surge from block counts
 		if spec.ReservationSubBlockCount != 0 {
 			// If the sub-block count is set then the node pool max size is set to it
 			return spec.ReservationSubBlockCount, nil

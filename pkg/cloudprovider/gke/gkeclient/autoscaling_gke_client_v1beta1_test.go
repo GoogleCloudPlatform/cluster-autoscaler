@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	container "google.golang.org/api/container/v1beta1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
@@ -711,7 +710,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "a4x_flex_with_1x64_topology_-_calculates_maxSize_from_policy,_doesn't_substract_surge",
+			name: "a4x_flex_with_1x64_topology_-_calculates_maxSize_from_policy,_doesn't_subtract_surge",
 			spec: &NodePoolSpec{
 				MachineType: "a4x-highgpu-4g",
 				PlacementGroup: placement.Spec{
@@ -745,7 +744,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "a4x_queued_with_1x72_topology_-_calculates_maxSize_from_policy,_doesn't_substract_surge",
+			name: "a4x_queued_with_1x72_topology_-_calculates_maxSize_from_policy,_doesn't_subtract_surge",
 			spec: &NodePoolSpec{
 				MachineType: "a4x-highgpu-4g",
 				PlacementGroup: placement.Spec{
@@ -800,7 +799,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 		},
 		{
 			// N2d is a CPU machine that can use placement
-			name: "n2d-_machine_type_with_compact_placement_and_SURGE_-_substracts_maxSurge_from_maxSize",
+			name: "n2d-_machine_type_with_compact_placement_and_SURGE_-_subtracts_maxSurge_from_maxSize",
 			spec: &NodePoolSpec{
 				MachineType: "n2d-standard-4",
 				PlacementGroup: placement.Spec{
@@ -841,7 +840,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 		},
 		{
 			// N2d is a CPU machine that can use placement
-			name: "n2d-_machine_type_with_compact_placement_and_no_SURGE_settings_-_substracts_defaultMaxSurge_from_maxSize",
+			name: "n2d-_machine_type_with_compact_placement_and_no_SURGE_settings_-_subtracts_defaultMaxSurge_from_maxSize",
 			spec: &NodePoolSpec{
 				MachineType: "n2d-standard-4",
 				PlacementGroup: placement.Spec{
@@ -1572,7 +1571,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    napMaxNodes,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						ConfidentialNodes: &container.ConfidentialNodes{ConfidentialInstanceType: "test-value"},
+						ConfidentialNodes: &gke_api_beta.ConfidentialNodes{ConfidentialInstanceType: "test-value"},
 						Labels: map[string]string{
 							labels.GkeConfidentialNodeType: "test-value",
 						},
@@ -1608,7 +1607,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    napMaxNodes,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						ConfidentialNodes: &container.ConfidentialNodes{ConfidentialInstanceType: "test-value-3"},
+						ConfidentialNodes: &gke_api_beta.ConfidentialNodes{ConfidentialInstanceType: "test-value-3"},
 						Labels: map[string]string{
 							labels.NodePoolGroupNameLabel:  "test-value-1",
 							labels.WorkloadTypeLabel:       "test-value-2",
@@ -1642,7 +1641,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    napMaxNodes,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						GcfsConfig: &container.GcfsConfig{Enabled: true},
+						GcfsConfig: &gke_api_beta.GcfsConfig{Enabled: true},
 					},
 					Name:          nodePoolName,
 					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
@@ -1672,7 +1671,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    1000,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						ShieldedInstanceConfig: &container.ShieldedInstanceConfig{
+						ShieldedInstanceConfig: &gke_api_beta.ShieldedInstanceConfig{
 							EnableSecureBoot:          true,
 							EnableIntegrityMonitoring: true,
 							ForceSendFields:           []string{"EnableSecureBoot", "EnableIntegrityMonitoring"},
@@ -1732,7 +1731,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    napMaxNodes,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						Gvnic: &container.VirtualNIC{Enabled: true},
+						Gvnic: &gke_api_beta.VirtualNIC{Enabled: true},
 					},
 					Name:          nodePoolName,
 					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
@@ -1826,7 +1825,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    napMaxNodes,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						Gvnic: &container.VirtualNIC{Enabled: false},
+						Gvnic: &gke_api_beta.VirtualNIC{Enabled: false},
 					},
 					Name:          nodePoolName,
 					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
@@ -2112,7 +2111,7 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    napMaxNodes,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						ConfidentialNodes: &container.ConfidentialNodes{
+						ConfidentialNodes: &gke_api_beta.ConfidentialNodes{
 							ConfidentialInstanceType: labels.TDXConfidentialNodeTypeValue,
 						},
 					},
@@ -2832,7 +2831,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 			wantError: "invalid topology string: invalid (cannot convert invalid to integer)",
 		},
 		{
-			name: "tpu_multi_host_-_maxSize_equals_tpuTopology_divided_by_chips_per_node,_doesn't_substract_surge",
+			name: "tpu_multi_host_-_maxSize_equals_tpuTopology_divided_by_chips_per_node,_doesn't_subtract_surge",
 			spec: &NodePoolSpec{
 				TpuMultiHost: true,
 				MachineType:  "tpu7x-standard-4t",
@@ -2844,7 +2843,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 			wantMaxNodeCount: 2,
 		},
 		{
-			name: "a4x_flex_with_1x64_topology_-_maxSize_equals_topology_divided_by_chips_per_node,_doesn't_substract_surge",
+			name: "a4x_flex_with_1x64_topology_-_maxSize_equals_topology_divided_by_chips_per_node,_doesn't_subtract_surge",
 			spec: &NodePoolSpec{
 				MachineType: "a4x-highgpu-4g",
 				PlacementGroup: placement.Spec{
@@ -2856,7 +2855,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 			wantMaxNodeCount: 16,
 		},
 		{
-			name: "a4x_queued_with_1x72_topology_-_maxSize_equals_topology_divided_by_chips_per_node,_doesn't_substract_surge",
+			name: "a4x_queued_with_1x72_topology_-_maxSize_equals_topology_divided_by_chips_per_node,_doesn't_subtract_surge",
 			spec: &NodePoolSpec{
 				MachineType: "a4x-highgpu-4g",
 				PlacementGroup: placement.Spec{
@@ -2869,7 +2868,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 			wantMaxNodeCount: 16,
 		},
 		{
-			name: "a3_non_flex_with_no_topology_-_substracts_maxSurge_from_maxSize",
+			name: "a3_non_flex_with_no_topology_-_subtracts_maxSurge_from_maxSize",
 			spec: &NodePoolSpec{
 				MachineType: "a3-highgpu-4g",
 				PlacementGroup: placement.Spec{
@@ -2884,7 +2883,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 			wantMaxNodeCount: maxCPNodesForMachineType(t, "a3-highgpu-4g") - 5,
 		},
 		{
-			name: "a3_non_flex_with_no_topology_-_substracts_defaultMaxSurge_from_maxSize",
+			name: "a3_non_flex_with_no_topology_-_subtracts_defaultMaxSurge_from_maxSize",
 			spec: &NodePoolSpec{
 				MachineType: "a3-highgpu-4g",
 				PlacementGroup: placement.Spec{
@@ -2906,7 +2905,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 			wantError: "machine family \"a4x\" does not support compact placement",
 		},
 		{
-			name: "a4x_flex_with_1x64_topology_-_maxSize_equals_topology_divided_by_chips_per_node,_doesn't_substract_surge",
+			name: "a4x_flex_with_1x64_topology_-_maxSize_equals_topology_divided_by_chips_per_node,_doesn't_subtract_surge",
 			spec: &NodePoolSpec{
 				MachineType: "a4x-highgpu-4g",
 				PlacementGroup: placement.Spec{
@@ -2930,7 +2929,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 		},
 		{
 			// N2d is a CPU machine that can use placement
-			name: "n2d-_machine_type_with_compact_placement_and_SURGE_-_substracts_maxSurge_from_maxSize",
+			name: "n2d-_machine_type_with_compact_placement_and_SURGE_-_subtracts_maxSurge_from_maxSize",
 			spec: &NodePoolSpec{
 				MachineType: "n2d-standard-4",
 				PlacementGroup: placement.Spec{
@@ -2945,7 +2944,7 @@ func TestCreateNodePoolRequest_MaxNodeCount(t *testing.T) {
 		},
 		{
 			// N2d is a CPU machine that can use placement
-			name: "n2d-_machine_type_with_compact_placement_and_no_SURGE_settings_-_substracts_defaultMaxSurge_from_maxSize",
+			name: "n2d-_machine_type_with_compact_placement_and_no_SURGE_settings_-_subtracts_defaultMaxSurge_from_maxSize",
 			spec: &NodePoolSpec{
 				MachineType: "n2d-standard-4",
 				PlacementGroup: placement.Spec{
@@ -6261,38 +6260,38 @@ func TestSelfServiceFromNodepool(t *testing.T) {
 func TestIsHighThroughputLoggingEnabled(t *testing.T) {
 	testCase := []struct {
 		description     string
-		clusterResponse *container.Cluster
+		clusterResponse *gke_api_beta.Cluster
 		want            bool
 	}{
 		{
 			description: "NodePoolDefaults is nil",
-			clusterResponse: &container.Cluster{
+			clusterResponse: &gke_api_beta.Cluster{
 				NodePoolDefaults: nil,
 			},
 			want: false,
 		},
 		{
 			description: "NodePoolDefaults.NodeConfigDefaults is nil",
-			clusterResponse: &container.Cluster{
-				NodePoolDefaults: &container.NodePoolDefaults{},
+			clusterResponse: &gke_api_beta.Cluster{
+				NodePoolDefaults: &gke_api_beta.NodePoolDefaults{},
 			},
 			want: false,
 		},
 		{
 			description: "NodePoolDefaults.NodeConfigDefaults.LoggingConfig is nil",
-			clusterResponse: &container.Cluster{
-				NodePoolDefaults: &container.NodePoolDefaults{
-					NodeConfigDefaults: &container.NodeConfigDefaults{},
+			clusterResponse: &gke_api_beta.Cluster{
+				NodePoolDefaults: &gke_api_beta.NodePoolDefaults{
+					NodeConfigDefaults: &gke_api_beta.NodeConfigDefaults{},
 				},
 			},
 			want: false,
 		},
 		{
 			description: "NodePoolDefaults.NodeConfigDefaults.LoggingConfig.VariantConfig is nil",
-			clusterResponse: &container.Cluster{
-				NodePoolDefaults: &container.NodePoolDefaults{
-					NodeConfigDefaults: &container.NodeConfigDefaults{
-						LoggingConfig: &container.NodePoolLoggingConfig{},
+			clusterResponse: &gke_api_beta.Cluster{
+				NodePoolDefaults: &gke_api_beta.NodePoolDefaults{
+					NodeConfigDefaults: &gke_api_beta.NodeConfigDefaults{
+						LoggingConfig: &gke_api_beta.NodePoolLoggingConfig{},
 					},
 				},
 			},
@@ -6300,11 +6299,11 @@ func TestIsHighThroughputLoggingEnabled(t *testing.T) {
 		},
 		{
 			description: "NodePoolDefaults.NodeConfigDefaults.LoggingConfig.VariantConfig.Variant is set to DEFAULT",
-			clusterResponse: &container.Cluster{
-				NodePoolDefaults: &container.NodePoolDefaults{
-					NodeConfigDefaults: &container.NodeConfigDefaults{
-						LoggingConfig: &container.NodePoolLoggingConfig{
-							VariantConfig: &container.LoggingVariantConfig{
+			clusterResponse: &gke_api_beta.Cluster{
+				NodePoolDefaults: &gke_api_beta.NodePoolDefaults{
+					NodeConfigDefaults: &gke_api_beta.NodeConfigDefaults{
+						LoggingConfig: &gke_api_beta.NodePoolLoggingConfig{
+							VariantConfig: &gke_api_beta.LoggingVariantConfig{
 								Variant: "DEFAULT",
 							},
 						},
@@ -6315,11 +6314,11 @@ func TestIsHighThroughputLoggingEnabled(t *testing.T) {
 		},
 		{
 			description: "NodePoolDefaults.NodeConfigDefaults.LoggingConfig.VariantConfig.Variant is set to MAX_THROUGHPUT",
-			clusterResponse: &container.Cluster{
-				NodePoolDefaults: &container.NodePoolDefaults{
-					NodeConfigDefaults: &container.NodeConfigDefaults{
-						LoggingConfig: &container.NodePoolLoggingConfig{
-							VariantConfig: &container.LoggingVariantConfig{
+			clusterResponse: &gke_api_beta.Cluster{
+				NodePoolDefaults: &gke_api_beta.NodePoolDefaults{
+					NodeConfigDefaults: &gke_api_beta.NodeConfigDefaults{
+						LoggingConfig: &gke_api_beta.NodePoolLoggingConfig{
+							VariantConfig: &gke_api_beta.LoggingVariantConfig{
 								Variant: "MAX_THROUGHPUT",
 							},
 						},
