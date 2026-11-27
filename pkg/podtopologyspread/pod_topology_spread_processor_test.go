@@ -1246,14 +1246,12 @@ func TestProcess(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
 			var unschedulablePods []*apiv1.Pod
-			for _, pod := range tc.pods {
-				unschedulablePods = append(unschedulablePods, pod)
-			}
+			unschedulablePods = append(unschedulablePods, tc.pods...)
 
 			alreadyScheduledPods := make(map[string]bool)
 			for _, nodeInfo := range tc.nodeInfos {
 				for _, podInfo := range nodeInfo.Pods() {
-					alreadyScheduledPods[podInfo.Pod.Name] = true
+					alreadyScheduledPods[podInfo.Name] = true
 				}
 			}
 
@@ -1704,7 +1702,7 @@ func withPodTopologySpread(constraint apiv1.TopologySpreadConstraint) func(*apiv
 // withNodeLabels sets node labels to the node.
 func withNodeLabels(node *apiv1.Node, labels map[string]string) *apiv1.Node {
 	for k, v := range labels {
-		node.ObjectMeta.Labels[k] = v
+		node.Labels[k] = v
 	}
 	return node
 }

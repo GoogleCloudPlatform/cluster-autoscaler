@@ -26,7 +26,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
-	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/expander/gkeprice"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/testsnapshot"
@@ -213,7 +212,7 @@ func TestPostBinpackingAnalyzer_DiskSizeAnalysisFuncAutopilotCluster(t *testing.
 				},
 			},
 			nodeGroup: gke.NewTestGkeMigBuilder().SetGkeManager(gkeManager).SetAutoprovisioned(true).SetExist(false).SetSpec(
-				&gkeclient.NodePoolSpec{DiskSize: 250, Labels: map[string]string{gkelabels.BootDiskSizeLabelKey: "250"}},
+				&gkeclient.NodePoolSpec{DiskSize: 250, Labels: map[string]string{labels.BootDiskSizeLabelKey: "250"}},
 			).Build(),
 			newNodesWithPods: map[string]bool{
 				"n1": true,
@@ -325,7 +324,7 @@ func TestPostBinpackingAnalyzer_DiskSizeAnalysisFuncStandardCluster(t *testing.T
 			},
 			nodeGroup: gke.NewTestGkeMigBuilder().SetGkeManager(gkeManager).SetAutoprovisioned(true).SetExist(false).SetSpec(
 				&gkeclient.NodePoolSpec{DiskSize: maxSupportedDiskSize,
-					Labels:           map[string]string{gkelabels.NodeGroupDynamicBootDiskSizeEnabledLabelKey: "true"},
+					Labels:           map[string]string{labels.NodeGroupDynamicBootDiskSizeEnabledLabelKey: "true"},
 					AutopilotManaged: true},
 			).Build(),
 			newNodesWithPods: map[string]bool{
@@ -391,8 +390,8 @@ func TestPostBinpackingAnalyzer_DiskSizeAnalysisFuncStandardCluster(t *testing.T
 			nodeGroup: gke.NewTestGkeMigBuilder().SetGkeManager(gkeManager).SetAutoprovisioned(true).SetExist(false).SetSpec(
 				&gkeclient.NodePoolSpec{DiskSize: 500,
 					Labels: map[string]string{
-						gkelabels.NodeGroupDynamicBootDiskSizeEnabledLabelKey: "true",
-						gkelabels.BootDiskSizeLabelKey:                        "500",
+						labels.NodeGroupDynamicBootDiskSizeEnabledLabelKey: "true",
+						labels.BootDiskSizeLabelKey:                        "500",
 					},
 					AutopilotManaged: true},
 			).Build(),

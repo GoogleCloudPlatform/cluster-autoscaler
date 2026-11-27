@@ -80,10 +80,10 @@ type NodeResources []NodeResource
 func GetNodeResources(processor customresources.CustomResourcesProcessor,
 	nodeInfo *framework.NodeInfo, nodeGroup cloudprovider.NodeGroup, location string) (NodeResources, error) {
 	if nodeInfo == nil {
-		return nil, fmt.Errorf("Nil nodeInfo")
+		return nil, fmt.Errorf("nil nodeInfo")
 	}
 	if location == "" {
-		return nil, fmt.Errorf("Location unknown")
+		return nil, fmt.Errorf("location unknown")
 	}
 	mig, ok := nodeGroup.(*gke.GkeMig)
 	if !ok {

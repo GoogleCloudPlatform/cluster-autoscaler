@@ -94,11 +94,11 @@ func gkeMigBackoffKey(nodeGroup cloudprovider.NodeGroup) string {
 	// even if problem with node group was seen during creation or initial scale-up
 	// and not in NAP processor itself.
 	var buffer bytes.Buffer
-	buffer.WriteString(fmt.Sprintf("machineType:%s;", mig.Spec().MachineType))
-	buffer.WriteString(fmt.Sprintf("labels:%s;", utils.LabelsToCanonicalString(dropUniqueLabels(mig.Spec().Labels))))
-	buffer.WriteString(fmt.Sprintf("taints:%s;", utils.TaintsToCanonicalString(mig.Spec().Taints)))
-	buffer.WriteString(fmt.Sprintf("extraResources:%s;", extraResourcesToCanonicalString(mig.ExtraResources())))
-	buffer.WriteString(fmt.Sprintf("zone:%s", mig.GceRef().Zone))
+	_, _ = fmt.Fprintf(&buffer, "machineType:%s;", mig.Spec().MachineType)
+	_, _ = fmt.Fprintf(&buffer, "labels:%s;", utils.LabelsToCanonicalString(dropUniqueLabels(mig.Spec().Labels)))
+	_, _ = fmt.Fprintf(&buffer, "taints:%s;", utils.TaintsToCanonicalString(mig.Spec().Taints))
+	_, _ = fmt.Fprintf(&buffer, "extraResources:%s;", extraResourcesToCanonicalString(mig.ExtraResources()))
+	_, _ = fmt.Fprintf(&buffer, "zone:%s", mig.GceRef().Zone)
 	return buffer.String()
 }
 

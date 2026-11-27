@@ -117,11 +117,11 @@ func TestBackOff(t *testing.T) {
 			ng := &gke.GkeMig{}
 			currentTime := time.Now()
 
-			nextTime := currentTime
 			for i, err := range test.errsPassedToBackoff {
 
 				endTime := b.Backoff(ng, ni, err, currentTime)
 				gotBackoffDuration := 0 * time.Second
+				var nextTime time.Time
 				if endTime.After(currentTime) {
 					gotBackoffDuration = endTime.Sub(currentTime)
 					nextTime = endTime

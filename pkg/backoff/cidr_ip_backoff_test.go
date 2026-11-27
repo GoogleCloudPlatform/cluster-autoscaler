@@ -179,7 +179,6 @@ func TestCidrIpBackoff(t *testing.T) {
 			cidrIpBackoff := NewCidrIpBackoff(backoffDuration, maxBackoffDuration, NodeGroupBackoffResetTimeout)
 			currentTime := time.Now()
 
-			nextTime := currentTime
 			for i, err := range testcase.errsPassedToBackoff {
 				subnetwork := "default"
 				if len(testcase.subnets) > 0 {
@@ -195,6 +194,7 @@ func TestCidrIpBackoff(t *testing.T) {
 
 				gotBackoffDuration := 0 * time.Second
 
+				var nextTime time.Time
 				if endTime.After(currentTime) {
 					gotBackoffDuration = endTime.Sub(currentTime)
 					nextTime = endTime

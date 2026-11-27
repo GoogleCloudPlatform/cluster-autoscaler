@@ -369,7 +369,6 @@ func buildPod(name string, millicpu, mem, ephStr int64) *apiv1.Pod {
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: "default",
 			Name:      name,
-			SelfLink:  fmt.Sprintf("/api/v1/namespaces/default/pods/%s", name),
 		},
 		Spec: apiv1.PodSpec{
 			Containers: []apiv1.Container{

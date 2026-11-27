@@ -367,7 +367,7 @@ func TestReservationBackOff(t *testing.T) {
 
 			for i, err := range tc.errsPassedToBackoff {
 				currentTime = currentTime.Add(timeBetweenCalls)
-				node.ObjectMeta.SetLabels(tc.nodeLabels[i])
+				node.SetLabels(tc.nodeLabels[i])
 				endTime := b.Backoff(ng, ni, err, currentTime)
 				gotBackoffDuration := 0 * time.Second
 				if endTime.After(currentTime) {

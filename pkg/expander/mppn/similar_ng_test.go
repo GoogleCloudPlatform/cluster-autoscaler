@@ -43,10 +43,10 @@ var (
 		})
 		var xSig, ySig bytes.Buffer
 		for _, el := range x {
-			xSig.WriteString(fmt.Sprintf("%v", el))
+			_, _ = fmt.Fprintf(&xSig, "%v", el)
 		}
 		for _, el := range y {
-			ySig.WriteString(fmt.Sprintf("%v", el))
+			_, _ = fmt.Fprintf(&ySig, "%v", el)
 		}
 		return ySig.String() < xSig.String()
 	})

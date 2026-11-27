@@ -19,21 +19,18 @@ import (
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
-	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/cluster-autoscaler/pkg/context"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	apitypes "k8s.io/apimachinery/pkg/types"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func podForUID(uid apitypes.UID) *v1.Pod {
-	return &v1.Pod{
+func podForUID(uid types.UID) *apiv1.Pod {
+	return &apiv1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			UID: apitypes.UID(uid),
+			UID: uid,
 		},
 	}
 }
