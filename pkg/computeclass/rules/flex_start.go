@@ -79,10 +79,10 @@ func (r *flexStartRule) FlexStartNodeRecyclingLeadTimeSeconds() *int {
 // WithFlexStartRule returns RuleOption adding FlexStartRule.
 func WithFlexStartRule(enabled bool, nodeRecycling *v1.NodeRecyclingConfig) RuleOption {
 	return func(r *rule) {
-		r.flexStartRule.enabled = enabled
+		r.enabled = enabled
 		if nodeRecycling == nil || nodeRecycling.LeadTimeSeconds == nil {
 			return
 		}
-		r.flexStartRule.nodeRecycling = &nodeRecyclingConfig{leadTimeSeconds: nodeRecycling.LeadTimeSeconds}
+		r.nodeRecycling = &nodeRecyclingConfig{leadTimeSeconds: nodeRecycling.LeadTimeSeconds}
 	}
 }

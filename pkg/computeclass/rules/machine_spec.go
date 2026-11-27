@@ -128,34 +128,34 @@ func (r *machineSpecRule) MinMemoryGb() int64 {
 // WithMachineFamilyRule returns RuleOption setting MachineSpecRule specifying machine family.
 func WithMachineFamilyRule(machineFamily *string) RuleOption {
 	return func(r *rule) {
-		r.machineSpecRule.machineFamily = machineFamily
+		r.machineFamily = machineFamily
 	}
 }
 
 // WithMachineTypeRule returns RuleOption setting MachineSpecRule specifying machine type.
 func WithMachineTypeRule(machineType *string) RuleOption {
 	return func(r *rule) {
-		r.machineSpecRule.machineType = machineType
+		r.machineType = machineType
 	}
 }
 
 // WithSpotRule returns RuleOption setting MachineSpecRule specifying spot.
 func WithSpotRule(spot *bool) RuleOption {
 	return func(r *rule) {
-		r.machineSpecRule.spot = spot
+		r.spot = spot
 	}
 }
 
 // WithMinCoresRule returns RuleOption setting MachineSpecRule specifying min cores.
 func WithMinCoresRule(minCores *int) RuleOption {
 	return func(r *rule) {
-		r.machineSpecRule.minCores = minCores
+		r.minCores = minCores
 	}
 }
 
 // WithMinMemoryGbRule returns RuleOption setting MachineSpecRule specifying min memory.
 func WithMinMemoryGbRule(minMemoryGb *int) RuleOption {
 	return func(r *rule) {
-		r.machineSpecRule.minMemoryGb = minMemoryGb
+		r.minMemoryGb = minMemoryGb
 	}
 }

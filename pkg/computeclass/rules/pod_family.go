@@ -142,14 +142,14 @@ func (r *podFamilyRule) IsCustomFamiliesConfigured() bool {
 // autopilot managed CCC.
 func WithAutopilotModeRule() RuleOption {
 	return func(r *rule) {
-		r.podFamilyRule.autopilotMode = true
+		r.autopilotMode = true
 	}
 }
 
 // WithPodFamilyRule returns RuleOption setting PodFamilyRule.
 func WithPodFamilyRule(podFamily *string, generalPurposeMachineFamilies ...machinetypes.MachineFamily) RuleOption {
 	return func(r *rule) {
-		r.podFamilyRule.podFamily = podFamily
-		r.podFamilyRule.generalPurposeMachineFamilies = generalPurposeMachineFamilies
+		r.podFamily = podFamily
+		r.generalPurposeMachineFamilies = generalPurposeMachineFamilies
 	}
 }

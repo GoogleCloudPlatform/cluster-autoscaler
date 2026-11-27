@@ -101,7 +101,7 @@ func (r *gpuRule) GpuRequest() machinetypes.GpuRequest {
 // WithGpuRule returns RuleOption adding GpuRule.
 func WithGpuRule(gpuRequest *machinetypes.GpuRequest) RuleOption {
 	return func(r *rule) {
-		r.gpuRule.gpuRequest = gpuRequest
+		r.gpuRequest = gpuRequest
 	}
 }
 

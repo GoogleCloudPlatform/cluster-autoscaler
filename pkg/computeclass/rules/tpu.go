@@ -107,8 +107,8 @@ func (r *tpuRule) HasTpu() bool {
 // WithTpuRule returns RuleOption adding TpuRule.
 func WithTpuRule(tpuType string, tpuCount int64, tpuTopology string) RuleOption {
 	return func(r *rule) {
-		r.tpuRule.tpuType = &tpuType
-		r.tpuRule.tpuCount = &tpuCount
-		r.tpuRule.tpuTopology = &tpuTopology
+		r.tpuType = &tpuType
+		r.tpuCount = &tpuCount
+		r.tpuTopology = &tpuTopology
 	}
 }

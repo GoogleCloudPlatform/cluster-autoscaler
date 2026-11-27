@@ -53,6 +53,6 @@ func (p *placementPolicyRule) PlacementPolicy() string {
 // WithPlacementPolicyRule returns RuleOption adding PlacementPolicyRule.
 func WithPlacementPolicyRule(policy string) RuleOption {
 	return func(r *rule) {
-		r.placementPolicyRule.policy = policy
+		r.policy = policy
 	}
 }

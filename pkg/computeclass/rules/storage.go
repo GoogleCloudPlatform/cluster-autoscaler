@@ -227,13 +227,13 @@ func (r *storageRule) EphemerslStorageLSSDCount() int {
 // TotalLSSDCount returns the total local SSD count across ephemeral, block, and dedicated swap disks.
 func (r *rule) TotalLSSDCount() int64 {
 	var count int64
-	if r.storageRule.ephemeralStorageLSSDCount != nil {
-		count += int64(*r.storageRule.ephemeralStorageLSSDCount)
+	if r.ephemeralStorageLSSDCount != nil {
+		count += int64(*r.ephemeralStorageLSSDCount)
 	}
-	if r.storageRule.localNvmeSsdBlockCount != nil {
-		count += int64(*r.storageRule.localNvmeSsdBlockCount)
+	if r.localNvmeSsdBlockCount != nil {
+		count += int64(*r.localNvmeSsdBlockCount)
 	}
-	count += r.nodeSystemConfigRule.SwapDedicatedLSSDCount()
+	count += r.SwapDedicatedLSSDCount()
 	return count
 }
 
@@ -241,8 +241,8 @@ func (r *rule) TotalLSSDCount() int64 {
 // from the machine type. Dedicated swap disks alone don't count as specifying one.
 func (r *rule) LocalSSDCountOmitted() bool {
 	total := r.TotalLSSDCount()
-	newMode := r.storageRule.ephemeralStorageLocalSsdEnabled || r.storageRule.localNvmeSsdBlockEnabled
-	return total == 0 || (newMode && total == r.nodeSystemConfigRule.SwapDedicatedLSSDCount())
+	newMode := r.ephemeralStorageLocalSsdEnabled || r.localNvmeSsdBlockEnabled
+	return total == 0 || (newMode && total == r.SwapDedicatedLSSDCount())
 }
 
 func (r *storageRule) EphemeralCapacityGb() *int64 {
@@ -290,41 +290,41 @@ func (r *storageRule) BootDiskProvisionedThroughput() int64 {
 // WithStorageRule returns RuleOption setting basic StorageRule.
 func WithStorageRule(bootDiskType *string, bootDiskSize *int, bootDiskKMSKey *string, ephemeralStorageLSSDCount *int) RuleOption {
 	return func(r *rule) {
-		r.storageRule.bootDiskType = bootDiskType
-		r.storageRule.bootDiskSize = bootDiskSize
-		r.storageRule.bootDiskKMSKey = bootDiskKMSKey
-		r.storageRule.ephemeralStorageLSSDCount = ephemeralStorageLSSDCount
+		r.bootDiskType = bootDiskType
+		r.bootDiskSize = bootDiskSize
+		r.bootDiskKMSKey = bootDiskKMSKey
+		r.ephemeralStorageLSSDCount = ephemeralStorageLSSDCount
 	}
 }
 
 // WithEphemeralStorageLocalSsdConfigRule returns RuleOption setting EphemeralStorageLocalSsdConfig.
 func WithEphemeralStorageLocalSsdConfigRule(count *int, capacityGb *int64) RuleOption {
 	return func(r *rule) {
-		r.storageRule.ephemeralStorageLSSDCount = count
-		r.storageRule.ephemeralCapacityGb = capacityGb
-		r.storageRule.ephemeralStorageLocalSsdEnabled = true
+		r.ephemeralStorageLSSDCount = count
+		r.ephemeralCapacityGb = capacityGb
+		r.ephemeralStorageLocalSsdEnabled = true
 	}
 }
 
 // WithLocalNvmeSsdBlockConfigRule returns RuleOption setting LocalNvmeSsdBlockConfig.
 func WithLocalNvmeSsdBlockConfigRule(count *int) RuleOption {
 	return func(r *rule) {
-		r.storageRule.localNvmeSsdBlockCount = count
-		r.storageRule.localNvmeSsdBlockEnabled = true
+		r.localNvmeSsdBlockCount = count
+		r.localNvmeSsdBlockEnabled = true
 	}
 }
 
 // WithBootDiskProvisionedIopsRule returns RuleOption setting BootDiskProvisionedIops.
 func WithBootDiskProvisionedIopsRule(iops int64) RuleOption {
 	return func(r *rule) {
-		r.storageRule.bootDiskProvisionedIops = &iops
+		r.bootDiskProvisionedIops = &iops
 	}
 }
 
 // WithBootDiskProvisionedThroughputRule returns RuleOption setting BootDiskProvisionedThroughput.
 func WithBootDiskProvisionedThroughputRule(throughput int64) RuleOption {
 	return func(r *rule) {
-		r.storageRule.bootDiskProvisionedThroughput = &throughput
+		r.bootDiskProvisionedThroughput = &throughput
 	}
 }
 
@@ -332,14 +332,14 @@ func WithBootDiskProvisionedThroughputRule(throughput int64) RuleOption {
 func WithSecondaryBootDiskRule(diskImageName string, project string, mode string) RuleOption {
 	return func(r *rule) {
 		gkeApiSecondaryBootDisk := GenerateGkeApiSecondaryBootDisk(diskImageName, project, mode)
-		r.storageRule.secondaryBootDisks = append(r.storageRule.secondaryBootDisks, gkeApiSecondaryBootDisk)
+		r.secondaryBootDisks = append(r.secondaryBootDisks, gkeApiSecondaryBootDisk)
 	}
 }
 
 // WithBootDiskStoragePoolsRule returns RuleOption setting bootDiskStoragePools to StorageRule.
 func WithBootDiskStoragePoolsRule(storagePools []string) RuleOption {
 	return func(r *rule) {
-		r.storageRule.bootDiskStoragePools = storagePools
+		r.bootDiskStoragePools = storagePools
 	}
 }
 

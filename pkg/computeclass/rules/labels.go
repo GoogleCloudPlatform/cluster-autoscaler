@@ -53,6 +53,6 @@ func (r *labelsRule) UserDefinedLabels() map[string]string {
 // WithLabelsRule returns RuleOption adding LabelsRule.
 func WithLabelsRule(labels map[string]string) RuleOption {
 	return func(r *rule) {
-		r.labelsRule.labels = labels
+		r.labels = labels
 	}
 }

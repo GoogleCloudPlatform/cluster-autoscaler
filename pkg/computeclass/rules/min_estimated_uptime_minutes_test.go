@@ -62,6 +62,6 @@ func TestWithMinEstimatedUptimeRule(t *testing.T) {
 	opt := WithMinEstimatedUptimeRule(&val)
 	opt(r)
 
-	assert.NotNil(t, r.minEstimatedUptimeRule.MinEstimatedSpotUptimeMinutes())
-	assert.Equal(t, 60, *r.minEstimatedUptimeRule.MinEstimatedSpotUptimeMinutes())
+	assert.NotNil(t, r.MinEstimatedSpotUptimeMinutes())
+	assert.Equal(t, 60, *r.MinEstimatedSpotUptimeMinutes())
 }

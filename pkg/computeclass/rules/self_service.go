@@ -51,6 +51,6 @@ func (r *selfServiceRule) SelfServiceMetadata() map[string]string {
 // WithSelfServiceRule returns RuleOption adding SelfServiceRule.
 func WithSelfServiceRule(selfServiceLabels map[string]string) RuleOption {
 	return func(r *rule) {
-		r.selfServiceRule.selfServiceMetadata = selfServiceLabels
+		r.selfServiceMetadata = selfServiceLabels
 	}
 }
