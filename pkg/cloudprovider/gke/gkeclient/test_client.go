@@ -37,21 +37,21 @@ func NewAutoscalingGkeClientMock(getClusterFunc func() (Cluster, error), createP
 
 func (c *autoscalingGkeClientMock) GetCluster() (Cluster, error) {
 	if c.getCluster == nil {
-		return Cluster{}, errors.New("Unexpected GetCluster call")
+		return Cluster{}, errors.New("unexpected GetCluster call")
 	}
 	return c.getCluster()
 }
 
 func (c *autoscalingGkeClientMock) CreateNodePool(name string, spec *NodePoolSpec) error {
 	if c.createPool == nil {
-		return errors.New("Unexpected CreateNodePool call")
+		return errors.New("unexpected CreateNodePool call")
 	}
 	return c.createPool(name, spec)
 }
 
 func (c *autoscalingGkeClientMock) DeleteNodePool(pool string) error {
 	if c.deletePool == nil {
-		return errors.New("Unexpected DeleteNodePool call")
+		return errors.New("unexpected DeleteNodePool call")
 	}
 	return c.deletePool(pool)
 }

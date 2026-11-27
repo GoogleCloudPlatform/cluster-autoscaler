@@ -203,10 +203,10 @@ func TestMTGKEClient(t *testing.T) {
 				mutex:                         sync.Mutex{},
 			}
 			for _, providerConfig := range tc.providerConfigsToAdd {
-				mtGKEClient.AddProviderConfig(providerConfig)
+				assert.NoError(t, mtGKEClient.AddProviderConfig(providerConfig))
 			}
 			for _, providerConfig := range tc.providerConfigsToDelete {
-				mtGKEClient.DeleteProviderConfig(providerConfig)
+				assert.NoError(t, mtGKEClient.DeleteProviderConfig(providerConfig))
 			}
 			err := mtGKEClient.CreateNodePool("test", tc.createNodepoolSpec)
 			if tc.expectCreateNodepoolError != (err != nil) {
