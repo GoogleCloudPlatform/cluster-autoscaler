@@ -81,7 +81,7 @@ func removeBalloonPod(snapshot clustersnapshot.ClusterSnapshot, nodeInfo *framew
 	nodeName := nodeInfo.Node().Name
 	for _, podInfo := range nodeInfo.Pods() {
 		if operationtracker.IsBalloonPod(podInfo.Pod) {
-			if err := snapshot.ForceRemovePod(podInfo.Pod.Namespace, podInfo.Pod.Name, nodeName); err != nil {
+			if err := snapshot.ForceRemovePod(podInfo.Namespace, podInfo.Name, nodeName); err != nil {
 				return nodeInfo, err
 			}
 			break

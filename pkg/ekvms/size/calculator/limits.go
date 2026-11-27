@@ -126,16 +126,16 @@ func (p *resizeLimitProvider) GetLimits(node *apiv1.Node) (limits, error) {
 	incrementStepMemory := limitConfig.IncrementStep.Memory().Value()
 
 	if err := validateValue(minVmMilliCpu, resizableConfig.MinSizeLimitMilliCPU(), resizableConfig.MinIncrementLimitMilliCPU()); err != nil {
-		return limits{}, fmt.Errorf("Min VmSize MilliCPUs has unsupported value: %v", err)
+		return limits{}, fmt.Errorf("min VmSize MilliCPUs has unsupported value: %v", err)
 	}
 	if err := validateValue(minVmMemory, resizableConfig.MinSizeLimit.Memory().Value(), resizableConfig.MinIncrementLimit.Memory().Value()); err != nil {
-		return limits{}, fmt.Errorf("Min VmSize KBytes has unsupported value: %v", err)
+		return limits{}, fmt.Errorf("min VmSize KBytes has unsupported value: %v", err)
 	}
 	if err := validateValue(incrementStepMilliCpu, resizableConfig.MinIncrementLimitMilliCPU(), resizableConfig.MinIncrementLimitMilliCPU()); err != nil {
-		return limits{}, fmt.Errorf("Increment Step MilliCPUs has unsupported value: %v", err)
+		return limits{}, fmt.Errorf("increment step MilliCPUs has unsupported value: %v", err)
 	}
 	if err := validateValue(incrementStepMemory, resizableConfig.MinIncrementLimit.Memory().Value(), resizableConfig.MinIncrementLimit.Memory().Value()); err != nil {
-		return limits{}, fmt.Errorf("Increment Step KBytes has unsupported value: %v", err)
+		return limits{}, fmt.Errorf("increment step KBytes has unsupported value: %v", err)
 	}
 
 	return limits{

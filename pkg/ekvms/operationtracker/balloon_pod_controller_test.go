@@ -966,11 +966,11 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_Immediate(t *testing.T) {
 			expectPatch: false,
 		},
 		{
-			desc:        "node not in controller cache returns NoActiveBalloonPodError",
+			desc:        "node not in controller cache returns ErrNoActiveBalloonPod",
 			targetNode:  node,
 			pod:         basePod,
 			seedCache:   false,
-			wantErr:     ek_errors.NoActiveBalloonPodError.Error(),
+			wantErr:     ek_errors.ErrNoActiveBalloonPod.Error(),
 			expectPatch: false,
 		},
 		{
@@ -983,35 +983,35 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_Immediate(t *testing.T) {
 			expectPatch: false,
 		},
 		{
-			desc:        "terminating balloon pod returns NoActiveBalloonPodError",
+			desc:        "terminating balloon pod returns ErrNoActiveBalloonPod",
 			targetNode:  node,
 			pod:         terminatingPod,
 			seedCache:   true,
-			wantErr:     ek_errors.NoActiveBalloonPodError.Error(),
+			wantErr:     ek_errors.ErrNoActiveBalloonPod.Error(),
 			expectPatch: false,
 		},
 		{
-			desc:        "failed balloon pod returns NoActiveBalloonPodError",
+			desc:        "failed balloon pod returns ErrNoActiveBalloonPod",
 			targetNode:  node,
 			pod:         failedPod,
 			seedCache:   true,
-			wantErr:     ek_errors.NoActiveBalloonPodError.Error(),
+			wantErr:     ek_errors.ErrNoActiveBalloonPod.Error(),
 			expectPatch: false,
 		},
 		{
-			desc:        "balloon pod stuck in ImagePullBackOff returns BalloonPodNotRunningError without patch",
+			desc:        "balloon pod stuck in ImagePullBackOff returns ErrBalloonPodNotRunning without patch",
 			targetNode:  node,
 			pod:         imagePullBackOffPod,
 			seedCache:   true,
-			wantErr:     ek_errors.BalloonPodNotRunningError.Error(),
+			wantErr:     ek_errors.ErrBalloonPodNotRunning.Error(),
 			expectPatch: false,
 		},
 		{
-			desc:        "balloon pod not reported by Kubelet yet returns BalloonPodNotRunningError without patch",
+			desc:        "balloon pod not reported by Kubelet yet returns ErrBalloonPodNotRunning without patch",
 			targetNode:  node,
 			pod:         notStartedPod,
 			seedCache:   true,
-			wantErr:     ek_errors.BalloonPodNotRunningError.Error(),
+			wantErr:     ek_errors.ErrBalloonPodNotRunning.Error(),
 			expectPatch: false,
 		},
 		{
@@ -1181,7 +1181,7 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_Events(t *testing.T) {
 				}
 				c.defaultOnUpdate(currentPod, updated)
 			},
-			wantErr: ek_errors.ResizeTimeoutError,
+			wantErr: ek_errors.ErrResizeTimeout,
 		},
 		{
 			desc:      "1.37 kubelet updates pod-level status with cgroup v2 rounded CPU and matching memory -> resize succeeds",
@@ -1257,7 +1257,7 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_Events(t *testing.T) {
 					v1.PodResizeInProgress, "")
 				c.defaultOnUpdate(currentPod, inProgress)
 			},
-			wantErr: ek_errors.ResizeTimeoutError,
+			wantErr: ek_errors.ErrResizeTimeout,
 		},
 		{
 			desc:      "kubelet sets PodResizePending/Deferred condition -> fails with rejection error",
@@ -1306,7 +1306,7 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_Events(t *testing.T) {
 			targetCpu: targetCpu,
 			targetMem: targetMem,
 			emitEvent: nil,
-			wantErr:   ek_errors.ResizeTimeoutError,
+			wantErr:   ek_errors.ErrResizeTimeout,
 		},
 	}
 
@@ -1374,7 +1374,7 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_ConcurrentCallsFail(t *tes
 		synctest.Wait()
 
 		secondErr := bPController.ResizeBalloonPodInPlace(node, targetCpu, targetMem)
-		assert.ErrorIs(t, secondErr, ek_errors.ConcurrentResizeError)
+		assert.ErrorIs(t, secondErr, ek_errors.ErrConcurrentResize)
 
 		updatedPod := buildPodWithAllocated(t, basePod, targetCpu, targetMem)
 		bPController.defaultOnUpdate(basePod.DeepCopy(), updatedPod)
@@ -1423,7 +1423,7 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_PreservesQoS(t *testing.T)
 			desc:      "guaranteed balloon pod is never patched",
 			pod:       guaranteedPod,
 			wantPatch: false,
-			wantErr:   ek_errors.IncompatibleQoSError.Error(),
+			wantErr:   ek_errors.ErrIncompatibleQoS.Error(),
 		},
 	}
 
@@ -1539,13 +1539,13 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_VerifiesFailedPatch(t *tes
 
 			assert.Equal(t, 1, gets, "a failed patch must be verified with exactly one read")
 			if tt.wantFallback {
-				assert.ErrorContains(t, err, ek_errors.ResizePatchError.Error(),
+				assert.ErrorContains(t, err, ek_errors.ErrResizePatch.Error(),
 					"caller must see a patch error so that it recreates the pod")
 				return
 			}
-			assert.ErrorContains(t, err, ek_errors.ResizeTimeoutError.Error(),
+			assert.ErrorContains(t, err, ek_errors.ErrResizeTimeout.Error(),
 				"controller must go on to wait for Kubelet instead of reporting a patch failure")
-			assert.NotContains(t, fmt.Sprint(err), ek_errors.ResizePatchError.Error(),
+			assert.NotContains(t, fmt.Sprint(err), ek_errors.ErrResizePatch.Error(),
 				"a patch that landed must never be reported as a patch failure")
 		})
 	}
@@ -1576,6 +1576,6 @@ func TestBalloonPodController_ResizeBalloonPodInPlace_SucceedingPatchIsNotVerifi
 
 	err := controller.ResizeBalloonPodInPlace(node, targetCpu, targetMem)
 
-	assert.ErrorContains(t, err, ek_errors.ResizeTimeoutError.Error())
+	assert.ErrorContains(t, err, ek_errors.ErrResizeTimeout.Error())
 	assert.Zero(t, gets, "a successful patch must not trigger a verification read")
 }

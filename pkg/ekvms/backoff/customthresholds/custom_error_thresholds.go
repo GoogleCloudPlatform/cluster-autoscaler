@@ -108,7 +108,7 @@ func parseCustomThresholdsPerErrorType(s string) (CustomThresholdsPerErrorType, 
 
 	err := json.Unmarshal([]byte(s), &ct)
 	if err != nil {
-		return ct, fmt.Errorf("Parsing CustomThresholdsPerErrorType from a JSON string failed: %v", err)
+		return ct, fmt.Errorf("parsing CustomThresholdsPerErrorType from a JSON string failed: %v", err)
 	}
 
 	if ct.Status != Enabled {

@@ -125,7 +125,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				IncrementStep: incrementStep,
 				SafetyBuffer:  safetyBuffer,
 			},
-			errorContains: "Min VmSize MilliCPUs has unsupported value",
+			errorContains: "min VmSize MilliCPUs has unsupported value",
 		},
 		{
 			name:          "Invalid config - MinVmSize below min (Memory)",
@@ -139,7 +139,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				IncrementStep: incrementStep,
 				SafetyBuffer:  safetyBuffer,
 			},
-			errorContains: "Min VmSize KBytes has unsupported value",
+			errorContains: "min VmSize KBytes has unsupported value",
 		},
 		{
 			name:          "Invalid config - IncrementStep below min (CPU)",
@@ -153,7 +153,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				},
 				SafetyBuffer: safetyBuffer,
 			},
-			errorContains: "Increment Step MilliCPUs has unsupported value",
+			errorContains: "increment step MilliCPUs has unsupported value",
 		},
 		{
 			name:          "Invalid config - IncrementStep below min (Memory)",
@@ -167,7 +167,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				},
 				SafetyBuffer: safetyBuffer,
 			},
-			errorContains: "Increment Step KBytes has unsupported value",
+			errorContains: "increment step KBytes has unsupported value",
 		},
 		{
 			name:          "Invalid config - MinVmSize not divisible (CPU)",
@@ -181,7 +181,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				IncrementStep: incrementStep,
 				SafetyBuffer:  safetyBuffer,
 			},
-			errorContains: "Min VmSize MilliCPUs has unsupported value",
+			errorContains: "min VmSize MilliCPUs has unsupported value",
 		},
 		{
 			name:          "Invalid config - MinVmSize not divisible (Memory)",
@@ -195,7 +195,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				IncrementStep: incrementStep,
 				SafetyBuffer:  safetyBuffer,
 			},
-			errorContains: "Min VmSize KBytes has unsupported value",
+			errorContains: "min VmSize KBytes has unsupported value",
 		},
 		{
 			name:          "Invalid config - IncrementStep not divisible (CPU)",
@@ -209,7 +209,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				},
 				SafetyBuffer: safetyBuffer,
 			},
-			errorContains: "Increment Step MilliCPUs has unsupported value",
+			errorContains: "increment step MilliCPUs has unsupported value",
 		},
 		{
 			name:          "Invalid config - IncrementStep not divisible (Memory)",
@@ -223,7 +223,7 @@ func TestGetLimits_Errors(t *testing.T) {
 				},
 				SafetyBuffer: safetyBuffer,
 			},
-			errorContains: "Increment Step KBytes has unsupported value",
+			errorContains: "increment step KBytes has unsupported value",
 		},
 	}
 

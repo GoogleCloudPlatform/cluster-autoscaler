@@ -215,7 +215,7 @@ func (c *balloonPodControllerImpl) ResizeBalloonPodInPlace(node *v1.Node, cpu, m
 	case err := <-ch:
 		return err
 	case <-ctx.Done():
-		return fmt.Errorf("%w on node %q", ek_errors.ResizeTimeoutError, pod.Spec.NodeName)
+		return fmt.Errorf("%w on node %q", ek_errors.ErrResizeTimeout, pod.Spec.NodeName)
 	}
 }
 
@@ -241,7 +241,7 @@ func (c *balloonPodControllerImpl) reservePodForResize(node *v1.Node, cpu, mem r
 
 	nodePods, exists := c.pods[node.Name]
 	if !exists || len(nodePods) == 0 {
-		return nil, nil, fmt.Errorf("%w for node %q", ek_errors.NoActiveBalloonPodError, node.Name)
+		return nil, nil, fmt.Errorf("%w for node %q", ek_errors.ErrNoActiveBalloonPod, node.Name)
 	}
 	if len(nodePods) > 1 {
 		return nil, nil, fmt.Errorf("multiple balloon pods (%d) found for node %q", len(nodePods), node.Name)
@@ -254,12 +254,12 @@ func (c *balloonPodControllerImpl) reservePodForResize(node *v1.Node, cpu, mem r
 	}
 
 	if podEntry.resizeWaiter != nil {
-		return nil, nil, fmt.Errorf("%w for balloon pod %q", ek_errors.ConcurrentResizeError, podEntry.pod.Name)
+		return nil, nil, fmt.Errorf("%w for balloon pod %q", ek_errors.ErrConcurrentResize, podEntry.pod.Name)
 	}
 
 	pod := podEntry.pod
 	if !controller.IsPodActive(pod) {
-		return nil, nil, fmt.Errorf("%w for node %q", ek_errors.NoActiveBalloonPodError, node.Name)
+		return nil, nil, fmt.Errorf("%w for node %q", ek_errors.ErrNoActiveBalloonPod, node.Name)
 	}
 
 	// Kubelet only actuates in-place resizes of started containers. Patching a balloon pod that is
@@ -268,18 +268,18 @@ func (c *balloonPodControllerImpl) reservePodForResize(node *v1.Node, cpu, mem r
 	if state := getBalloonPodState(pod); state != BalloonPodRunning {
 		klog.V(4).Infof("%sBalloon pod %q for node %q is in state %s, skipping in-place resize in favor of recreation",
 			balloonPodControllerLogPrefix, pod.Name, node.Name, state)
-		return nil, nil, fmt.Errorf("%w: balloon pod %q for node %q is in state %s", ek_errors.BalloonPodNotRunningError, pod.Name, node.Name, state)
+		return nil, nil, fmt.Errorf("%w: balloon pod %q for node %q is in state %s", ek_errors.ErrBalloonPodNotRunning, pod.Name, node.Name, state)
 	}
 
 	if isGuaranteedQoS(pod) {
 		klog.V(4).Infof("%sBalloon pod %q for node %q is in the Guaranteed QoS class, skipping in-place resize in favor of recreation",
 			balloonPodControllerLogPrefix, pod.Name, node.Name)
-		return nil, nil, fmt.Errorf("%w: balloon pod %q is in the Guaranteed QoS class", ek_errors.IncompatibleQoSError, pod.Name)
+		return nil, nil, fmt.Errorf("%w: balloon pod %q is in the Guaranteed QoS class", ek_errors.ErrIncompatibleQoS, pod.Name)
 	}
 
 	currentState := getResizeState(pod)
 	if currentState.shouldRecreate() {
-		return nil, nil, fmt.Errorf("%w as %s", ek_errors.ResizeRejectedError, currentState)
+		return nil, nil, fmt.Errorf("%w as %s", ek_errors.ErrResizeRejected, currentState)
 	}
 
 	if hasMatchingSpec(pod, cpu, mem) && hasMatchingAlloc(pod, cpu, mem) && currentState != resizeStateInProgress {
@@ -299,7 +299,7 @@ func (c *balloonPodControllerImpl) reservePodForResize(node *v1.Node, cpu, mem r
 func (c *balloonPodControllerImpl) patchPod(pod *v1.Pod, cpu, mem resource.Quantity) error {
 	containerSpec := getBalloonContainerSpec(pod)
 	if containerSpec == nil {
-		return fmt.Errorf("%w: balloon pod %q has no %q container", ek_errors.ResizePatchError, pod.Name, balloonContainerName)
+		return fmt.Errorf("%w: balloon pod %q has no %q container", ek_errors.ErrResizePatch, pod.Name, balloonContainerName)
 	}
 
 	klog.V(4).Infof("%sIn-place resizing balloon Pod %q (node: %q): new cpuRequests: %s, memoryRequests: %s",
@@ -327,7 +327,7 @@ func (c *balloonPodControllerImpl) patchPod(pod *v1.Pod, cpu, mem resource.Quant
 
 	patchData, err := json.Marshal(patchPod)
 	if err != nil {
-		return fmt.Errorf("failed to marshal patch data: %w: %w", ek_errors.ResizePatchError, err)
+		return fmt.Errorf("failed to marshal patch data: %w: %w", ek_errors.ErrResizePatch, err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), ipprPatchTimeout)
@@ -335,7 +335,7 @@ func (c *balloonPodControllerImpl) patchPod(pod *v1.Pod, cpu, mem resource.Quant
 
 	_, err = c.clientSet.CoreV1().Pods(pod.Namespace).Patch(ctx, pod.Name, types.StrategicMergePatchType, patchData, metav1.PatchOptions{}, "resize")
 	if err != nil {
-		return fmt.Errorf("failed to in-place patch balloon pod %q: %w: %w", pod.Name, ek_errors.ResizePatchError, err)
+		return fmt.Errorf("failed to in-place patch balloon pod %q: %w: %w", pod.Name, ek_errors.ErrResizePatch, err)
 	}
 	return nil
 }
@@ -466,7 +466,7 @@ func (c *balloonPodControllerImpl) defaultOnAdd(obj interface{}) {
 	if podEntry.resizeWaiter != nil {
 		resizeState := getResizeState(pod)
 		if resizeState.shouldRecreate() {
-			podEntry.resizeWaiter.ch <- fmt.Errorf("%w as %s", ek_errors.ResizeRejectedError, resizeState)
+			podEntry.resizeWaiter.ch <- fmt.Errorf("%w as %s", ek_errors.ErrResizeRejected, resizeState)
 			podEntry.resizeWaiter = nil
 		} else if hasMatchingSpec(pod, podEntry.resizeWaiter.targetCpu, podEntry.resizeWaiter.targetMem) &&
 			hasMatchingAlloc(pod, podEntry.resizeWaiter.targetCpu, podEntry.resizeWaiter.targetMem) &&

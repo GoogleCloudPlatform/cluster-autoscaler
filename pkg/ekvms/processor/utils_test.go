@@ -201,7 +201,7 @@ func TestAdjustBalloonPodSize(t *testing.T) {
 				expectedPodSpecs = append(expectedPodSpecs, pod.Spec)
 			}
 			for _, podInfo := range nodeInfos[0].Pods() {
-				assert.Contains(t, expectedPodSpecs, podInfo.Pod.Spec)
+				assert.Contains(t, expectedPodSpecs, podInfo.Spec)
 			}
 		})
 	}

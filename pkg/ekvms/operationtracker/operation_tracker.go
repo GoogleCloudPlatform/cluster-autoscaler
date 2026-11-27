@@ -1032,19 +1032,19 @@ func (o *operationTracker) IsNodeResizingOrPending(nodeName string) bool {
 // because a patch failure wraps both its sentinel and the underlying cause.
 func getIpprFallbackReason(err error) string {
 	switch {
-	case errors.Is(err, ek_errors.IncompatibleQoSError):
+	case errors.Is(err, ek_errors.ErrIncompatibleQoS):
 		return string(metrics.IpprFallbackReasonIncompatibleQoS)
-	case errors.Is(err, ek_errors.ConcurrentResizeError):
+	case errors.Is(err, ek_errors.ErrConcurrentResize):
 		return string(metrics.IpprFallbackReasonConcurrentResize)
-	case errors.Is(err, ek_errors.ResizeTimeoutError):
+	case errors.Is(err, ek_errors.ErrResizeTimeout):
 		return string(metrics.IpprFallbackReasonTimeout)
-	case errors.Is(err, ek_errors.ResizeRejectedError):
+	case errors.Is(err, ek_errors.ErrResizeRejected):
 		return string(metrics.IpprFallbackReasonRejected)
-	case errors.Is(err, ek_errors.ResizePatchError):
+	case errors.Is(err, ek_errors.ErrResizePatch):
 		return string(metrics.IpprFallbackReasonPatchError)
-	case errors.Is(err, ek_errors.NoActiveBalloonPodError):
+	case errors.Is(err, ek_errors.ErrNoActiveBalloonPod):
 		return string(metrics.IpprFallbackReasonNoActivePod)
-	case errors.Is(err, ek_errors.BalloonPodNotRunningError):
+	case errors.Is(err, ek_errors.ErrBalloonPodNotRunning):
 		return string(metrics.IpprFallbackReasonPodNotRunning)
 	default:
 		return string(metrics.IpprFallbackReasonOther)

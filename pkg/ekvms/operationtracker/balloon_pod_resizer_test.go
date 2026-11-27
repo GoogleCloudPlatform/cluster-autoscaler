@@ -165,22 +165,22 @@ func TestResizeBalloonPodInPlace(t *testing.T) {
 			wantErr: errConflict,
 		},
 		{
-			desc: "controller returns NoActiveBalloonPodError",
+			desc: "controller returns ErrNoActiveBalloonPod",
 			node: baseNode,
 			setupMock: func(t *testing.T, m *mockBalloonPodController) {
 				m.On("ResizeBalloonPodInPlace", baseNode, desiredCpu, desiredMem).
-					Return(ek_errors.NoActiveBalloonPodError)
+					Return(ek_errors.ErrNoActiveBalloonPod)
 			},
-			wantErr: ek_errors.NoActiveBalloonPodError,
+			wantErr: ek_errors.ErrNoActiveBalloonPod,
 		},
 		{
-			desc: "controller returns IncompatibleQoSError",
+			desc: "controller returns ErrIncompatibleQoS",
 			node: baseNode,
 			setupMock: func(t *testing.T, m *mockBalloonPodController) {
 				m.On("ResizeBalloonPodInPlace", baseNode, desiredCpu, desiredMem).
-					Return(ek_errors.IncompatibleQoSError)
+					Return(ek_errors.ErrIncompatibleQoS)
 			},
-			wantErr: ek_errors.IncompatibleQoSError,
+			wantErr: ek_errors.ErrIncompatibleQoS,
 		},
 	}
 

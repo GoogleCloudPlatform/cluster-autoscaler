@@ -28,7 +28,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
-	apiv1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -116,10 +115,10 @@ func TestOnUpdateNode(t *testing.T) {
 
 			// Adding ToBeDeletedTaint removes node from ot.nodes cache.
 			toBeDeletedNode := newNode.DeepCopy()
-			toBeDeletedNode.Spec.Taints = append(toBeDeletedNode.Spec.Taints, apiv1.Taint{
+			toBeDeletedNode.Spec.Taints = append(toBeDeletedNode.Spec.Taints, v1.Taint{
 				Key:    ca_taints.ToBeDeletedTaint,
 				Value:  fmt.Sprint(time.Now().Unix()),
-				Effect: apiv1.TaintEffectNoSchedule,
+				Effect: v1.TaintEffectNoSchedule,
 			})
 			ot.onUpdateNode(newNode, toBeDeletedNode)
 			assert.Equal(t, 0, nodeStateManager.nodesCount(family))
@@ -1489,21 +1488,21 @@ func TestBalloonPodIpprMetrics_Upsize(t *testing.T) {
 		{
 			desc:          "timeout fallback records reason timeout",
 			ipprEnabled:   true,
-			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ResizeTimeoutError), nil),
+			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrResizeTimeout), nil),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonTimeout),
 			wantDurations: ipprFallbackDurations(direction),
 		},
 		{
 			desc:          "incompatible QoS fallback records reason incompatible_qos",
 			ipprEnabled:   true,
-			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.IncompatibleQoSError), nil),
+			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrIncompatibleQoS), nil),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonIncompatibleQoS),
 			wantDurations: ipprFallbackDurations(direction),
 		},
 		{
 			desc:          "concurrent resize fallback records reason concurrent_resize",
 			ipprEnabled:   true,
-			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ConcurrentResizeError), nil),
+			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrConcurrentResize), nil),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonConcurrentResize),
 			wantDurations: ipprFallbackDurations(direction),
 		},
@@ -1517,7 +1516,7 @@ func TestBalloonPodIpprMetrics_Upsize(t *testing.T) {
 		{
 			desc:          "fallback recreation failure still records fallback event",
 			ipprEnabled:   true,
-			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ResizeTimeoutError), errors.New("recreation failed")),
+			setupResizer:  upsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrResizeTimeout), errors.New("recreation failed")),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonTimeout),
 			wantDurations: ipprFallbackDurations(direction),
 			wantErr:       "recreation failed",
@@ -1618,35 +1617,35 @@ func TestBalloonPodIpprMetrics_Downsize(t *testing.T) {
 		{
 			desc:          "rejected fallback records reason rejected",
 			ipprEnabled:   true,
-			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ResizeRejectedError), nil),
+			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrResizeRejected), nil),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonRejected),
 			wantDurations: ipprFallbackDurations(direction),
 		},
 		{
 			desc:          "patch error fallback records reason patch_error",
 			ipprEnabled:   true,
-			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ResizePatchError), nil),
+			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrResizePatch), nil),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonPatchError),
 			wantDurations: ipprFallbackDurations(direction),
 		},
 		{
 			desc:          "no active pod fallback records reason no_active_pod",
 			ipprEnabled:   true,
-			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.NoActiveBalloonPodError), nil),
+			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrNoActiveBalloonPod), nil),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonNoActivePod),
 			wantDurations: ipprFallbackDurations(direction),
 		},
 		{
 			desc:          "not running pod fallback records reason pod_not_running",
 			ipprEnabled:   true,
-			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.BalloonPodNotRunningError), nil),
+			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrBalloonPodNotRunning), nil),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonPodNotRunning),
 			wantDurations: ipprFallbackDurations(direction),
 		},
 		{
 			desc:          "fallback recreation failure still records fallback event",
 			ipprEnabled:   true,
-			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ResizeTimeoutError), errors.New("recreation failed")),
+			setupResizer:  downsizeFallbackResizer(fmt.Errorf("wrapped: %w", ek_errors.ErrResizeTimeout), errors.New("recreation failed")),
 			wantEvents:    ipprFallbackEvents(direction, metrics.IpprFallbackReasonTimeout),
 			wantDurations: ipprFallbackDurations(direction),
 			wantErr:       "recreation failed",
@@ -1947,16 +1946,16 @@ func TestFix(t *testing.T) {
 			bPod2 := mustGenerateRunningBalloonPod(t, node, (nodeMilliCpu-vmCurrentSize.MilliCpus)*3/4, (nodeMem-vmCurrentSize.KBytes*size.KiB)*3/4)
 			bPodWithIncorrectSize := mustGenerateRunningBalloonPod(t, node, vmCurrentSize.MilliCpus, vmCurrentSize.KBytes*size.KiB)
 			bPodWithStalePodStatus := bPod1.DeepCopy()
-			bPodWithStalePodStatus.Status.ContainerStatuses = []apiv1.ContainerStatus{{
+			bPodWithStalePodStatus.Status.ContainerStatuses = []v1.ContainerStatus{{
 				Name:               balloonContainerName,
-				State:              apiv1.ContainerState{Running: &apiv1.ContainerStateRunning{}},
+				State:              v1.ContainerState{Running: &v1.ContainerStateRunning{}},
 				AllocatedResources: bPod1.Spec.Containers[0].Resources.Requests.DeepCopy(),
 			}}
 			bPodWithStalePodStatus.Status.AllocatedResources = bPod1.Spec.Containers[0].Resources.Requests.DeepCopy()
-			bPodWithStalePodStatus.Status.Resources = &apiv1.ResourceRequirements{
-				Requests: apiv1.ResourceList{
-					apiv1.ResourceCPU:    bPod1.Spec.Containers[0].Resources.Requests[apiv1.ResourceCPU],
-					apiv1.ResourceMemory: *resource.NewQuantity(nodeMem, resource.DecimalSI),
+			bPodWithStalePodStatus.Status.Resources = &v1.ResourceRequirements{
+				Requests: v1.ResourceList{
+					v1.ResourceCPU:    bPod1.Spec.Containers[0].Resources.Requests[v1.ResourceCPU],
+					v1.ResourceMemory: *resource.NewQuantity(nodeMem, resource.DecimalSI),
 				},
 			}
 
@@ -1967,7 +1966,7 @@ func TestFix(t *testing.T) {
 				false,
 			)
 			assert.NoError(t, err)
-			bPodFailing.Status.Phase = apiv1.PodFailed
+			bPodFailing.Status.Phase = v1.PodFailed
 
 			testCases := []struct {
 				desc                               string
@@ -2743,7 +2742,7 @@ func nodeWithoutTaint(t *testing.T, node *v1.Node, taint *v1.Taint) *v1.Node {
 func mustGenerateRunningBalloonPod(t *testing.T, node *v1.Node, cpu, mem int64) *v1.Pod {
 	bPod, err := GenerateBalloonPod(node, *resource.NewMilliQuantity(cpu, resource.DecimalSI), *resource.NewQuantity(mem, resource.DecimalSI), false)
 	assert.NoError(t, err)
-	bPod.Status.Phase = apiv1.PodRunning
+	bPod.Status.Phase = v1.PodRunning
 	return bPod
 }
 
@@ -2837,7 +2836,6 @@ func (m *mockBalloonPodResizer) getPodForNode(node *v1.Node) *v1.Pod {
 
 type mockBalloonPodController struct {
 	mock.Mock
-	balloonPodController
 }
 
 func (m *mockBalloonPodController) Init() error {

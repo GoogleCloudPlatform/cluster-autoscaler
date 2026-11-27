@@ -19,12 +19,11 @@ import (
 	"regexp"
 
 	apiv1 "k8s.io/api/core/v1"
-	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
 )
 
-func BuildTestLookaheadPod(workloadID string, milliCpu, memBytes int64, machineFamily string, options ...func(*apiv1.Pod)) *v1.Pod {
+func BuildTestLookaheadPod(workloadID string, milliCpu, memBytes int64, machineFamily string, options ...func(*apiv1.Pod)) *apiv1.Pod {
 	pod := GenerateLookaheadPods(1, *resource.NewMilliQuantity(milliCpu, resource.DecimalSI), *resource.NewQuantity(memBytes, resource.BinarySI), workloadID, machineFamily)[0]
 
 	for _, o := range options {

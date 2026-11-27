@@ -1964,7 +1964,7 @@ func TestPreprocessInjectsDefaultBalloonPods(t *testing.T) {
 		if tc.wantBalloonPodCount == 1 {
 			assert.True(t, operationtracker.IsBalloonPod(nodeInfo.Pods()[0].Pod))
 			if tc.wantBalloonPod != nil {
-				assert.Equal(t, tc.wantBalloonPod.Spec.Resources, nodeInfo.Pods()[0].Pod.Spec.Resources)
+				assert.Equal(t, tc.wantBalloonPod.Spec.Resources, nodeInfo.Pods()[0].Spec.Resources)
 			}
 		}
 	}
@@ -2145,7 +2145,7 @@ func TestTryScheduleCCCPods(t *testing.T) {
 
 				found := false
 				for _, podInfo := range nodeInfo.Pods() {
-					if podInfo.Pod.Name == podName {
+					if podInfo.Name == podName {
 						found = true
 						break
 					}
@@ -2295,7 +2295,7 @@ func TestTrySchedulePodsOnSpecifiedNodes(t *testing.T) {
 
 				found := false
 				for _, podInfo := range nodeInfo.Pods() {
-					if podInfo.Pod.Name == podName {
+					if podInfo.Name == podName {
 						found = true
 						break
 					}

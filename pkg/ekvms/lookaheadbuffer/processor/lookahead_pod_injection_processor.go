@@ -324,8 +324,7 @@ func getSampleDefaultBiggestNode(calc calculator.Calculator, machineFamily strin
 	}
 	node := &apiv1.Node{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:     sampleNodeName,
-			SelfLink: fmt.Sprintf("/api/v1/nodes/%s", sampleNodeName),
+			Name: sampleNodeName,
 			Labels: map[string]string{
 				apiv1.LabelInstanceTypeStable: biggestMachineTypeForMachineFamily[machineFamily],
 				gkelabels.MachineFamilyLabel:  machineFamily,

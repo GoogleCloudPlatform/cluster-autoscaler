@@ -275,7 +275,7 @@ func TestBinarySearchFirstTrue(t *testing.T) {
 			name:          "returns correct value without overflowing",
 			low:           math.MaxInt64,
 			high:          math.MaxInt64,
-			f:             func(val int64) bool { return val >= math.MaxInt64 },
+			f:             func(val int64) bool { return val == math.MaxInt64 },
 			expectedVal:   math.MaxInt64,
 			expectedFound: true,
 		},
@@ -470,14 +470,6 @@ func TestMakeSizeValid(t *testing.T) {
 			}
 		})
 	}
-}
-
-type mockClusterVersionProvider struct {
-	mock.Mock
-}
-
-func (m *mockClusterVersionProvider) GetClusterVersion() string {
-	return "1.30.3-gke.1225000"
 }
 
 func TestMinAllocatable(t *testing.T) {
