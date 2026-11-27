@@ -48,18 +48,18 @@ func NewResizeRequestClientFake(resizeRequests map[string][]ResizeRequestStatus,
 
 func (f *resizeRequestClientFake) ResizeRequests(_ context.Context, migRef gce.GceRef) ([]ResizeRequestStatus, error) {
 	if f.rrs[migRef.Name] == nil {
-		return nil, fmt.Errorf("Couldn't retrieve Resize Requests, mig %s not found.", migRef)
+		return nil, fmt.Errorf("couldn't retrieve Resize Requests, mig %s not found", migRef)
 	}
 	return slices.Collect(maps.Values(f.rrs[migRef.Name])), nil
 }
 
 func (f *resizeRequestClientFake) ResizeRequest(_ context.Context, migRef gce.GceRef, resizeRequestName string) (ResizeRequestStatus, error) {
 	if f.rrs[migRef.Name] == nil {
-		return ResizeRequestStatus{}, fmt.Errorf("Couldn't retrieve Resize Request %q, mig %s not found.", resizeRequestName, migRef)
+		return ResizeRequestStatus{}, fmt.Errorf("couldn't retrieve Resize Request %q, mig %s not found", resizeRequestName, migRef)
 	}
 	rr, found := f.rrs[migRef.Name][resizeRequestName]
 	if !found {
-		return ResizeRequestStatus{}, fmt.Errorf("Resize Request %q in mig %s not found.", resizeRequestName, migRef)
+		return ResizeRequestStatus{}, fmt.Errorf("resize request %q in mig %s not found", resizeRequestName, migRef)
 	}
 	return rr, nil
 }
@@ -75,7 +75,7 @@ func (f *resizeRequestClientFake) CreateResizeRequest(_ context.Context, migRef 
 	}
 	_, found := f.rrs[migRef.Name][createRequest.Name]
 	if found {
-		return fmt.Errorf("Resize Request %q in mig %s already exists", createRequest.Name, migRef)
+		return fmt.Errorf("resize request %q in mig %s already exists", createRequest.Name, migRef)
 	}
 	f.rrs[migRef.Name][createRequest.Name] = ResizeRequestStatus{
 		ID:                   uint64(12717127),

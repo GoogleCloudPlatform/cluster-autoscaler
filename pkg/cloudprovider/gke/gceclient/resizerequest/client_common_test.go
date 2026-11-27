@@ -62,7 +62,7 @@ func newInProcessHTTPClient(handler http.Handler) *http.Client {
 	return &http.Client{
 		Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.Body != nil {
-				defer req.Body.Close()
+				defer func() { _ = req.Body.Close() }()
 			}
 			if err := req.Context().Err(); err != nil {
 				return nil, err

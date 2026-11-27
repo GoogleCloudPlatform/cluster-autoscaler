@@ -37,7 +37,7 @@ func NewBulkMigClientFake(bulkMigs []Status) GceMigClient {
 func (f *bulkMigClientFake) BulkMigStatus(migRef gce.GceRef) (Status, error) {
 	bmig, found := f.bulkMigs[migRef.Name]
 	if !found {
-		return Status{}, fmt.Errorf("Couldn't retrieve BulkMigStatus, mig %s not found.", migRef)
+		return Status{}, fmt.Errorf("couldn't retrieve BulkMigStatus, mig %s not found", migRef)
 	}
 	return bmig, nil
 }
@@ -45,7 +45,7 @@ func (f *bulkMigClientFake) BulkMigStatus(migRef gce.GceRef) (Status, error) {
 func (f *bulkMigClientFake) SetZeroTargetSize(migRef gce.GceRef) error {
 	bmig, found := f.bulkMigs[migRef.Name]
 	if !found {
-		return fmt.Errorf("Couldn't retrieve BulkMigStatus, mig %s not found.", migRef)
+		return fmt.Errorf("couldn't retrieve BulkMigStatus, mig %s not found", migRef)
 	}
 	bmig.TargetSize = 0
 	bmig.InProgress = false

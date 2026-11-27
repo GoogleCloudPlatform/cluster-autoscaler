@@ -19,6 +19,7 @@ import (
 	"net/http"
 
 	gce_api_beta "google.golang.org/api/compute/v0.beta"
+	"google.golang.org/api/option"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 )
 
@@ -31,7 +32,7 @@ var _ ResizeRequestClient = (*resizeRequestClientBeta)(nil)
 // NewResizeRequestClientBeta creates a new client to communicate with
 // MIG Resize Request API. If gceEndpoint is not empty the base path is overridden.
 func NewResizeRequestClientBeta(client *http.Client, projectID, userAgent, gceEndpoint string, resizeRequestMode ResizeRequestMode) (*resizeRequestClientBeta, error) {
-	gceBetaService, err := gce_api_beta.New(client)
+	gceBetaService, err := gce_api_beta.NewService(context.Background(), option.WithHTTPClient(client))
 	if err != nil {
 		return nil, err
 	}

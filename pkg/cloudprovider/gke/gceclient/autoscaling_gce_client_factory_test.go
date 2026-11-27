@@ -70,7 +70,8 @@ func TestCreateClientAddsRoundTripper(t *testing.T) {
 				receivedHeader = r.Header.Get(expectedHeader)
 				mu.Unlock()
 				w.WriteHeader(http.StatusOK)
-				w.Write([]byte(`{}`))
+				_, err := w.Write([]byte(`{}`))
+				assert.NoError(t, err)
 			}))
 			defer server.Close()
 

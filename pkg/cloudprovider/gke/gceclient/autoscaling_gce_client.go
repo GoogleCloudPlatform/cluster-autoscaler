@@ -191,9 +191,9 @@ type AutoscalingInternalGceClient interface {
 	// FetchNetwork fetches the GCE network resource from the network name and network's project.
 	// Note: The network's project will NOT be the same as the cluster's project in a shared VPC topology.
 	FetchNetwork(projectId, name string) (*gce_api.Network, error)
-	// FetchStandardZones fetches a list standard zones avaliable for the project in a given region.
+	// FetchStandardZones fetches a list standard zones available for the project in a given region.
 	FetchStandardZones(region string) ([]string, error)
-	// FetchAIZones fetches a list AI zones avaliable for the project in a given region.
+	// FetchAIZones fetches a list AI zones available for the project in a given region.
 	FetchAIZones(region string) ([]string, error)
 	// GetHttpTimeout exposes internal HTTP client timeout
 	GetHttpTimeout() time.Duration
@@ -1036,9 +1036,7 @@ func (i *identityListBuilder) loadPage(page *gce_api_beta.InstanceGroupManagersL
 	if i.infos == nil {
 		i.infos = make([]*gce_api_beta.ManagedInstance, 0, len(page.ManagedInstances))
 	}
-	for _, gceInstance := range page.ManagedInstances {
-		i.infos = append(i.infos, gceInstance)
-	}
+	i.infos = append(i.infos, page.ManagedInstances...)
 	return nil
 }
 

@@ -444,7 +444,7 @@ func (m *multitenancyGCEClient) FetchNetwork(projectId, name string) (*gce_api.N
 func (m *multitenancyGCEClient) gceService(projectID string) (AutoscalingInternalGceClient, error) {
 	gceService, exists := m.gceClients[projectID]
 	if !exists {
-		return nil, fmt.Errorf("Unable to find GCE client for projectID: %s", projectID)
+		return nil, fmt.Errorf("unable to find GCE client for projectID: %s", projectID)
 	}
 	return gceService, nil
 }
@@ -458,12 +458,12 @@ func (m *multitenancyGCEClient) reservationGceService(projectID string) (Autosca
 			klog.Infof("Lazily creating GCE client for reservation operations in project %s", projectID)
 			service, err := m.createClientFunc(projectID, nil)
 			if err != nil {
-				return nil, fmt.Errorf("Unable to lazily create GCE client for reservation projectID %s: %v", projectID, err)
+				return nil, fmt.Errorf("unable to lazily create GCE client for reservation projectID %s: %v", projectID, err)
 			}
 			m.gceClients[projectID] = service
 			return service, nil
 		}
-		return nil, fmt.Errorf("Unable to find GCE client for projectID: %s", projectID)
+		return nil, fmt.Errorf("unable to find GCE client for projectID: %s", projectID)
 	}
 	return gceService, nil
 }
@@ -473,7 +473,7 @@ func (m *multitenancyGCEClient) reservationGceService(projectID string) (Autosca
 func (m *multitenancyGCEClient) clusterProjectGCEService() (AutoscalingInternalGceClient, error) {
 	gceService, exists := m.gceClients[m.clusterProjectID]
 	if !exists {
-		return nil, fmt.Errorf("Unable to find GCE client for m.clusterProjectID: %s", m.clusterProjectID)
+		return nil, fmt.Errorf("unable to find GCE client for m.clusterProjectID: %s", m.clusterProjectID)
 	}
 	return gceService, nil
 }

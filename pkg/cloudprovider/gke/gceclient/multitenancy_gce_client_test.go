@@ -129,7 +129,9 @@ func TestAddProviderConfig(t *testing.T) {
 				}
 				b, _ := json.Marshal(operation)
 				res.WriteHeader(http.StatusOK)
-				res.Write(b)
+				if _, err := res.Write(b); err != nil {
+					t.Errorf("failed to write response: %v", err)
+				}
 			}))
 			defer server.Close()
 			mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -261,7 +263,9 @@ func TestDeleteProviderConfig(t *testing.T) {
 				}
 				b, _ := json.Marshal(operation)
 				res.WriteHeader(http.StatusOK)
-				res.Write(b)
+				if _, err := res.Write(b); err != nil {
+					t.Errorf("failed to write response: %v", err)
+				}
 			}))
 			defer server.Close()
 			mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -308,7 +312,9 @@ func TestMTCreateInstances(t *testing.T) {
 		}
 		b, _ := json.Marshal(operation)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -332,7 +338,9 @@ func TestMTResumeInstances(t *testing.T) {
 		}
 		b, _ := json.Marshal(operation)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -354,7 +362,9 @@ func TestMTPollUntilActionStops(t *testing.T) {
 		lmiResponse := gce_api.InstanceGroupManagersListManagedInstancesResponse{}
 		b, _ := json.Marshal(lmiResponse)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -384,7 +394,9 @@ func TestMTSuspendInstances(t *testing.T) {
 		}
 		b, _ := json.Marshal(operation)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -406,7 +418,9 @@ func TestMTFetchManagedInstances(t *testing.T) {
 		lmiResponse := gce_api.InstanceGroupManagersListManagedInstancesResponse{}
 		b, _ := json.Marshal(lmiResponse)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -431,7 +445,9 @@ func TestMTDeleteInstances(t *testing.T) {
 		}
 		b, _ := json.Marshal(operation)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -462,7 +478,9 @@ func TestMTFetchAcceleratorTypes(t *testing.T) {
 			t.Log(err)
 		}
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClientWithClusterProject(t, "bad-project", server.URL)
@@ -507,7 +525,9 @@ func TestMTFetchAllInstances(t *testing.T) {
 		}
 		b, _ := json.Marshal(instances)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -541,7 +561,9 @@ func TestMTFetchAllMigs(t *testing.T) {
 		}
 		b, _ := json.Marshal(instances)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -572,7 +594,9 @@ func TestMTFetchAvailableCpuPlatforms(t *testing.T) {
 			t.Log(err)
 		}
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClientWithClusterProject(t, "bad-project", server.URL)
@@ -609,7 +633,9 @@ func TestMTFetchAvailableDiskTypes(t *testing.T) {
 		}
 		b, _ := json.Marshal(diskTypes)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClientWithClusterProject(t, "bad-project", server.URL)
@@ -640,7 +666,9 @@ func TestMTFetchListManagedInstancesResults(t *testing.T) {
 		}
 		b, _ := json.Marshal(igm)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -668,7 +696,9 @@ func TestMTFetchMachineType(t *testing.T) {
 		}
 		b, _ := json.Marshal(machineType)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClientWithClusterProject(t, "bad-project", server.URL)
@@ -702,7 +732,9 @@ func TestMTFetchMachineTypes(t *testing.T) {
 		}
 		b, _ := json.Marshal(machineTypes)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClientWithClusterProject(t, "bad-project", server.URL)
@@ -736,7 +768,9 @@ func TestMTFetchMigBasename(t *testing.T) {
 		}
 		b, _ := json.Marshal(igm)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -768,7 +802,9 @@ func TestMTFetchMigInstances(t *testing.T) {
 		}
 		b, _ := json.Marshal(data)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -792,7 +828,9 @@ func TestMTFetchMigTargetSize(t *testing.T) {
 		}
 		b, _ := json.Marshal(igm)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -820,7 +858,9 @@ func TestMTFetchMigTemplate(t *testing.T) {
 		}
 		b, _ := json.Marshal(igm)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -1118,7 +1158,9 @@ func TestMTFetchMigsWithName(t *testing.T) {
 		}
 		b, _ := json.Marshal(igl)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	mtGCEClient := createDefaultMTGCEClient(t, server.URL)
@@ -1186,7 +1228,7 @@ func (ts *testTenantTokenSource) Token() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var tr struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
@@ -1216,7 +1258,8 @@ func TestAddProviderConfigUpdate(t *testing.T) {
 		}
 		b, _ := json.Marshal(operation)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		_, err := res.Write(b)
+		assert.NoError(t, err)
 	}))
 	defer server.Close()
 
@@ -1285,7 +1328,9 @@ func TestMTPerTenantAuth(t *testing.T) {
 			t.Errorf("expected POST request, got %s", req.Method)
 		}
 		res.WriteHeader(http.StatusOK)
-		fmt.Fprintf(res, `{"access_token": "%s", "expires_in": 3600, "token_type": "Bearer"}`, tenantToken)
+		if _, err := fmt.Fprintf(res, `{"access_token": "%s", "expires_in": 3600, "token_type": "Bearer"}`, tenantToken); err != nil {
+			t.Errorf("failed to write token response: %v", err)
+		}
 	}))
 	defer tokenServer.Close()
 
@@ -1304,7 +1349,9 @@ func TestMTPerTenantAuth(t *testing.T) {
 		}
 		b, _ := json.Marshal(operation)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer gceServer.Close()
 
@@ -1353,7 +1400,9 @@ func TestMTPerTenantAuthFallback(t *testing.T) {
 		}
 		b, _ := json.Marshal(operation)
 		res.WriteHeader(http.StatusOK)
-		res.Write(b)
+		if _, err := res.Write(b); err != nil {
+			t.Errorf("failed to write response: %v", err)
+		}
 	}))
 	defer gceServer.Close()
 
@@ -1398,7 +1447,8 @@ func TestMultitenancyGceClient_CreateInstancesWithRecommendation(t *testing.T) {
 			}
 			b, _ := json.Marshal(operation)
 			res.WriteHeader(http.StatusOK)
-			res.Write(b)
+			_, err := res.Write(b)
+			assert.NoError(t, err)
 			return
 		}
 		if req.URL.Path == "/projects/tenant-project/zones/us-central1-a/operations/op123/wait" {
@@ -1408,7 +1458,8 @@ func TestMultitenancyGceClient_CreateInstancesWithRecommendation(t *testing.T) {
 			}
 			b, _ := json.Marshal(operation)
 			res.WriteHeader(http.StatusOK)
-			res.Write(b)
+			_, err := res.Write(b)
+			assert.NoError(t, err)
 			return
 		}
 		res.WriteHeader(http.StatusNotFound)

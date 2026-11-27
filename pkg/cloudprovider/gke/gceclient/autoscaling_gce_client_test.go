@@ -151,10 +151,10 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 		{
 			name: "DisabledFlag",
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    true,
-				capacityCheckWaitTimeSeconds: &ccwt,
-				scaleUpTime:                  &now,
+				queuedProvisioning:    false,
+				flexStart:             true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           &now,
 			},
 			wantIgnoreStockouts:             false,
 			wantCapacityCheckTimeoutExpired: true,
@@ -163,10 +163,10 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 			name:         "FlexStartNonQueued_false",
 			enabledFlags: []string{experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag},
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    false,
-				capacityCheckWaitTimeSeconds: &ccwt,
-				scaleUpTime:                  &now,
+				queuedProvisioning:    false,
+				flexStart:             false,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           &now,
 			},
 			wantIgnoreStockouts:             false,
 			wantCapacityCheckTimeoutExpired: true,
@@ -175,10 +175,10 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 			name:         "CapacityCheckWaitTimeSeconds_error",
 			enabledFlags: []string{experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag},
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    true,
-				capacityCheckWaitTimeSeconds: nil,
-				scaleUpTime:                  &now,
+				queuedProvisioning:    false,
+				flexStart:             true,
+				capacityCheckWaitTime: nil,
+				scaleUpTime:           &now,
 			},
 			wantIgnoreStockouts:             true,
 			wantCapacityCheckTimeoutExpired: true,
@@ -187,10 +187,10 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 			name:         "ScaleUpTime_error",
 			enabledFlags: []string{experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag},
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    true,
-				capacityCheckWaitTimeSeconds: &ccwt,
-				scaleUpTime:                  nil,
+				queuedProvisioning:    false,
+				flexStart:             true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           nil,
 			},
 			wantIgnoreStockouts:             true,
 			wantCapacityCheckTimeoutExpired: true,
@@ -199,10 +199,10 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 			name:         "nowAfterScaleUpTimePlusCCWT",
 			enabledFlags: []string{experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag},
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    true,
-				capacityCheckWaitTimeSeconds: &ccwt,
-				scaleUpTime:                  ptr.To(now.Add(-ccwt).Add(-time.Minute)),
+				queuedProvisioning:    false,
+				flexStart:             true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           ptr.To(now.Add(-ccwt).Add(-time.Minute)),
 			},
 			wantIgnoreStockouts:             true,
 			wantCapacityCheckTimeoutExpired: true,
@@ -211,10 +211,10 @@ func TestIgnoreInstanceCreationStockoutErrors(t *testing.T) {
 			name:         "nowBeforeScaleUpTimePlusCCWT",
 			enabledFlags: []string{experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag},
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    true,
-				capacityCheckWaitTimeSeconds: &ccwt,
-				scaleUpTime:                  &now,
+				queuedProvisioning:    false,
+				flexStart:             true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           &now,
 			},
 			wantIgnoreStockouts:             true,
 			wantCapacityCheckTimeoutExpired: false,
@@ -769,10 +769,10 @@ func TestFetchMigInstances(t *testing.T) {
 			name:         "ignoreStockouts_true_returnWithoutStockoutErrors",
 			enabledFlags: []string{experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag},
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    true,
-				capacityCheckWaitTimeSeconds: &ccwt,
-				scaleUpTime:                  &now,
+				queuedProvisioning:    false,
+				flexStart:             true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           &now,
 			},
 			lmiResponse: gce_api.InstanceGroupManagersListManagedInstancesResponse{
 				ManagedInstances: []*gce_api.ManagedInstance{
@@ -835,10 +835,10 @@ func TestFetchMigInstances(t *testing.T) {
 			name:         "ignoreStockouts_false_capacityCheckTimeoutExpired_false_returnWithoutStockoutErrorsInStagingAndRunningInstances",
 			enabledFlags: []string{experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag},
 			provider: fakeSingleMigInfoProvider{
-				queuedProvisioning:           false,
-				flexStart:                    true,
-				capacityCheckWaitTimeSeconds: &ccwt,
-				scaleUpTime:                  ptr.To(now.Add(-ccwt).Add(-time.Minute)),
+				queuedProvisioning:    false,
+				flexStart:             true,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           ptr.To(now.Add(-ccwt).Add(-time.Minute)),
 			},
 			lmiResponse: gce_api.InstanceGroupManagersListManagedInstancesResponse{
 				ManagedInstances: []*gce_api.ManagedInstance{
@@ -1020,7 +1020,8 @@ func TestAutoscalingClientTimeouts(t *testing.T) {
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					time.Sleep(50 * time.Millisecond)
 					w.Header().Set("Content-Type", "application/json")
-					w.Write([]byte(`{"status": "unreachable"}`))
+					_, err := w.Write([]byte(`{"status": "unreachable"}`))
+					assert.NoError(t, err)
 				})
 
 				// Since we are simulating the server side timeouts here it is better to use the synctest bubbles and custom transport
@@ -1039,18 +1040,18 @@ func TestAutoscalingClientTimeouts(t *testing.T) {
 }
 
 type fakeSingleMigInfoProvider struct {
-	capacityCheckWaitTimeSeconds *time.Duration
-	scaleUpTime                  *time.Time
-	flexStart                    bool
-	queuedProvisioning           bool
-	tpu                          bool
+	capacityCheckWaitTime *time.Duration
+	scaleUpTime           *time.Time
+	flexStart             bool
+	queuedProvisioning    bool
+	tpu                   bool
 }
 
 func (f *fakeSingleMigInfoProvider) CapacityCheckWaitTimeSeconds(_ gce.GceRef) (time.Duration, error) {
-	if f.capacityCheckWaitTimeSeconds == nil {
+	if f.capacityCheckWaitTime == nil {
 		return 0, fmt.Errorf("failed to find CapacityCheckWaitTimeSeconds")
 	}
-	return *f.capacityCheckWaitTimeSeconds, nil
+	return *f.capacityCheckWaitTime, nil
 }
 
 func (f *fakeSingleMigInfoProvider) ScaleUpTime(_ gce.GceRef) (time.Time, error) {
@@ -1807,6 +1808,7 @@ func listManagedInstancesPath(migRef gce.GceRef) string {
 // response per poll and repeating the last one once the queue runs out, which is what the cases
 // that can only end on a timeout rely on.
 type pollTestResponder struct {
+	t      *testing.T
 	path   string
 	bodies [][]byte
 
@@ -1817,7 +1819,7 @@ type pollTestResponder struct {
 // newPollTestResponder marshals one listManagedInstances response per entry of polls.
 func newPollTestResponder(t *testing.T, migRef gce.GceRef, polls ...[]*gce_api.ManagedInstance) *pollTestResponder {
 	t.Helper()
-	responder := &pollTestResponder{path: listManagedInstancesPath(migRef)}
+	responder := &pollTestResponder{t: t, path: listManagedInstancesPath(migRef)}
 	for _, instances := range polls {
 		b, err := json.Marshal(&gce_api.InstanceGroupManagersListManagedInstancesResponse{ManagedInstances: instances})
 		if err != nil {
@@ -1839,7 +1841,9 @@ func (r *pollTestResponder) ServeHTTP(w http.ResponseWriter, req *http.Request) 
 	r.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(body)
+	if _, err := w.Write(body); err != nil {
+		r.t.Errorf("failed to write response: %v", err)
+	}
 }
 
 // polls returns how many listManagedInstances calls have been served so far.
@@ -2127,7 +2131,8 @@ func TestPollUntilActionStops_FetchError(t *testing.T) {
 		}
 		b, err := json.Marshal(lmiResponse)
 		assert.NoError(t, err)
-		res.Write(b)
+		_, err = res.Write(b)
+		assert.NoError(t, err)
 	}))
 	defer server.Close()
 
@@ -2562,7 +2567,8 @@ func TestAutoscalingGceClient_CreateInstancesWithRecommendation(t *testing.T) {
 			}
 			b, _ := json.Marshal(operation)
 			res.WriteHeader(http.StatusOK)
-			res.Write(b)
+			_, err := res.Write(b)
+			assert.NoError(t, err)
 			return
 		}
 		if req.URL.Path == "/projects/project1/zones/zoneA/operations/op123/wait" {
@@ -2572,7 +2578,8 @@ func TestAutoscalingGceClient_CreateInstancesWithRecommendation(t *testing.T) {
 			}
 			b, _ := json.Marshal(operation)
 			res.WriteHeader(http.StatusOK)
-			res.Write(b)
+			_, err := res.Write(b)
+			assert.NoError(t, err)
 			return
 		}
 		res.WriteHeader(http.StatusNotFound)
@@ -2630,7 +2637,8 @@ func TestFetchManagedInstances_Filter(t *testing.T) {
 					b, err := json.Marshal(lmiResponse)
 					assert.NoError(t, err)
 					res.WriteHeader(http.StatusOK)
-					res.Write(b)
+					_, err = res.Write(b)
+					assert.NoError(t, err)
 					return
 				}
 				res.WriteHeader(http.StatusNotFound)
@@ -2742,7 +2750,8 @@ func TestReapFinishedInstances_Filter(t *testing.T) {
 					b, err := json.Marshal(lmiResponse)
 					assert.NoError(t, err)
 					res.WriteHeader(http.StatusOK)
-					res.Write(b)
+					_, err = res.Write(b)
+					assert.NoError(t, err)
 					return
 				}
 				res.WriteHeader(http.StatusNotFound)
@@ -2923,13 +2932,15 @@ func TestFetchAllMigs(t *testing.T) {
 					capturedFilter = req.URL.Query().Get("filter")
 					if tt.wantErr {
 						res.WriteHeader(http.StatusNotFound)
-						res.Write([]byte("Error"))
+						_, err := res.Write([]byte("Error"))
+						assert.NoError(t, err)
 						return
 					}
 					b, err := json.Marshal(tt.response)
 					assert.NoError(t, err)
 					res.WriteHeader(http.StatusOK)
-					res.Write(b)
+					_, err = res.Write(b)
+					assert.NoError(t, err)
 					return
 				}
 				res.WriteHeader(http.StatusNotFound)
