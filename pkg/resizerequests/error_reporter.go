@@ -155,7 +155,7 @@ func (r *ErrorReporter) reportResizeRequestsErrors(mig *gke.GkeMig) {
 		return
 	}
 	// Emit ScaleUpFailed event
-	r.ctx.AutoscalingKubeClients.LogRecorder.Eventf(
+	r.ctx.LogRecorder.Eventf(
 		apiv1.EventTypeWarning,
 		"ScaleUpFailed",
 		"Failed adding %v nodes to group %v due to %v; source errors: %v",
@@ -180,16 +180,16 @@ func getInstanceErrorInfoOrDefault(rrErrorInfo reasons.DwsErrorInfo) *cloudprovi
 }
 
 func (r *ErrorReporter) handleFailedResizeRequestScaleUps(mig *gke.GkeMig) {
-	capacityCheckWaitTimeSeconds, err := mig.CapacityCheckWaitTimeSeconds()
+	capacityCheckWaitTime, err := mig.CapacityCheckWaitTimeSeconds()
 	if err != nil {
 		klog.Errorf("handleFailedResizeRequestScaleUps: failed to get CapacityCheckWaitTimeSeconds for MIG %+v: %v. This MIG shouldn't be handled by this method, skipping", mig.GceRef(), err)
 		return
 	}
-	klog.Infof("handleFailedResizeRequestScaleUps: using CapacityCheckWaitTimeSeconds %v for MIG %+v", capacityCheckWaitTimeSeconds, mig.GceRef())
+	klog.Infof("handleFailedResizeRequestScaleUps: using CapacityCheckWaitTimeSeconds %v for MIG %+v", capacityCheckWaitTime, mig.GceRef())
 
 	currentTime := r.now()
 	backoffTriggered := r.processPartiallyFailedRequestCreates(mig, currentTime)
-	r.processExistingRequests(mig, backoffTriggered, capacityCheckWaitTimeSeconds, currentTime)
+	r.processExistingRequests(mig, backoffTriggered, capacityCheckWaitTime, currentTime)
 }
 
 func (r *ErrorReporter) processPartiallyFailedRequestCreates(mig *gke.GkeMig, currentTime time.Time) bool {
@@ -222,7 +222,7 @@ func (r *ErrorReporter) processPartiallyFailedRequestCreates(mig *gke.GkeMig, cu
 
 	for mainErr, count := range errCntPerMainErr {
 		// Emit ScaleUpFailed event for every main creation error
-		r.ctx.AutoscalingKubeClients.LogRecorder.Eventf(
+		r.ctx.LogRecorder.Eventf(
 			apiv1.EventTypeWarning, "FlexScaleUpFailedOnTrigger",
 			"Failed adding %v nodes to group %v via Flex scale up due to %q: %s",
 			count, mig.Id(), mainErr.Reason, mainErr.Message)
@@ -235,7 +235,7 @@ func (r *ErrorReporter) processPartiallyFailedRequestCreates(mig *gke.GkeMig, cu
 	return backoffTriggered
 }
 
-func (r *ErrorReporter) processExistingRequests(mig *gke.GkeMig, backoffTriggered bool, capacityCheckWaitTimeSeconds time.Duration, currentTime time.Time) {
+func (r *ErrorReporter) processExistingRequests(mig *gke.GkeMig, backoffTriggered bool, capacityCheckWaitTime time.Duration, currentTime time.Time) {
 	mode := ""
 	if mig.FlexStartNonQueued() {
 		mode = "Flex"
@@ -253,15 +253,15 @@ func (r *ErrorReporter) processExistingRequests(mig *gke.GkeMig, backoffTriggere
 	}
 	r.migHadEmptyResizeRequestsList[mig.GceRef()] = false
 
-	rrsPerCategory := r.categorizeAndCleanUpResizeRequests(mig, resizeRequests, mode, capacityCheckWaitTimeSeconds, currentTime)
+	rrsPerCategory := r.categorizeAndCleanUpResizeRequests(mig, resizeRequests, mode, capacityCheckWaitTime, currentTime)
 
 	failedRRs := slices.Collect(maps.Values(rrsPerCategory[reasons.FailedCategory]))
-	errCntPerReason, mainErr := reasons.GroupResizeRequestErrors(failedRRs, capacityCheckWaitTimeSeconds, currentTime)
+	errCntPerReason, mainErr := reasons.GroupResizeRequestErrors(failedRRs, capacityCheckWaitTime, currentTime)
 
 	// Emit ScaleUpFailed event for every Resize Request error
 	errCnt := 0
 	for errEntry, count := range errCntPerReason {
-		r.ctx.AutoscalingKubeClients.LogRecorder.Eventf(
+		r.ctx.LogRecorder.Eventf(
 			apiv1.EventTypeWarning,
 			fmt.Sprintf("%sScaleUpFailed", mode),
 			"Failed adding %v nodes to group %v via %s scale up due to %q: %s",
@@ -291,8 +291,8 @@ func updateReportStates(mig *gke.GkeMig, rrsPerCategory map[reasons.ResizeReques
 	}
 }
 
-func (r *ErrorReporter) categorizeAndCleanUpResizeRequests(mig *gke.GkeMig, resizeRequests []resizerequestclient.ResizeRequestStatus, mode string, capacityCheckWaitTimeSeconds time.Duration, currentTime time.Time) map[reasons.ResizeRequestCategory]map[string]resizerequestclient.ResizeRequestStatus {
-	rrsPerCategory := r.categorizeResizeRequests(mig, resizeRequests, capacityCheckWaitTimeSeconds, currentTime)
+func (r *ErrorReporter) categorizeAndCleanUpResizeRequests(mig *gke.GkeMig, resizeRequests []resizerequestclient.ResizeRequestStatus, mode string, capacityCheckWaitTime time.Duration, currentTime time.Time) map[reasons.ResizeRequestCategory]map[string]resizerequestclient.ResizeRequestStatus {
+	rrsPerCategory := r.categorizeResizeRequests(mig, resizeRequests, capacityCheckWaitTime, currentTime)
 
 	cleanUpResizeRequests(mig, rrsPerCategory)
 	// Recategorize timeouted requests as failed in case cleanUpResizeRequests updated their report state,
@@ -308,7 +308,7 @@ func (r *ErrorReporter) categorizeAndCleanUpResizeRequests(mig *gke.GkeMig, resi
 	return rrsPerCategory
 }
 
-func (r *ErrorReporter) categorizeResizeRequests(mig *gke.GkeMig, resizeRequests []resizerequestclient.ResizeRequestStatus, capacityCheckWaitTimeSeconds time.Duration, currentTime time.Time) map[reasons.ResizeRequestCategory]map[string]resizerequestclient.ResizeRequestStatus {
+func (r *ErrorReporter) categorizeResizeRequests(mig *gke.GkeMig, resizeRequests []resizerequestclient.ResizeRequestStatus, capacityCheckWaitTime time.Duration, currentTime time.Time) map[reasons.ResizeRequestCategory]map[string]resizerequestclient.ResizeRequestStatus {
 	loggingQuota := logging.ProvisioningRequestsLoggingQuota()
 	rrsPerCategory := map[reasons.ResizeRequestCategory]map[string]resizerequestclient.ResizeRequestStatus{
 		reasons.SuccessfulCategory: {},
@@ -330,7 +330,7 @@ func (r *ErrorReporter) categorizeResizeRequests(mig *gke.GkeMig, resizeRequests
 			continue
 		}
 
-		category, _ := reasons.ResizeRequestCategoryReasonMessage(rr, capacityCheckWaitTimeSeconds, currentTime)
+		category, _ := reasons.ResizeRequestCategoryReasonMessage(rr, capacityCheckWaitTime, currentTime)
 		rrsPerCategory[category][rr.Name] = rr
 	}
 

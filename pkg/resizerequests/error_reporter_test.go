@@ -49,8 +49,6 @@ var (
 	olderCreationTime = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	newerCreationTime = time.Date(2023, 1, 1, 0, 30, 0, 0, time.UTC)
 
-	defaultMaxNodeProvisionTime = 15 * time.Minute
-
 	permissionDeniedErrorMessage = "test permission denied message"
 	permissionDeniedError        = []rrclient.ResizeRequestOperationError{{Code: "PERMISSION_DENIED", Message: permissionDeniedErrorMessage}}
 
@@ -764,7 +762,7 @@ func flexScaleUpFailedOnTrigger(count int, reason, message string) string {
 	return fmt.Sprintf("Warning FlexScaleUpFailedOnTrigger Failed adding %d nodes to group https://www.googleapis.com/compute/v1/projects/test-proj/zones/us-east1-c/instanceGroups/dws-mig via Flex scale up due to %q: %s", count, reason, message)
 }
 
-// calcInitialScaleUpSize calculates the current scale up size for the MIG saved in CSR preceding the errorReporter.Refresh based on the Resize Request and thier failed creations
+// calcInitialScaleUpSize calculates the current scale up size for the MIG saved in CSR preceding the errorReporter.Refresh based on the Resize Request and their failed creations
 func calcInitialScaleUpSize(failedResizeRequestsCreations map[error]int, resizeRequests []rrclient.ResizeRequestStatus, isAlreadyReported map[string]rrclient.ResizeRequestReportState) int {
 	initScaleUpSize := 0
 	// These RRs failed at creation, but still got accounted for in the scale up delta

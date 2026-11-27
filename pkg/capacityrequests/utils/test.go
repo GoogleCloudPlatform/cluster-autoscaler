@@ -152,7 +152,7 @@ func BuildPodFromCr(cr *cr_types.CapacityRequest) *apiv1.Pod {
 	spec := cr.Spec.Capacity.DeepCopy()
 	spec.NodeName = ""
 	SanitizeNodeAffinity(spec)
-	return &apiv1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: cr.ObjectMeta.Namespace, Name: "capacity-request-", UID: cr.UID}, Spec: *spec}
+	return &apiv1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: cr.Namespace, Name: "capacity-request-", UID: cr.UID}, Spec: *spec}
 }
 
 // NewTestCapacityRequestState creates a CapacityRequestState for testing from

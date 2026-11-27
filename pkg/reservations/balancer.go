@@ -256,7 +256,7 @@ func unwrapNodeGroups(scaleUpInfos []nodegroupset.ScaleUpInfo) ([]nodegroupset.S
 			Group:       ng.GkeMig,
 			CurrentSize: targetSize,
 			NewSize:     scaleUpInfo.NewSize,
-			MaxSize:     ng.GkeMig.MaxSize(context.TODO()),
+			MaxSize:     ng.MaxSize(context.TODO()),
 		})
 	}
 	return unwrapped, nil

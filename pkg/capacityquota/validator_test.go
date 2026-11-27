@@ -83,7 +83,7 @@ func TestNoBlocklistedLabelsValidator(t *testing.T) {
 				},
 			}
 
-			err := v.Validate(nil, cq)
+			err := v.Validate(t.Context(), cq)
 
 			if gotErr := err != nil; gotErr != tc.wantErr {
 				t.Errorf("Validate() gotErr = %t, wantErr %t", gotErr, tc.wantErr)
