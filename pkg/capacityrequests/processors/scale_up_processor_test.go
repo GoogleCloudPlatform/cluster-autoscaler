@@ -106,7 +106,7 @@ func TestScaleUpProcessor(t *testing.T) {
 				obj := ua.GetObject()
 				cr, ok := obj.(*cr_types.CapacityRequest)
 				assert.True(t, ok, "Failed to cast object to Capacity Request: %v", obj)
-				expected := tc.expectedConditions[cr.ObjectMeta.Name]
+				expected := tc.expectedConditions[cr.Name]
 				found := false
 				for _, cond := range cr.Status.Conditions {
 					if cond.Type == expected {

@@ -40,7 +40,7 @@ func NewAllCrsLister(ctx context.Context, crClient cr_clientset.Interface) (cr_l
 	informersSynced := factory.WaitForCacheSync(ctx.Done())
 	for _, synced := range informersSynced {
 		if !synced {
-			return nil, fmt.Errorf("Can't create Capacity Request lister")
+			return nil, fmt.Errorf("can't create Capacity Request lister")
 		}
 	}
 	klog.V(2).Info("Successful initial Capacity Request sync")

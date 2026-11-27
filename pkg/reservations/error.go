@@ -45,14 +45,14 @@ func (e *ErrUnusableReservation) Error() string {
 		sb.WriteString(e.Prefix)
 		sb.WriteString(" ")
 	}
-	sb.WriteString(fmt.Sprintf("reservation '%s' in project '%s'", e.ReservationRef.Name, e.ReservationRef.Project))
+	_, _ = fmt.Fprintf(&sb, "reservation '%s' in project '%s'", e.ReservationRef.Name, e.ReservationRef.Project)
 	if e.ReservationRef.BlockName != "" {
-		sb.WriteString(fmt.Sprintf(" with block '%s'", e.ReservationRef.BlockName))
+		_, _ = fmt.Fprintf(&sb, " with block '%s'", e.ReservationRef.BlockName)
 	}
 	if e.ReservationRef.SubBlockName != "" {
-		sb.WriteString(fmt.Sprintf(" with sub-block '%s'", e.ReservationRef.SubBlockName))
+		_, _ = fmt.Fprintf(&sb, " with sub-block '%s'", e.ReservationRef.SubBlockName)
 	}
-	sb.WriteString(fmt.Sprintf(" is unusable, %s", e.Msg))
+	_, _ = fmt.Fprintf(&sb, " is unusable, %s", e.Msg)
 	return sb.String()
 }
 
