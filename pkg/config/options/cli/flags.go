@@ -32,7 +32,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/parsing"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/metadata"
@@ -107,8 +106,8 @@ var (
 	reservationBlocksEnabled                     = flag.Bool("enable-reservation-blocks", false, "Fetch reservation blocks from GCE reservations to be used at NAP validation phase.")
 	reservationSubBlockDeduplicationEnabled      = flag.Bool("enable-reservation-subblock-deduplication", false, "Whether NAP should skip injecting atomic node group candidates targeting a reservation sub-block that is already claimed by another node group.")
 	gceFlexAdvisorEnabled                        = flag.Bool("enable-gce-flexadvisor", false, "Whether GCE Flex Advisor should be enabled.")
-	csnStatus                                    = flag.String("csn-status", string(options.CSNUnspecified), "Whether CSN is force enabled, force disabled or use experiment values (go/gke-csn-launch).")
-	csnDefaultRefreshFrequency                   = flag.Duration("csn-default-refresh-frequency", 24*time.Hour, `The default frequency for refreshing CSN nodes if not specified in the buffer annotation or an error occured during parsing.`)
+	csnStatus                                    = flag.String("csn-status", string(internalopts.CSNUnspecified), "Whether CSN is force enabled, force disabled or use experiment values (go/gke-csn-launch).")
+	csnDefaultRefreshFrequency                   = flag.Duration("csn-default-refresh-frequency", 24*time.Hour, `The default frequency for refreshing CSN nodes if not specified in the buffer annotation or an error occurred during parsing.`)
 	csnInitialNodeBackoffDuration                = flag.Duration("csn-initial-node-backoff-duration", 5*time.Minute, "Initial duration of backoff for CSN nodes after a failed resume.")
 	csnMaxNodeBackoffDuration                    = flag.Duration("csn-max-node-backoff-duration", 30*time.Minute, "Maximum backoff duration for CSN nodes after a failed resume.")
 	csnNodeBackoffResetTimeout                   = flag.Duration("csn-node-backoff-reset-timeout", 3*time.Hour, "Timeout after which CSN backoff for nodes is reset.")
@@ -173,7 +172,7 @@ var (
 	machineConfigRefreshInterval = flag.Duration("machine-config-refresh-interval", 5*time.Minute, "Interval of refreshing machine config")
 
 	metricsPerCccEnabled           = flag.Bool("metrics-per-ccc-enabled", false, "Enables the emitting metrics per ccc")
-	pendingPodsPerCccMetricEnabled = flag.Bool("enable-pending-pods-per-ccc-metric", false, "Whether emmiting metrics pending pods per ccc metric should be enabled.")
+	pendingPodsPerCccMetricEnabled = flag.Bool("enable-pending-pods-per-ccc-metric", false, "Whether emitting metrics pending pods per ccc metric should be enabled.")
 	scaleUpPerCccMetricsEnabled    = flag.Bool("scaleup-per-ccc-metrics-enabled", false, "Whether emitting the scale up metrics per ccc should be enabled.")
 
 	provisioningErrorDetailsEnabled = flag.Bool("provisioning-error-details-enabled", false, "Whether the verbatim cloud provider error message may be included in surfaces visible outside the cluster operator, namely Kubernetes events and ComputeClass status conditions.")
@@ -282,8 +281,8 @@ func InternalOptsFromFlags(flagOverrideResult internalopts.FlagOverrideResult) i
 		wiImagePullMinVersion = &v
 	}
 
-	switch options.CSNStatus(*csnStatus) {
-	case options.CSNUnspecified, options.CSNEnabled, options.CSNDisabled:
+	switch internalopts.CSNStatus(*csnStatus) {
+	case internalopts.CSNUnspecified, internalopts.CSNEnabled, internalopts.CSNDisabled:
 	default:
 		klog.Fatalf("Invalid value for --csn-status: %s", *csnStatus)
 
@@ -299,12 +298,12 @@ func InternalOptsFromFlags(flagOverrideResult internalopts.FlagOverrideResult) i
 	parsedAutoscalerNames := parseCommaSeparatedList(*autoscalerNames)
 	parsedCccAllowedSystemLabels := parseCommaSeparatedList(*cccAllowedSystemLabels)
 
-	switch options.ClusterDefaultAllocationStrategy(*clusterDefaultAllocationStrategy) {
+	switch internalopts.ClusterDefaultAllocationStrategy(*clusterDefaultAllocationStrategy) {
 	// Empty string allowed because the flag is optional (in which case defaults are derived from experiment flag ClusterDefaultAllocationStrategyFlag).
-	case options.ClusterDefaultAllocationStrategyLowestCost, options.ClusterDefaultAllocationStrategyFleetEfficiency, "":
+	case internalopts.ClusterDefaultAllocationStrategyLowestCost, internalopts.ClusterDefaultAllocationStrategyFleetEfficiency, "":
 	default:
 		klog.Warningf("Invalid value for --allocation-strategy-default: %s, fallbacking to lowest-cost", *clusterDefaultAllocationStrategy)
-		*clusterDefaultAllocationStrategy = string(options.ClusterDefaultAllocationStrategyLowestCost)
+		*clusterDefaultAllocationStrategy = string(internalopts.ClusterDefaultAllocationStrategyLowestCost)
 	}
 
 	return internalopts.InternalOptions{
@@ -359,7 +358,7 @@ func InternalOptsFromFlags(flagOverrideResult internalopts.FlagOverrideResult) i
 		ReservationBlocksEnabled:                     *reservationBlocksEnabled,
 		ReservationSubBlockDeduplicationEnabled:      *reservationSubBlockDeduplicationEnabled,
 		GCEFlexAdvisorEnabled:                        *gceFlexAdvisorEnabled,
-		CSNCAFlag:                                    options.CSNStatus(*csnStatus),
+		CSNCAFlag:                                    internalopts.CSNStatus(*csnStatus),
 		CSNDefaultRefreshFrequency:                   *csnDefaultRefreshFrequency,
 		CSNInitialNodeBackoffDuration:                *csnInitialNodeBackoffDuration,
 		CSNMaxNodeBackoffDuration:                    *csnMaxNodeBackoffDuration,
@@ -426,7 +425,7 @@ func InternalOptsFromFlags(flagOverrideResult internalopts.FlagOverrideResult) i
 		PodWatchLabelSelector:                        *podWatchLabelSelector,
 		PodWatchFieldSelector:                        *podWatchFieldSelector,
 		DaemonSetMutationEnabled:                     *daemonSetMutationEnabled,
-		ClusterDefaultAllocationStrategy:             options.ClusterDefaultAllocationStrategy(*clusterDefaultAllocationStrategy),
+		ClusterDefaultAllocationStrategy:             internalopts.ClusterDefaultAllocationStrategy(*clusterDefaultAllocationStrategy),
 		ExperimentsConfigMap:                         *experimentsConfigMap,
 		KarpenterEnabled:                             *karpenterEnabled,
 		FilterMigsByClusterNameEnabled:               *filterMigsByClusterNameEnabled,

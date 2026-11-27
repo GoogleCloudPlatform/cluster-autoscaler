@@ -213,7 +213,8 @@ func TestCapacityBuffersControllerEnabledFieldSetValue(t *testing.T) {
 			experimentsManager := experiments.NewMockManagerWithOptions(version.Version{}, tc.experimentValues, nil)
 
 			flagsToModify := internalopts.AutoscalingOptions{}
-			capacityBuffersControllerEnabledField.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+			err := capacityBuffersControllerEnabledField.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+			assert.NoError(t, err)
 			gotValue := flagsToModify.CapacitybufferControllerEnabled
 
 			// Assert that the field was modified as expected in the provided AutoscalingOptions.
@@ -234,7 +235,8 @@ func TestCapacityBuffersPodInjectionEnabledFieldSetValue(t *testing.T) {
 			experimentsManager := experiments.NewMockManagerWithOptions(version.Version{}, tc.experimentValues, nil)
 
 			flagsToModify := internalopts.AutoscalingOptions{}
-			capacityBuffersPodInjectionEnabledField.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+			err := capacityBuffersPodInjectionEnabledField.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+			assert.NoError(t, err)
 			gotValue := flagsToModify.CapacitybufferPodInjectionEnabled
 
 			// Assert that the field was modified as expected in the provided AutoscalingOptions.

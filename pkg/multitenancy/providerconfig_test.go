@@ -216,7 +216,9 @@ func TestProviderConfigFromUnstructuredErrors(t *testing.T) {
 				unstructured.RemoveNestedField(u.Object, tt.fieldToRemove...)
 			}
 			if tt.fieldToModifyKey != nil {
-				unstructured.SetNestedField(u.Object, tt.fieldToModifyValue, tt.fieldToModifyKey...)
+				if err := unstructured.SetNestedField(u.Object, tt.fieldToModifyValue, tt.fieldToModifyKey...); err != nil {
+					t.Fatalf("unable to set nested field %v: %v", tt.fieldToModifyKey, err)
+				}
 			}
 			_, err = providerConfigFromUnstructured(u)
 			if tt.wantError && err == nil {

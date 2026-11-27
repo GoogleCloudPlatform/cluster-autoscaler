@@ -200,7 +200,7 @@ func TestCheckReportsAfterLogThresholdAndRestartsAtRestartThreshold(t *testing.T
 		assert.False(t, restart, "1m must not restart")
 
 		time.Sleep(4 * time.Minute)
-		funcs, restart = stalledFunctions(w)
+		_, restart = stalledFunctions(w)
 		assert.False(t, restart, "2m runtimeWait is within forcegcperiod backdating window (< 3m)")
 
 		time.Sleep(15 * time.Second)
@@ -736,8 +736,8 @@ func TestRealDeadlockRuntimeWaitSubprocess(t *testing.T) {
 	}
 
 	goBin, err := exec.LookPath("go")
-	if err != nil && runtime.GOROOT() != "" {
-		goBin = filepath.Join(runtime.GOROOT(), "bin", "go")
+	if goroot := os.Getenv("GOROOT"); err != nil && goroot != "" {
+		goBin = filepath.Join(goroot, "bin", "go")
 		err = nil
 	}
 	require.NoError(t, err, "go toolchain must be on PATH")
@@ -839,7 +839,7 @@ func startDeadlockedGoroutines(t *testing.T) {
 		bothLocked.Done()
 		bothLocked.Wait()
 		b.Lock()
-		b.Unlock()
+		defer b.Unlock()
 	}()
 	go func() {
 		defer done.Done()
@@ -847,7 +847,7 @@ func startDeadlockedGoroutines(t *testing.T) {
 		bothLocked.Done()
 		bothLocked.Wait()
 		a.Lock()
-		a.Unlock()
+		defer a.Unlock()
 	}()
 	bothLocked.Wait()
 	// In Go a Mutex is not bound to a goroutine, so unlocking a and b from
@@ -872,7 +872,7 @@ func startDeadlockedRWMutexGoroutines(t *testing.T) {
 		bothLocked.Done()
 		bothLocked.Wait()
 		b.RLock()
-		b.RUnlock()
+		defer b.RUnlock()
 	}()
 	go func() {
 		defer done.Done()
@@ -880,7 +880,7 @@ func startDeadlockedRWMutexGoroutines(t *testing.T) {
 		bothLocked.Done()
 		bothLocked.Wait()
 		a.Lock()
-		a.Unlock()
+		defer a.Unlock()
 	}()
 	bothLocked.Wait()
 	t.Cleanup(func() {

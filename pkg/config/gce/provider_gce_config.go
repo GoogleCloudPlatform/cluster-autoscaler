@@ -39,7 +39,11 @@ func GceConfigProvider(cloudConfig string) (*provider_gce.ConfigFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("couldn't open cloud provider configuration %s: %#v", cloudConfig, err)
 		}
-		defer configReader.Close()
+		defer func() {
+			if err := configReader.Close(); err != nil {
+				klog.Warningf("Failed to close cloud provider configuration %s: %v", cloudConfig, err)
+			}
+		}()
 	}
 	if configReader != nil {
 		var cfg provider_gce.ConfigFile

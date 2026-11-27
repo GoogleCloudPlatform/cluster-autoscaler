@@ -17,7 +17,6 @@ package tracking
 import (
 	"fmt"
 
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 )
@@ -37,15 +36,15 @@ var csnEnabledField = trackedField{
 	caRestartNeededOnValueChange: true,
 }
 
-func isCSNEnabled(autopilotEnabled bool, csnCAFlag options.CSNStatus, gm experiments.Manager) bool {
+func isCSNEnabled(autopilotEnabled bool, csnCAFlag internalopts.CSNStatus, gm experiments.Manager) bool {
 	if autopilotEnabled && !gm.EvaluateMinimumVersionFlagOrFailsafe(experiments.ColdStandbyNodesAutopilotSoHWFlag, false) {
 		return false
 	}
 	if csnCAFlag == "" { // Mainly for tests.
-		csnCAFlag = options.CSNUnspecified
+		csnCAFlag = internalopts.CSNUnspecified
 	}
-	if csnCAFlag != options.CSNUnspecified && gm.EvaluateMinimumVersionFlagOrFailsafe(experiments.ColdStandbyNodesMinCAVersionGuardForCAFlag, true) {
-		return csnCAFlag == options.CSNEnabled
+	if csnCAFlag != internalopts.CSNUnspecified && gm.EvaluateMinimumVersionFlagOrFailsafe(experiments.ColdStandbyNodesMinCAVersionGuardForCAFlag, true) {
+		return csnCAFlag == internalopts.CSNEnabled
 	}
 	return gm.EvaluateMinimumVersionFlagOrFailsafe(experiments.ColdStandbyNodesInternalMinCAVersionFlag, false) ||
 		gm.EvaluateMinimumVersionFlagOrFailsafe(experiments.ColdStandbyNodesMinCAVersionFlag, false)

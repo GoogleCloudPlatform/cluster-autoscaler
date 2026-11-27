@@ -299,7 +299,8 @@ func TestTrackedFieldSetValue(t *testing.T) {
 				trackedFieldTc.setFlag(&optsFromFlags, tc.flagValue)
 
 				flagsToModify := internalopts.AutoscalingOptions{}
-				trackedFieldTc.field.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+				err = trackedFieldTc.field.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+				assert.NoError(t, err)
 				gotValue := trackedFieldTc.getFlag(flagsToModify)
 
 				// Assert that the field was modified as expected in the provided AutoscalingOptions.

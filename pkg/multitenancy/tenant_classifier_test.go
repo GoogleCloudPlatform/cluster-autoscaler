@@ -17,12 +17,10 @@ package multitenancy
 import (
 	"testing"
 
-	test_util "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
-
 	"github.com/stretchr/testify/assert"
 	apiv1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
-	. "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
+	test_util "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
 func TestIsTenantSystemNamespace(t *testing.T) {
@@ -66,19 +64,19 @@ func TestIsSupervisorPod(t *testing.T) {
 	}{
 		{
 			name:         "label is not present",
-			pod:          BuildTestPod("supervisor-pod", 10, 10),
+			pod:          test_util.BuildTestPod("supervisor-pod", 10, 10),
 			isSupervisor: true,
 		},
 		{
 			name: "label is present and is supervisor",
-			pod: BuildTestPod("supervisor-pod", 10, 10, test_util.WithLabels(map[string]string{
+			pod: test_util.BuildTestPod("supervisor-pod", 10, 10, test_util.WithLabels(map[string]string{
 				TenantAccessLabel: SupervisorAccessValue,
 			})),
 			isSupervisor: true,
 		},
 		{
 			name: "label is present and is not supervisor",
-			pod: BuildTestPod("user-pod", 10, 10, test_util.WithLabels(map[string]string{
+			pod: test_util.BuildTestPod("user-pod", 10, 10, test_util.WithLabels(map[string]string{
 				TenantAccessLabel: TenantAccessValue,
 			})),
 		},
@@ -160,7 +158,7 @@ func TestIsTenantNode(t *testing.T) {
 }
 
 func buildTestNodeInfoWithLabels(name string, labels map[string]string) *framework.NodeInfo {
-	n := BuildTestNode(name, 1000, 1000)
+	n := test_util.BuildTestNode(name, 1000, 1000)
 	n.Name = name
 	n.Labels = labels
 	nodeInfo := framework.NewTestNodeInfo(n)

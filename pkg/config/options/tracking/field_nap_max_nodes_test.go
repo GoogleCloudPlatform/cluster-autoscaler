@@ -108,7 +108,8 @@ func TestIncreasedNapLimitEnabledFieldSetValue(t *testing.T) {
 			experimentsManager := experiments.NewMockManagerWithOptions(version.Version{}, tc.experimentValues, nil)
 
 			flagsToModify := internalopts.AutoscalingOptions{}
-			napMaxNodesField.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+			err := napMaxNodesField.setValue(optsFromFlags, experimentsManager, &flagsToModify)
+			assert.NoError(t, err)
 			gotValue := flagsToModify.NapMaxNodes
 
 			// Assert that the field was modified as expected in the provided AutoscalingOptions.

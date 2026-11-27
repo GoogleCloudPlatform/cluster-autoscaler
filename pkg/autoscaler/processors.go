@@ -478,8 +478,12 @@ func (b *Builder) setUpProcessors(
 
 	if options.CapacitybufferPodInjectionEnabled && cbReady {
 		cbFakePodStateObserver = cbmetrics.NewFakePodStateObserver(systemPodsClassifier, internalmetrics.Metrics, capacitybufferPodsRegistry, clock.RealClock{}, true)
-		scaleUpProcessorChain.AddProcessor(cbFakePodStateObserver)
-		scaleUpProcessorChain.AddProcessor(cbprocessors.NewFakePodsScaleUpStatusProcessor(capacitybufferPodsRegistry))
+		if err := scaleUpProcessorChain.AddProcessor(cbFakePodStateObserver); err != nil {
+			return nil, err
+		}
+		if err := scaleUpProcessorChain.AddProcessor(cbprocessors.NewFakePodsScaleUpStatusProcessor(capacitybufferPodsRegistry)); err != nil {
+			return nil, err
+		}
 	}
 
 	// FakePodsScaleUpStatusProcessor processor needs to be the first processor in the chain as it filters out fake pods from

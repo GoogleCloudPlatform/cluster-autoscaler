@@ -448,7 +448,11 @@ func TestConfigMapEvaluatorRealtimeInformer(t *testing.T) {
 
 				fakeClient := fake.NewSimpleClientset(tc.initialConfigMap)
 				evaluator := NewConfigMapEvaluatorFromClient(fakeClient, tc.initialConfigMap.Namespace, tc.initialConfigMap.Name)
-				go evaluator.Start(ctx)
+				go func() {
+					if err := evaluator.Start(ctx); err != nil {
+						t.Errorf("evaluator.Start returned unexpected error: %v", err)
+					}
+				}()
 
 				synctest.Wait()
 

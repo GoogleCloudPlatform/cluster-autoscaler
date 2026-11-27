@@ -1871,7 +1871,7 @@ func TestCalculatePendingPodsPerCccLifecycle(t *testing.T) {
 func BuildPVCVolume() v1.Volume {
 	vol := v1.Volume{}
 	vol.Name = "TestVolume"
-	vol.VolumeSource.PersistentVolumeClaim = &v1.PersistentVolumeClaimVolumeSource{
+	vol.PersistentVolumeClaim = &v1.PersistentVolumeClaimVolumeSource{
 		ClaimName: "TestPVC",
 	}
 	return vol
@@ -1879,7 +1879,7 @@ func BuildPVCVolume() v1.Volume {
 func BuildCSIVolume() v1.Volume {
 	vol := v1.Volume{}
 	vol.Name = "TestVolume"
-	vol.VolumeSource.CSI = &v1.CSIVolumeSource{
+	vol.CSI = &v1.CSIVolumeSource{
 		Driver: "TestDriver",
 	}
 	return vol

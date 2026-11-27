@@ -171,7 +171,8 @@ func TestCSNEnabledFieldSetValue(t *testing.T) {
 			experimentsManager := experiments.NewMockManagerWithOptions(version.Version{}, tc.experimentValues, nil)
 
 			optsToModify := internalopts.AutoscalingOptions{}
-			csnEnabledField.setValue(optsFromFlags, experimentsManager, &optsToModify)
+			err := csnEnabledField.setValue(optsFromFlags, experimentsManager, &optsToModify)
+			assert.NoError(t, err)
 			gotValue := optsToModify.CSNEnabled
 
 			// Assert that the field was modified as expected in the provided AutoscalingOptions.
