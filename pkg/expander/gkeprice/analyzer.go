@@ -243,7 +243,7 @@ func (cs *groupingClusterAnalysis) GetPodResourceRequestApproximation(nodeInfos 
 			// to not take into account resource requests of "future daemon set pods".
 			// Current logic injecting those doesn't set the owner - we should change that.
 			// However, this pods can be distinguished from others by having non empty node name.
-			if !isNonIgnoredNonDSPod(podInfo.Pod, cs.systemPodsClassifier) || podInfo.Pod.Spec.NodeName != "" {
+			if !isNonIgnoredNonDSPod(podInfo.Pod, cs.systemPodsClassifier) || podInfo.Spec.NodeName != "" {
 				continue
 			}
 			newPodsResource.AddPodsRequests(podInfo.Pod)

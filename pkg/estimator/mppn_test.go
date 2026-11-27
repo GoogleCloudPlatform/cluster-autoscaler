@@ -23,7 +23,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
-	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/tpu"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/expander/gkeprice"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/testsnapshot"
@@ -565,7 +564,7 @@ func TestPostBinpackingAnalyzer_MppnAnalysisFuncStandardCluster(t *testing.T) {
 			},
 			nodeGroup: gke.NewTestGkeMigBuilder().SetAutoprovisioned(true).SetExist(false).SetSpec(&gkeclient.NodePoolSpec{
 				MaxPodsPerNode:   32,
-				Labels:           map[string]string{gkelabels.NodeGroupDynamicMaxPodsPerNodeEnabledLabelKey: "true"},
+				Labels:           map[string]string{labels.NodeGroupDynamicMaxPodsPerNodeEnabledLabelKey: "true"},
 				AutopilotManaged: true,
 			}).Build(),
 			newNodesWithPods: map[string]bool{
@@ -631,7 +630,7 @@ func TestPostBinpackingAnalyzer_MppnAnalysisFuncStandardCluster(t *testing.T) {
 			nodeGroup: gke.NewTestGkeMigBuilder().SetAutoprovisioned(true).SetExist(false).SetSpec(&gkeclient.NodePoolSpec{
 				MaxPodsPerNode: 72,
 				Labels: map[string]string{
-					gkelabels.ManagedNodeLabel: "true",
+					labels.ManagedNodeLabel:    "true",
 					labels.MaxPodsPerNodeLabel: "72",
 				},
 			}).Build(),

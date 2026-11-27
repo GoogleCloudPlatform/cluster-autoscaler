@@ -58,7 +58,7 @@ func (dd *nodeBasedDomainDiscovery) EligiblePTSPods(pods []*apiv1.Pod) []PTSConf
 		return nil
 	}
 
-	// 1. Retrieve domains over which pods want to be spreaded.
+	// 1. Retrieve domains over which pods want to be spread.
 	ptsDomainKeys := domainKeysFromPods(pods)
 	if len(ptsDomainKeys) == 0 {
 		return nil

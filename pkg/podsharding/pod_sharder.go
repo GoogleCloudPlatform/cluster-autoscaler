@@ -87,13 +87,13 @@ func (descriptor *NodeGroupDescriptor) signature() ShardSignature {
 		builder.WriteString(")")
 	}
 	if descriptor.ProvisioningClassName != "" {
-		builder.WriteString(fmt.Sprintf("ProvisioningClassName(%s)", descriptor.ProvisioningClassName))
+		_, _ = fmt.Fprintf(&builder, "ProvisioningClassName(%s)", descriptor.ProvisioningClassName)
 	}
 	if descriptor.ProvisioningCapacitySearchStrategy != "" {
-		builder.WriteString(fmt.Sprintf("ProvisioningCapacitySearchStrategy(%s)", descriptor.ProvisioningCapacitySearchStrategy))
+		_, _ = fmt.Fprintf(&builder, "ProvisioningCapacitySearchStrategy(%s)", descriptor.ProvisioningCapacitySearchStrategy)
 	}
 	if descriptor.CSNBufferID != "" {
-		builder.WriteString(fmt.Sprintf("CSNBufferID(%s)", descriptor.CSNBufferID))
+		_, _ = fmt.Fprintf(&builder, "CSNBufferID(%s)", descriptor.CSNBufferID)
 	}
 	if descriptor.RequiresGPU {
 		builder.WriteString("RequiresGPU(true)")

@@ -354,7 +354,7 @@ func TestValidate(t *testing.T) {
 
 func newNodeInfo(nodeLabels map[string]string) *framework.NodeInfo {
 	node := test.BuildTestNode("fr-test-node", 1000, 1000)
-	node.ObjectMeta.SetLabels(nodeLabels)
+	node.SetLabels(nodeLabels)
 	nodeInfo := framework.NewNodeInfo(node, nil)
 	return nodeInfo
 }

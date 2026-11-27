@@ -50,8 +50,8 @@ func groupOptions(options []expander.Option) [][]expander.Option {
 
 func optionSignature(option expander.Option) string {
 	sig := strings.Builder{}
-	sig.WriteString(fmt.Sprintf("%d-", option.NodeCount))
-	sig.WriteString(fmt.Sprintf("pods_count:_%d", len(option.Pods)))
+	_, _ = fmt.Fprintf(&sig, "%d-", option.NodeCount)
+	_, _ = fmt.Fprintf(&sig, "pods_count:_%d", len(option.Pods))
 	gkeMig := option.NodeGroup.(*gke.GkeMig)
 	sig.WriteString(migSignature(gkeMig))
 	return sig.String()
@@ -72,14 +72,14 @@ func migSignature(mig *gke.GkeMig) string {
 	sig := strings.Builder{}
 	sig.WriteString(mig.MachineType())
 	if mig.Spec().Accelerators != nil {
-		sig.WriteString(fmt.Sprintf("%v", mig.Spec().Accelerators))
+		_, _ = fmt.Fprintf(&sig, "%v", mig.Spec().Accelerators)
 	}
 	if mig.Spec().LocalSSDConfig != nil {
-		sig.WriteString(fmt.Sprintf("%v", *mig.Spec().LocalSSDConfig))
+		_, _ = fmt.Fprintf(&sig, "%v", *mig.Spec().LocalSSDConfig)
 	}
 	sig.WriteString(mig.Spec().TpuTopology)
 	sig.WriteString(mig.Spec().TpuType)
-	sig.WriteString(fmt.Sprintf("%v", mig.Spec().TpuMultiHost))
-	sig.WriteString(fmt.Sprintf("%d", mig.DiskSize()))
+	_, _ = fmt.Fprintf(&sig, "%v", mig.Spec().TpuMultiHost)
+	_, _ = fmt.Fprintf(&sig, "%d", mig.DiskSize())
 	return sig.String()
 }

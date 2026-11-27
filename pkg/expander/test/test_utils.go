@@ -129,9 +129,7 @@ func (pb *podsBuilderImpl) Get() []*apiv1.Pod {
 		if pb.dedicated {
 			DedicatePodForWorkload(pod, pb.workload)
 		}
-		for _, ref := range pb.ownerReferences {
-			pod.OwnerReferences = append(pod.OwnerReferences, ref)
-		}
+		pod.OwnerReferences = append(pod.OwnerReferences, pb.ownerReferences...)
 		pods = append(pods, pod)
 	}
 	return pods

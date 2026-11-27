@@ -42,7 +42,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/placement"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
-	crdutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd/ccc"
 	listerutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	crdRules "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
@@ -92,23 +91,23 @@ func newTestFixture() *testFixture {
 		},
 	}
 
-	crdNoRules := crdutils.NewTestCrd(
-		crdutils.WithName("test-ccc"),
-		crdutils.WithLabel(gkelabels.ComputeClassLabel),
+	crdNoRules := crd.NewTestCrd(
+		crd.WithName("test-ccc"),
+		crd.WithLabel(gkelabels.ComputeClassLabel),
 	)
 
-	crdRuleFleet := crdutils.NewTestCrd(
-		crdutils.WithName("test-ccc"),
-		crdutils.WithLabel(gkelabels.ComputeClassLabel),
-		crdutils.WithRules([]crdRules.Rule{
+	crdRuleFleet := crd.NewTestCrd(
+		crd.WithName("test-ccc"),
+		crd.WithLabel(gkelabels.ComputeClassLabel),
+		crd.WithRules([]crdRules.Rule{
 			crdRules.NewRule(crdRules.WithAllocationStrategyRule(new(cccv1.AllocationStrategyFleetEfficiency))),
 		}),
 	)
 
-	crdRuleCost := crdutils.NewTestCrd(
-		crdutils.WithName("test-ccc"),
-		crdutils.WithLabel(gkelabels.ComputeClassLabel),
-		crdutils.WithRules([]crdRules.Rule{
+	crdRuleCost := crd.NewTestCrd(
+		crd.WithName("test-ccc"),
+		crd.WithLabel(gkelabels.ComputeClassLabel),
+		crd.WithRules([]crdRules.Rule{
 			crdRules.NewRule(crdRules.WithAllocationStrategyRule(new(cccv1.AllocationStrategyLowestCost))),
 		}),
 	)
@@ -1435,10 +1434,10 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 		},
 		{
 			name: "Source - ComputeClass (Mixed omitted and explicit lowest-cost rules override cluster default fleet-efficiency)",
-			crd: crdutils.NewTestCrd(
-				crdutils.WithName("test-ccc"),
-				crdutils.WithLabel(gkelabels.ComputeClassLabel),
-				crdutils.WithRules([]crdRules.Rule{
+			crd: crd.NewTestCrd(
+				crd.WithName("test-ccc"),
+				crd.WithLabel(gkelabels.ComputeClassLabel),
+				crd.WithRules([]crdRules.Rule{
 					crdRules.NewRule(
 						crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 					),
@@ -1457,10 +1456,10 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 		},
 		{
 			name: "Source - ComputeClass (Mixed omitted and explicit fleet-efficiency rules with cluster default fleet-efficiency)",
-			crd: crdutils.NewTestCrd(
-				crdutils.WithName("test-ccc"),
-				crdutils.WithLabel(gkelabels.ComputeClassLabel),
-				crdutils.WithRules([]crdRules.Rule{
+			crd: crd.NewTestCrd(
+				crd.WithName("test-ccc"),
+				crd.WithLabel(gkelabels.ComputeClassLabel),
+				crd.WithRules([]crdRules.Rule{
 					crdRules.NewRule(
 						crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 					),
@@ -1483,10 +1482,10 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 		},
 		{
 			name: "Source - Cluster (Mixed omitted and explicit fleet-efficiency rules fall back to cluster default lowest-cost)",
-			crd: crdutils.NewTestCrd(
-				crdutils.WithName("test-ccc"),
-				crdutils.WithLabel(gkelabels.ComputeClassLabel),
-				crdutils.WithRules([]crdRules.Rule{
+			crd: crd.NewTestCrd(
+				crd.WithName("test-ccc"),
+				crd.WithLabel(gkelabels.ComputeClassLabel),
+				crd.WithRules([]crdRules.Rule{
 					crdRules.NewRule(
 						crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 					),
@@ -1505,10 +1504,10 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 		},
 		{
 			name: "Source - ComputeClass (Mixed omitted and explicit lowest-cost rules report compute-class source regardless of option order)",
-			crd: crdutils.NewTestCrd(
-				crdutils.WithName("test-ccc"),
-				crdutils.WithLabel(gkelabels.ComputeClassLabel),
-				crdutils.WithRules([]crdRules.Rule{
+			crd: crd.NewTestCrd(
+				crd.WithName("test-ccc"),
+				crd.WithLabel(gkelabels.ComputeClassLabel),
+				crd.WithRules([]crdRules.Rule{
 					crdRules.NewRule(
 						crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 					),
@@ -1527,14 +1526,14 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 		},
 		{
 			name: "Source - ComputeClass (Unmatched ScaleUpAnyway options use AllocationStrategyDefaults)",
-			crd: crdutils.NewTestCrd(
-				crdutils.WithName("test-ccc"),
-				crdutils.WithLabel(gkelabels.ComputeClassLabel),
-				crdutils.WithScaleUpAnyway(),
-				crdutils.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
+			crd: crd.NewTestCrd(
+				crd.WithName("test-ccc"),
+				crd.WithLabel(gkelabels.ComputeClassLabel),
+				crd.WithScaleUpAnyway(),
+				crd.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
 					OnDemand: new(cccv1.AllocationStrategyFleetEfficiency),
 				}),
-				crdutils.WithRules([]crdRules.Rule{
+				crd.WithRules([]crdRules.Rule{
 					crdRules.NewRule(
 						crdRules.WithAllocationStrategyRule(new(cccv1.AllocationStrategyFleetEfficiency)),
 						crdRules.WithNodePoolsRule([]string{"non-matching-pool"}),
@@ -1554,14 +1553,14 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 		},
 		{
 			name: "Source - ComputeClass (Unmatched ScaleUpAnyway options use AllocationStrategyDefaults lowest-cost)",
-			crd: crdutils.NewTestCrd(
-				crdutils.WithName("test-ccc"),
-				crdutils.WithLabel(gkelabels.ComputeClassLabel),
-				crdutils.WithScaleUpAnyway(),
-				crdutils.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
+			crd: crd.NewTestCrd(
+				crd.WithName("test-ccc"),
+				crd.WithLabel(gkelabels.ComputeClassLabel),
+				crd.WithScaleUpAnyway(),
+				crd.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
 					OnDemand: new(cccv1.AllocationStrategyLowestCost),
 				}),
-				crdutils.WithRules([]crdRules.Rule{
+				crd.WithRules([]crdRules.Rule{
 					crdRules.NewRule(
 						crdRules.WithAllocationStrategyRule(new(cccv1.AllocationStrategyFleetEfficiency)),
 						crdRules.WithNodePoolsRule([]string{"non-matching-pool"}),
@@ -1577,11 +1576,11 @@ func TestFleetEfficiencyMetrics(t *testing.T) {
 		},
 		{
 			name: "Source - Cluster (Unmatched ScaleUpAnyway options without AllocationStrategyDefaults inherit cluster default)",
-			crd: crdutils.NewTestCrd(
-				crdutils.WithName("test-ccc"),
-				crdutils.WithLabel(gkelabels.ComputeClassLabel),
-				crdutils.WithScaleUpAnyway(),
-				crdutils.WithRules([]crdRules.Rule{
+			crd: crd.NewTestCrd(
+				crd.WithName("test-ccc"),
+				crd.WithLabel(gkelabels.ComputeClassLabel),
+				crd.WithScaleUpAnyway(),
+				crd.WithRules([]crdRules.Rule{
 					crdRules.NewRule(
 						crdRules.WithNodePoolsRule([]string{"non-matching-pool"}),
 					),
@@ -1767,10 +1766,10 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "explicit lowest-cost overrides explicit fleet-efficiency and cluster default",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithRules([]crdRules.Rule{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithRules([]crdRules.Rule{
 						crdRules.NewRule(
 							crdRules.WithAllocationStrategyRule(new(cccv1.AllocationStrategyLowestCost)),
 							crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
@@ -1793,10 +1792,10 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "explicit lowest-cost on last rule overrides cluster default fleet-efficiency",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithRules([]crdRules.Rule{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithRules([]crdRules.Rule{
 						crdRules.NewRule(
 							crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 						),
@@ -1815,10 +1814,10 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "omitted rule with cluster default lowest-cost overrides fleet-efficiency on sibling rule",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithRules([]crdRules.Rule{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithRules([]crdRules.Rule{
 						crdRules.NewRule(
 							crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 						),
@@ -1856,7 +1855,7 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 					},
 					"test-project",
 					true,
-					crdutils.TestDefaultDataProvider(),
+					crd.TestDefaultDataProvider(),
 					enabledTracker,
 				),
 			},
@@ -1869,10 +1868,10 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "omitted rule with cluster default fleet-efficiency and explicit fleet-efficiency on sibling rule uses fleet-efficiency",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithRules([]crdRules.Rule{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithRules([]crdRules.Rule{
 						crdRules.NewRule(
 							crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 						),
@@ -1909,7 +1908,7 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 					},
 					"test-project",
 					false,
-					crdutils.TestDefaultDataProvider(),
+					crd.TestDefaultDataProvider(),
 					nil,
 				),
 			},
@@ -1921,14 +1920,14 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "unmatched ScaleUpAnyway options use AllocationStrategyDefaults lowest-cost overriding cluster default fleet-efficiency",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithScaleUpAnyway(),
-					crdutils.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithScaleUpAnyway(),
+					crd.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
 						OnDemand: new(cccv1.AllocationStrategyLowestCost),
 					}),
-					crdutils.WithRules([]crdRules.Rule{
+					crd.WithRules([]crdRules.Rule{
 						crdRules.NewRule(
 							crdRules.WithNodePoolsRule([]string{"non-matching-pool"}),
 						),
@@ -1943,11 +1942,11 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "unmatched ScaleUpAnyway options without AllocationStrategyDefaults inherit cluster default",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithScaleUpAnyway(),
-					crdutils.WithRules([]crdRules.Rule{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithScaleUpAnyway(),
+					crd.WithRules([]crdRules.Rule{
 						crdRules.NewRule(
 							crdRules.WithNodePoolsRule([]string{"non-matching-pool"}),
 						),
@@ -1962,11 +1961,11 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "unmatched ScaleUpAnyway Spot options use AllocationStrategyDefaults Spot",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithScaleUpAnyway(),
-					crdutils.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithScaleUpAnyway(),
+					crd.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
 						OnDemand:  new(cccv1.AllocationStrategyLowestCost),
 						Spot:      new(cccv1.AllocationStrategyFleetEfficiency),
 						FlexStart: new(cccv1.AllocationStrategyLowestCost),
@@ -1981,11 +1980,11 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "unmatched ScaleUpAnyway FlexStart options use AllocationStrategyDefaults FlexStart",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithScaleUpAnyway(),
-					crdutils.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithScaleUpAnyway(),
+					crd.WithAllocationStrategyDefaults(&cccv1.AllocationStrategyDefaults{
 						OnDemand:  new(cccv1.AllocationStrategyLowestCost),
 						Spot:      new(cccv1.AllocationStrategyLowestCost),
 						FlexStart: new(cccv1.AllocationStrategyFleetEfficiency),
@@ -2022,7 +2021,7 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 					},
 					"test-project",
 					false,
-					crdutils.TestDefaultDataProvider(),
+					crd.TestDefaultDataProvider(),
 					nil,
 				),
 			},
@@ -2051,7 +2050,7 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 					},
 					"test-project",
 					false,
-					crdutils.TestDefaultDataProvider(),
+					crd.TestDefaultDataProvider(),
 					nil,
 				),
 			},
@@ -2082,7 +2081,7 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 					},
 					"test-project",
 					true,
-					crdutils.TestDefaultDataProvider(),
+					crd.TestDefaultDataProvider(),
 					enabledTracker,
 				),
 			},
@@ -2116,7 +2115,7 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 					},
 					"test-project",
 					false,
-					crdutils.TestDefaultDataProvider(),
+					crd.TestDefaultDataProvider(),
 					nil,
 				),
 			},
@@ -2128,10 +2127,10 @@ func TestFleetEfficiencyFilter_FallbackPrecedenceResolution(t *testing.T) {
 		{
 			name: "inherits cluster default fleet-efficiency",
 			crds: []crd.CRD{
-				crdutils.NewTestCrd(
-					crdutils.WithName("test-ccc"),
-					crdutils.WithLabel(gkelabels.ComputeClassLabel),
-					crdutils.WithRules([]crdRules.Rule{
+				crd.NewTestCrd(
+					crd.WithName("test-ccc"),
+					crd.WithLabel(gkelabels.ComputeClassLabel),
+					crd.WithRules([]crdRules.Rule{
 						crdRules.NewRule(
 							crdRules.WithNodePoolsRule([]string{"pool-fe1"}),
 						),
@@ -2256,9 +2255,9 @@ func TestFleetEfficiencyFilter_PayPerPodWorkloads(t *testing.T) {
 			},
 		},
 	}
-	generalPurposeCcc := crdutils.NewTestCrd(
-		crdutils.WithName(crdRules.GeneralPurposePodFamily),
-		crdutils.WithLabel(gkelabels.ComputeClassLabel),
+	generalPurposeCcc := crd.NewTestCrd(
+		crd.WithName(crdRules.GeneralPurposePodFamily),
+		crd.WithLabel(gkelabels.ComputeClassLabel),
 	)
 	// asReplicaOf returns a copy of pod owned by the given controller. Controllers such as a
 	// StatefulSet mid-rollout or a ProvisioningRequest with several PodSets own pods of different
