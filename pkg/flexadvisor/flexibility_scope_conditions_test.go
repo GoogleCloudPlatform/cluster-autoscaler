@@ -274,9 +274,9 @@ func TestFlexibilityScope_EmitRuleFilteringConditions(t *testing.T) {
 
 				setupScopeAvailability(t, fa, mockProvider, "ccc-1", crd1, tc.availability)
 
-				fa.RegisterFlexibilityScope("ccc-1")
-				// we want the cache to be populated, it's ok to call this for empty instanceConfigKey.
-				fa.AwaitAvailabilitySnapshotWithTimeout("ccc-1", "", firstFetchTimeout)
+				assert.NoError(t, fa.RegisterFlexibilityScope("ccc-1"))
+				// Wait for the cache to be populated.
+				assert.NoError(t, fa.AwaitFlexibilityScopeWithTimeout("ccc-1", firstFetchTimeout))
 
 				mockStatus := &mockCrdStatus{}
 

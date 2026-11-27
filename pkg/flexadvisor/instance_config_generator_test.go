@@ -28,7 +28,6 @@ import (
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	"github.com/stretchr/testify/assert"
 	container "google.golang.org/api/container/v1beta1"
-	gke_api_beta "google.golang.org/api/container/v1beta1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
@@ -167,7 +166,7 @@ func (m *mockInstanceConfigCloudProvider) GetAIZones() ([]string, error) {
 func (m *mockInstanceConfigCloudProvider) GetStandardZones() ([]string, error) {
 	panic("not implemented")
 }
-func (m *mockInstanceConfigCloudProvider) TrimLocationsForMachineConfig(locations []string, machineType string, acceleratorConfig *gke_api_beta.AcceleratorConfig, minCpuPlatform string, diskType string) []string {
+func (m *mockInstanceConfigCloudProvider) TrimLocationsForMachineConfig(locations []string, machineType string, acceleratorConfig *container.AcceleratorConfig, minCpuPlatform string, diskType string) []string {
 	panic("not implemented")
 }
 

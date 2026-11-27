@@ -130,7 +130,8 @@ func TestBalanceScaleUpBetweenGroups(t *testing.T) {
 		withFallbackBalancers func(provider *instanceavailability.MockProvider, experimentsManager experiments.Manager, lister lister.Lister, registerMock func(m *mock.Mock)) nodegroupset.NodeGroupSetProcessor
 	}{
 		{
-			name:     "b/501046868 - locationPolicy == ANY - fallbacks to second FA balancer, propagates result without substracting capacity again",
+			// Regression test for b/501046868.
+			name:     "locationPolicy == ANY - fallbacks to second FA balancer, propagates result without subtracting capacity again",
 			groups:   []cloudprovider.NodeGroup{locationAnyMig1, locationAnyMig2, locationAnyMig3},
 			newNodes: 274,
 			withFallbackBalancers: func(provider *instanceavailability.MockProvider, experimentsManager experiments.Manager, lister lister.Lister, registerMock func(m *mock.Mock)) nodegroupset.NodeGroupSetProcessor {

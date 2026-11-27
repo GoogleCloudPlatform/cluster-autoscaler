@@ -569,7 +569,7 @@ func (g *instanceConfigGenerator) instanceConfigsForMachineTypeFromN1Family(rule
 	return instanceConfigs
 }
 
-// buildInstanceConfig builds InstanceConfig from passed machineType and rule. GpuType & count is taken from rule unless overriden with overrideGpuType and overrideGpuCount
+// buildInstanceConfig builds InstanceConfig from passed machineType and rule. GpuType & count is taken from rule unless overridden with overrideGpuType and overrideGpuCount.
 func (g *instanceConfigGenerator) buildInstanceConfig(rule rules.Rule, machineType machinetypes.MachineType, rank, subRank int, overrideGpuType *string, overrideGpuCount *int) *api.InstanceConfig {
 	gpuType := machineType.GpuType()
 	gpuCount := int(machineType.FixedGpuCount())
