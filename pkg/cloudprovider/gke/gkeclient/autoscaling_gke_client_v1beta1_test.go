@@ -89,7 +89,7 @@ func newTestAutoscalingGkeClientV1beta1(t *testing.T, project, location, cluster
 		t.Fatalf("fatal error: %v", err)
 	}
 
-	gkeClient, err := NewAutoscalingGkeClientV1beta1(service, nil, project, location, clusterName, machineConfigProvider, napMaxNodes, experiments.NewMockManager())
+	gkeClient, err := NewAutoscalingGkeClientV1beta1(service, nil, project, location, clusterName, machineConfigProvider, napMaxNodes, experiments.NewMockManager(), newTestSelfServiceRegistry())
 	if !assert.NoError(t, err) {
 		t.Fatalf("fatal error: %v", err)
 	}

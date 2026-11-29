@@ -25,6 +25,7 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	crdRules "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
@@ -488,6 +489,7 @@ func TestDefaultDataProvider() *testDataProvider {
 		autoprovisioningLocations: []string{"us-central1-a", "us-central1-ai2"},
 		standardZones:             []string{"us-central1-a", "us-central1-b"},
 		aiZones:                   []string{"us-central1-ai1", "us-central1-ai2"},
+		selfService:               selfservice.NewRegistry(nil),
 	}
 }
 
@@ -496,6 +498,7 @@ func TestDataProvider(standardZones []string, aiZones []string, autoprovisioning
 		autoprovisioningLocations: autoprovisioningLocations,
 		standardZones:             standardZones,
 		aiZones:                   aiZones,
+		selfService:               selfservice.NewRegistry(nil),
 	}
 }
 
@@ -506,10 +509,15 @@ type testDataProvider struct {
 	trimmedLocations          []string
 	standardErr               error
 	aiErr                     error
+	selfService               *selfservice.Registry
 }
 
 func (p *testDataProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {
 	return machinetypes.NewMachineConfigProvider(nil)
+}
+
+func (p *testDataProvider) SelfService() *selfservice.Registry {
+	return p.selfService
 }
 
 func (p *testDataProvider) GetAIZones() ([]string, error) {

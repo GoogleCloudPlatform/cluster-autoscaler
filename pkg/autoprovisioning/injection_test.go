@@ -9135,7 +9135,7 @@ func TestSelfServiceGenerator(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			generator := NewSelfServiceGenerator()
+			generator := NewSelfServiceGenerator(selfservice.NewRegistry(nil))
 			params := &nodeGroupParameters{
 				systemLabels: make(map[string]string),
 			}

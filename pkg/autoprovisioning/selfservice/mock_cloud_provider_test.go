@@ -46,8 +46,9 @@ func defaultExperimentsManager() experiments.Manager {
 	return experiments.NewManager(version.Version{}, evaluator)
 }
 
-// initDefaultSelfService initializes the package the same way for all tests.
-func initDefaultSelfService() {
-	InitSelfService(defaultExperimentsManager())
-	SetCloudProvider(&mockCloudProvider{})
+// newTestRegistry creates a Registry configured for unit tests.
+func newTestRegistry() *Registry {
+	r := NewRegistry(defaultExperimentsManager())
+	r.SetCloudProvider(&mockCloudProvider{})
+	return r
 }

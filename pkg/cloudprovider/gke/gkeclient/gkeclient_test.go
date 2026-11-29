@@ -15,28 +15,25 @@
 package gkeclient
 
 import (
-	"os"
-	"testing"
-
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 )
 
-func TestMain(m *testing.M) {
-	selfservice.InitSelfService(experiments.NewMockManagerWithOptions(
+func newTestSelfServiceRegistry() *selfservice.Registry {
+	reg := selfservice.NewRegistry(experiments.NewMockManagerWithOptions(
 		version.Version{1, 30, 0, 0},
 		map[string]bool{
 			experiments.EnableNestedVirtualizationEnabledFlag: true,
 		},
 		map[string]string{},
 	))
-	selfservice.SetCloudProvider(&mockCloudProvider{
+	reg.SetCloudProvider(&mockCloudProvider{
 		isPSC:              true,
 		defaultPrivateNode: false,
 		isAutopilot:        false,
 	})
-	os.Exit(m.Run())
+	return reg
 }
 
 type mockCloudProvider struct {

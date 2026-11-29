@@ -23,6 +23,7 @@ import (
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	gkeclientfake "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
@@ -119,7 +120,7 @@ func newTestCreateOpClient(t *testing.T, opCompletionDelay time.Duration, flags 
 	}
 	apiClient.SetOperationCompletionDelay(opCompletionDelay)
 	expMgr := experiments.NewMockManagerWithOptions(version.Version{}, nil, flags)
-	client, err := gkeclient.NewAutoscalingGkeClientV1beta1(apiClient, nil, "project1", "us-central1-b", "cluster-1", machinetypes.NewMachineConfigProvider(nil), 1000, expMgr)
+	client, err := gkeclient.NewAutoscalingGkeClientV1beta1(apiClient, nil, "project1", "us-central1-b", "cluster-1", machinetypes.NewMachineConfigProvider(nil), 1000, expMgr, selfservice.NewRegistry(expMgr))
 	if err != nil {
 		t.Fatalf("NewAutoscalingGkeClientV1beta1() unexpected error: %v", err)
 	}

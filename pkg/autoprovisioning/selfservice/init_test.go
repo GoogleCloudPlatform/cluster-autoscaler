@@ -15,6 +15,7 @@
 package selfservice
 
 import (
+	"sync"
 	"testing"
 
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
@@ -28,11 +29,9 @@ import (
 // must be complete at that point, otherwise every node pool looks like it does
 // not match its ComputeClass until the next cluster refresh.
 func TestNodepoolMetadataBeforeSetCloudProvider(t *testing.T) {
-	t.Cleanup(initDefaultSelfService)
+	r := NewRegistry(defaultExperimentsManager())
 
-	InitSelfService(defaultExperimentsManager())
-
-	got := NodepoolMetadata(&container.NodePool{
+	got := r.NodepoolMetadata(&container.NodePool{
 		Config: &container.NodeConfig{
 			ShieldedInstanceConfig: &container.ShieldedInstanceConfig{
 				EnableSecureBoot:          false,
@@ -51,27 +50,45 @@ func TestNodepoolMetadataBeforeSetCloudProvider(t *testing.T) {
 }
 
 func TestSetCloudProvider(t *testing.T) {
-	t.Cleanup(initDefaultSelfService)
-
-	InitSelfService(defaultExperimentsManager())
+	r := NewRegistry(defaultExperimentsManager())
 	spec := v1.ComputeClassSpec{NodePoolConfig: &v1.NodePoolConfig{IPType: privateIPType}}
 
 	// Before SetCloudProvider is called, features depending on it fall back to
 	// defaults instead of panicking.
-	assert.NotContains(t, ComputeClassSpecMetadata(spec), privateNodeFromCcc)
+	assert.NotContains(t, r.ComputeClassSpecMetadata(spec), privateNodeFromCcc)
 
-	SetCloudProvider(&mockCloudProvider{isPSC: true})
-	assert.Equal(t, privateNodeTrue, ComputeClassSpecMetadata(spec)[privateNodeFromCcc])
+	r.SetCloudProvider(&mockCloudProvider{isPSC: true})
+	assert.Equal(t, privateNodeTrue, r.ComputeClassSpecMetadata(spec)[privateNodeFromCcc])
 }
 
-func TestNodepoolMetadataBeforeInitSelfService(t *testing.T) {
-	t.Cleanup(initDefaultSelfService)
+func TestRegistryConcurrentIsolation(t *testing.T) {
+	spec := v1.ComputeClassSpec{NodePoolConfig: &v1.NodePoolConfig{IPType: privateIPType}}
 
-	supportedFeatures = nil
+	regPSC := NewRegistry(defaultExperimentsManager())
+	regPSC.SetCloudProvider(&mockCloudProvider{isPSC: true})
 
-	assert.Nil(t, NodepoolMetadata(&container.NodePool{
-		Config: &container.NodeConfig{
-			ShieldedInstanceConfig: &container.ShieldedInstanceConfig{EnableIntegrityMonitoring: true},
-		},
-	}))
+	regNonPSC := NewRegistry(defaultExperimentsManager())
+	regNonPSC.SetCloudProvider(&mockCloudProvider{isPSC: false})
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				if got := regPSC.ComputeClassSpecMetadata(spec)[privateNodeFromCcc]; got != privateNodeTrue {
+					t.Errorf("regPSC.ComputeClassSpecMetadata()[%q] = %q, want %q", privateNodeFromCcc, got, privateNodeTrue)
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				if _, exists := regNonPSC.ComputeClassSpecMetadata(spec)[privateNodeFromCcc]; exists {
+					t.Errorf("regNonPSC.ComputeClassSpecMetadata() unexpectedly contains %q", privateNodeFromCcc)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

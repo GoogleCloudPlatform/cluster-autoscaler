@@ -142,6 +142,13 @@ type gkeCloudProviderImpl struct {
 	experimentsManager    experiments.Manager
 	machineConfigProvider *machinetypes.MachineConfigProvider
 	gkePriceInfo          *GkePriceInfo
+	selfService           *selfservice.Registry
+}
+
+// SelfService returns the self-service feature registry associated with this
+// cloud provider.
+func (p *gkeCloudProviderImpl) SelfService() *selfservice.Registry {
+	return p.selfService
 }
 
 // BuildGkeCloudProvider builds CloudProvider implementation for GKE.
@@ -160,7 +167,11 @@ func BuildGkeCloudProvider(
 	machineConfigProvider *machinetypes.MachineConfigProvider,
 	gkePriceInfo *GkePriceInfo,
 	napMaxNodes int,
+	selfService *selfservice.Registry,
 ) (*gkeCloudProviderImpl, error) {
+	if selfService == nil {
+		return nil, errors.New("selfService registry must not be nil")
+	}
 	region, err := gkeutil.GetRegionFromLocation(location)
 	if err != nil {
 		return nil, err
@@ -181,6 +192,7 @@ func BuildGkeCloudProvider(
 		machineConfigProvider:                machineConfigProvider,
 		gkePriceInfo:                         gkePriceInfo,
 		napMaxNodes:                          napMaxNodes,
+		selfService:                          selfService,
 	}, nil
 }
 
@@ -802,7 +814,7 @@ func (p *gkeCloudProviderImpl) NewNodeGroup(ctx context.Context, machineType str
 
 	// CCC self-service features don't have a chance to set nodePoolSpec until the call to GKE is made.
 	// This allows them to apply mutations if needed: b/407954225.
-	selfservice.UpdateMig(mig, nodePoolSpec.SelfServiceMetadata, nodePoolSpec.AutopilotManaged)
+	p.selfService.UpdateMig(mig, nodePoolSpec.SelfServiceMetadata, nodePoolSpec.AutopilotManaged)
 
 	// Try to build a NodeInfo from autoprovisioning spec. We don't need one right now,
 	// but if it fails later, we'd end up with a node group we can't scale anyway,
@@ -2594,6 +2606,7 @@ type Config struct {
 	ReservationsPuller                  *gceclient.ReservationsPuller
 	ResizableVmCustomThresholdsProvider ekvms_customthresholds.CustomThresholdsProvider
 	ChurnTrackerConfigProvider          ekvms_churntracker.ConfigProvider
+	SelfService                         *selfservice.Registry
 }
 
 // InternalClient contains all the internal client dependencies required by the GkeManager.
@@ -2690,7 +2703,7 @@ func BuildGKE(ctx context.Context, config Config) (*gkeCloudProviderImpl, error)
 	}
 	gkePriceInfo := NewGkePriceInfo(config.MachineConfigProvider, opts.AutopilotEnabled)
 	priceModel := gce.NewGcePriceModel(gkePriceInfo, opts.GCEOptions.LocalSSDDiskSizeProvider)
-	provider, err := BuildGkeCloudProvider(manager, priceModel, rl, opts.AutopilotEnabled, opts.Location, config.GkeDebuggingSnapshotter, opts.CompactPlacementEnabled, opts.ResolveInstanceRefUsingNodePoolLabel, config.Listers.AllPodLister(), opts.GceEndpoint, config.AutoscalingOptionsTracker.ExperimentsManager(), config.MachineConfigProvider, gkePriceInfo, opts.NapMaxNodes)
+	provider, err := BuildGkeCloudProvider(manager, priceModel, rl, opts.AutopilotEnabled, opts.Location, config.GkeDebuggingSnapshotter, opts.CompactPlacementEnabled, opts.ResolveInstanceRefUsingNodePoolLabel, config.Listers.AllPodLister(), opts.GceEndpoint, config.AutoscalingOptionsTracker.ExperimentsManager(), config.MachineConfigProvider, gkePriceInfo, opts.NapMaxNodes, config.SelfService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create GKE cloud provider: %v", err)
 	}

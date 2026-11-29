@@ -15,71 +15,140 @@
 package selfservice
 
 import (
-	"sync"
-
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	container "google.golang.org/api/container/v1beta1"
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
-	"k8s.io/klog/v2"
 )
 
-// InitSelfService initializes supportedFeatures.
-// This function MUST be called before anything else
-// to ensure that features are set and operate correctly.
-// In particular, it has to be called before the GKE cloud provider is built,
-// because building it computes the self-service metadata of all node pools.
-func InitSelfService(experimentsManager experiments.Manager) {
-	// The cloud provider does not exist yet, it is set by SetCloudProvider.
-	privateNodeFeature = newPrivateNode(nil)
-	supportedFeatures = []feature{
-		newNodePoolGroupName(),
-		newWorkloadType(),
-		newConfidentialNodeType(),
-		newCapacityCheckWaitTimeSeconds(),
-		newNodeAutoRepair(),
-		newNodeAutoUpgrade(),
-		newImageStreaming(),
-		newGvnic(),
-		newSandbox(),
-		newResourceManagerTags(),
-		newLocationPolicy(),
-		newLoggingConfig(),
-		privateNodeFeature,
-		newDraFeature(),
-		newAcceleratorNetworkProfile(),
-		newGpuDirect(),
-		newSecureBootFeature(),
-		newWorkloadMetadata(),
-		newInstanceMetadata(),
-		newMaintenanceExclusion(),
-		newNodeDrainConfig(),
-		newNestedVirtualization(experimentsManager),
-		newCustomImage(),
-		newSubnetPriorities(),
-		newAdditionalNetworks(),
-		newNetworkTags(),
-		newContainerdConfig(),
-		newResourceLabels(),
-		newOAuthScopes(),
-		newDisablePodCidrOverprovisionConfig(),
-		newLocalSSDEncryptionMode(),
-		newPerformanceMonitoringUnit(),
+// Registry holds the configured self-service feature handlers for a single
+// autoscaler instance. A Registry is single-owner: callers construct it with
+// NewRegistry, call SetCloudProvider synchronously before starting any
+// autoscaling goroutines, and treat it as read-only thereafter.
+type Registry struct {
+	supportedFeatures  []feature
+	privateNodeFeature *privateNode
+}
+
+// NewRegistry creates a Registry initialized with all supported self-service
+// features. Features that depend on the cloud provider (such as privateNode)
+// require SetCloudProvider to be called once the cloud provider is built; node
+// pool metadata does not depend on the cloud provider and can be computed
+// immediately.
+func NewRegistry(experimentsManager experiments.Manager) *Registry {
+	// The cloud provider does not exist yet; it is set by SetCloudProvider.
+	pn := newPrivateNode(nil)
+	return &Registry{
+		privateNodeFeature: pn,
+		supportedFeatures: []feature{
+			newNodePoolGroupName(),
+			newWorkloadType(),
+			newConfidentialNodeType(),
+			newCapacityCheckWaitTimeSeconds(),
+			newNodeAutoRepair(),
+			newNodeAutoUpgrade(),
+			newImageStreaming(),
+			newGvnic(),
+			newSandbox(),
+			newResourceManagerTags(),
+			newLocationPolicy(),
+			newLoggingConfig(),
+			pn,
+			newDraFeature(),
+			newAcceleratorNetworkProfile(),
+			newGpuDirect(),
+			newSecureBootFeature(),
+			newWorkloadMetadata(),
+			newInstanceMetadata(),
+			newMaintenanceExclusion(),
+			newNodeDrainConfig(),
+			newNestedVirtualization(experimentsManager),
+			newCustomImage(),
+			newSubnetPriorities(),
+			newAdditionalNetworks(),
+			newNetworkTags(),
+			newContainerdConfig(),
+			newResourceLabels(),
+			newOAuthScopes(),
+			newDisablePodCidrOverprovisionConfig(),
+			newLocalSSDEncryptionMode(),
+			newPerformanceMonitoringUnit(),
+		},
 	}
 }
 
 // SetCloudProvider sets the cloud provider used by features that depend on
-// the cluster configuration. The cloud provider only exists once the cluster
-// has been fetched, so this MUST be called after InitSelfService and before
-// the autoscaler loop starts. Node pool metadata does not depend on the cloud
-// provider, so it can be computed before this is called.
-func SetCloudProvider(cp CloudProvider) {
-	if privateNodeFeature == nil {
-		klog.Errorf("SetCloudProvider called before InitSelfService, ignoring")
-		return
+// cluster configuration. Must be called synchronously before the autoscaler loop
+// starts reading from r.
+func (r *Registry) SetCloudProvider(cp CloudProvider) {
+	r.privateNodeFeature.cp = cp
+}
+
+// NodepoolMetadata returns Metadata of the provided Nodepool.
+func (r *Registry) NodepoolMetadata(np *container.NodePool) Metadata {
+	m := make(Metadata)
+	for _, f := range r.supportedFeatures {
+		for k, v := range f.FromNodepool(np) {
+			m[k] = v
+		}
 	}
-	privateNodeFeature.cp = cp
+	return m
+}
+
+// LabelRequirementsMetadata returns Metadata of the provided LabelRequirements.
+func (r *Registry) LabelRequirementsMetadata(req podrequirements.LabelRequirements) Metadata {
+	m := make(Metadata)
+	for _, f := range r.supportedFeatures {
+		for k, v := range f.FromLabelRequirements(req) {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// ComputeClassSpecMetadata returns Metadata of the provided ComputeClassSpec.
+func (r *Registry) ComputeClassSpecMetadata(s v1.ComputeClassSpec) Metadata {
+	m := make(Metadata)
+	for _, f := range r.supportedFeatures {
+		for k, v := range f.FromCccSpec(s) {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// PriorityMetadata returns Metadata of the provided Priority.
+func (r *Registry) PriorityMetadata(p v1.Priority) Metadata {
+	m := make(Metadata)
+	for _, f := range r.supportedFeatures {
+		for k, v := range f.FromPriority(p) {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// UpdateNodePoolLabels modifies the provided NodePool labels based on Metadata.
+func (r *Registry) UpdateNodePoolLabels(labels map[string]string, m Metadata) {
+	for _, f := range r.supportedFeatures {
+		f.ToNodePoolLabels(labels, m)
+	}
+}
+
+// UpdateNodepool modifies the provided Nodepool based on Metadata.
+func (r *Registry) UpdateNodepool(np *container.NodePool, m Metadata) {
+	for _, f := range r.supportedFeatures {
+		f.ToNodepool(np, m)
+	}
+}
+
+// UpdateMig is called by the cloud provider as the final step before NAP
+// creates a MIG for simulation.
+func (r *Registry) UpdateMig(mig GkeMigSetter, m Metadata, autopilotManaged bool) {
+	for _, f := range r.supportedFeatures {
+		f.UpdateMig(mig, m, autopilotManaged)
+	}
 }
 
 // CloudProvider is an interface defining the subset of cloud provider methods
@@ -144,91 +213,4 @@ type internalFeature interface {
 type internalFeatureDefaultImplementation struct{}
 
 func (ds *internalFeatureDefaultImplementation) UpdateMig(mig GkeMigSetter, metadata Metadata, autopilotManaged bool) {
-}
-
-var (
-	// supportedFeatures lists all supported self-service features.
-	// It is set by InitSelfService.
-	supportedFeatures []feature
-
-	// privateNodeFeature is the private node feature registered by
-	// InitSelfService. Its cloud provider is set by SetCloudProvider.
-	privateNodeFeature *privateNode
-
-	uninitializedLogOnce sync.Once
-)
-
-// NodepoolMetadata returns Metadata of provided Nodepool.
-//
-// It returns nil if InitSelfService has not been called yet, so that callers
-// can tell unknown metadata apart from a node pool without self-service
-// features.
-func NodepoolMetadata(np *container.NodePool) Metadata {
-	if supportedFeatures == nil {
-		uninitializedLogOnce.Do(func() {
-			klog.Errorf("Self-service node pool metadata requested before InitSelfService was called")
-		})
-		return nil
-	}
-	m := make(Metadata)
-	for _, f := range supportedFeatures {
-		for k, v := range f.FromNodepool(np) {
-			m[k] = v
-		}
-	}
-	return m
-}
-
-// LabelRequirementsMetadata returns Metadata of provided LabelRequirements
-func LabelRequirementsMetadata(req podrequirements.LabelRequirements) Metadata {
-	m := make(Metadata)
-	for _, f := range supportedFeatures {
-		for k, v := range f.FromLabelRequirements(req) {
-			m[k] = v
-		}
-	}
-	return m
-}
-
-// ComputeClassSpecMetadata returns Metadata of provided ComputeClassSpec
-func ComputeClassSpecMetadata(s v1.ComputeClassSpec) Metadata {
-	m := make(Metadata)
-	for _, f := range supportedFeatures {
-		for k, v := range f.FromCccSpec(s) {
-			m[k] = v
-		}
-	}
-	return m
-}
-
-// PriorityMetadata returns Metadata of provided Priority.
-func PriorityMetadata(p v1.Priority) Metadata {
-	m := make(Metadata)
-	for _, f := range supportedFeatures {
-		for k, v := range f.FromPriority(p) {
-			m[k] = v
-		}
-	}
-	return m
-}
-
-// UpdateNodePoolLabels modifies provided NodePoolSpec based on the provided Metadata.
-func UpdateNodePoolLabels(labels map[string]string, m Metadata) {
-	for _, f := range supportedFeatures {
-		f.ToNodePoolLabels(labels, m)
-	}
-}
-
-// UpdateNodepool modifies provided Nodepool based on the provided Metadata.
-func UpdateNodepool(np *container.NodePool, m Metadata) {
-	for _, f := range supportedFeatures {
-		f.ToNodepool(np, m)
-	}
-}
-
-// UpdateMig is called by cloud provider as the final step before NAP creates a mig for simulation.
-func UpdateMig(mig GkeMigSetter, m Metadata, autopilotManaged bool) {
-	for _, f := range supportedFeatures {
-		f.UpdateMig(mig, m, autopilotManaged)
-	}
 }

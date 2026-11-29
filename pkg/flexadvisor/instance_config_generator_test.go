@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	container "google.golang.org/api/container/v1beta1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
@@ -131,6 +132,10 @@ func (m *mockInstanceConfigCloudProvider) GetMachineType(machineType string, zon
 
 func (m *mockInstanceConfigCloudProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {
 	return machinetypes.NewMachineConfigProvider(nil)
+}
+
+func (m *mockInstanceConfigCloudProvider) SelfService() *selfservice.Registry {
+	return selfservice.NewRegistry(nil)
 }
 
 func (m *mockInstanceConfigCloudProvider) GetClusterInfo() (projectId, location, clusterName string) {

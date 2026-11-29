@@ -81,6 +81,7 @@ type cccCrd struct {
 // DataProvider defines GKE cloud provider methods required by compute class CRD.
 type DataProvider interface {
 	MachineConfigProvider() *machinetypes.MachineConfigProvider
+	SelfService() *selfservice.Registry
 	GetAIZones() ([]string, error)
 	GetStandardZones() ([]string, error)
 	GetAutoprovisioningLocations() []string
@@ -489,7 +490,7 @@ func (ccc *cccCrd) buildRuleFromPriority(p v1.Priority, idx int) rules.Rule {
 	}
 
 	// Add self-service metadata
-	if metadata := selfservice.PriorityMetadata(p); len(metadata) > 0 {
+	if metadata := ccc.provider.SelfService().PriorityMetadata(p); len(metadata) > 0 {
 		ruleOpts = append(ruleOpts, rules.WithSelfServiceRule(metadata))
 	}
 
@@ -841,7 +842,7 @@ func (ccc *cccCrd) SelfServiceMetadata() map[string]string {
 	if ccc == nil || ccc.ComputeClass == nil {
 		return nil
 	}
-	return selfservice.ComputeClassSpecMetadata(ccc.Spec)
+	return ccc.provider.SelfService().ComputeClassSpecMetadata(ccc.Spec)
 }
 
 // UserDefinedLabels returns labels which are defined by the user in the CCC spec.nodePoolConfig.nodeLabels

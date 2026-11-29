@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	gkeapi "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient/api"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
@@ -42,8 +43,8 @@ type multitenancyGkeClientV1beta1 struct {
 
 var _ MultitenancyGKEClient = &multitenancyGkeClientV1beta1{}
 
-func NewMultitenancyGkeClientV1beta1(client gkeapi.Client, clusterTranslator ClusterTranslator, projectId, location, clusterName string, machineConfigProvider *machinetypes.MachineConfigProvider, napMaxNodes int, experimentsManager experiments.Manager) (*multitenancyGkeClientV1beta1, error) {
-	autoscalingGkeClient, err := NewAutoscalingGkeClientV1beta1(client, clusterTranslator, projectId, location, clusterName, machineConfigProvider, napMaxNodes, experimentsManager)
+func NewMultitenancyGkeClientV1beta1(client gkeapi.Client, clusterTranslator ClusterTranslator, projectId, location, clusterName string, machineConfigProvider *machinetypes.MachineConfigProvider, napMaxNodes int, experimentsManager experiments.Manager, selfService *selfservice.Registry) (*multitenancyGkeClientV1beta1, error) {
+	autoscalingGkeClient, err := NewAutoscalingGkeClientV1beta1(client, clusterTranslator, projectId, location, clusterName, machineConfigProvider, napMaxNodes, experimentsManager, selfService)
 	if err != nil {
 		return nil, err
 	}

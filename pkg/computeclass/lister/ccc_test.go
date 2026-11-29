@@ -27,6 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/utils/ptr"
@@ -69,6 +70,10 @@ func (f *fakeCloudProvider) IsDefaultCCCEnabled() bool {
 
 func (f *fakeCloudProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {
 	return machinetypes.NewMachineConfigProvider(nil)
+}
+
+func (f *fakeCloudProvider) SelfService() *selfservice.Registry {
+	return selfservice.NewRegistry(nil)
 }
 
 func (f *fakeCloudProvider) GetStandardZones() ([]string, error) {

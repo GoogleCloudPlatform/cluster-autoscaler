@@ -53,6 +53,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/machineselection"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	gke_backoff "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/backoff"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
@@ -1924,7 +1925,7 @@ func TestNewAutoprovisioningNodeGroupManagerGeneratorsOrder(t *testing.T) {
 		NewConsolidationDelayGenerator(nil),
 		NewExtendedDurationPodGenerator(provider, nil),
 		NewComputeClassGenerator(provider, computeclass_lister.NewMockCrdListerWithLabel(nil, ""), true, true, nil),
-		NewSelfServiceGenerator(),
+		NewSelfServiceGenerator(provider.SelfService()),
 		NewPodIsolationLabelGenerator(provider),
 		NewPodCapacityLabelGenerator(provider),
 		NewLocalSSDConfigGenerator(provider, gkelocalssdsize.NewDynamicLocalSSDDiskSizeProvider(machinetypes.LocalSSDDiskSizes)),
@@ -2379,6 +2380,7 @@ func TestExtendedDurationPodStandardManagedComputeClass(t *testing.T) {
 				mcp,
 				nil,
 				1000,
+				selfservice.NewRegistry(em),
 			)
 			assert.NoError(t, err)
 			assert.Equal(t, tc.flagEnabled, provider.IsEdpOnManagedNodesEnabled())

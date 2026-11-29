@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"sigs.k8s.io/cluster-autoscaler/pkg/config"
@@ -37,7 +38,7 @@ func TestNotEnoughTimeHasPassedSinceCreateCluster(t *testing.T) {
 	gkeManagerMock := &gke.GkeManagerMock{}
 	gkeManagerMock.On("GetAutoprovisioningDefaultFamily").Return(machinetypes.N1)
 
-	gkeCloudProvider, err := gke.BuildGkeCloudProvider(gkeManagerMock, nil, nil, false, "us-test1", nil, false, false, nil, "", nil, nil, nil, 1000)
+	gkeCloudProvider, err := gke.BuildGkeCloudProvider(gkeManagerMock, nil, nil, false, "us-test1", nil, false, false, nil, "", nil, nil, nil, 1000, selfservice.NewRegistry(nil))
 	assert.NoError(t, err)
 	startTime := time.Now()
 

@@ -45,6 +45,7 @@ import (
 
 	nap_interfaces "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/interfaces"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/napcloudprovider"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	resizerequestclient "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/resizerequest"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
@@ -415,6 +416,7 @@ type TestAutoprovisioningCloudProvider struct {
 	isAutopilotNapDefaultFallbackEnabled  bool
 	machineTypesPerZone                   map[string][]string
 	machineConfigProvider                 *machinetypes.MachineConfigProvider
+	selfService                           *selfservice.Registry
 	generalPurposeMachineFamilies         []string
 	nodePoolSpec                          *gkeclient.NodePoolSpec
 }
@@ -757,12 +759,18 @@ func (b *TestAutoprovisioningCloudProviderBuilder) WithTrimmedLocations(zones []
 func (b *TestAutoprovisioningCloudProviderBuilder) Build() *TestAutoprovisioningCloudProvider {
 	p := &TestAutoprovisioningCloudProvider{
 		TestCloudProvider: b.ossBuilder.Build(),
+		selfService:       selfservice.NewRegistry(nil),
 	}
 
 	for _, builder := range b.builders {
 		builder(p)
 	}
+	p.selfService.SetCloudProvider(p)
 	return p
+}
+
+func (cp *TestAutoprovisioningCloudProvider) SelfService() *selfservice.Registry {
+	return cp.selfService
 }
 
 func (cp *TestAutoprovisioningCloudProvider) setNodeGroupsBlockedByServerError(nodeGroups []cloudprovider.NodeGroup) {
@@ -1633,6 +1641,10 @@ func (m *GkeCloudProviderMock) NodeGroupsInNodePool(nodePoolName string) []cloud
 
 func (m *GkeCloudProviderMock) MachineConfigProvider() *machinetypes.MachineConfigProvider {
 	return machinetypes.NewMachineConfigProvider(nil)
+}
+
+func (m *GkeCloudProviderMock) SelfService() *selfservice.Registry {
+	return nil
 }
 
 // used in FakeGkeManager to call real methods where possible

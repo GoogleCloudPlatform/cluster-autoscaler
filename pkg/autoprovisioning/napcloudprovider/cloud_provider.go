@@ -18,6 +18,7 @@ import (
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
@@ -67,6 +68,7 @@ type AutoprovisioningCloudProvider interface {
 	TrimLocationsForMachineConfig(locations []string, machineType string, acceleratorConfig *gke_api_beta.AcceleratorConfig, minCpuPlatform string, diskType string) []string
 	IsArmMachineFallbacksEnabled() bool
 	MachineConfigProvider() *machinetypes.MachineConfigProvider
+	SelfService() *selfservice.Registry
 	IsE2lessRegion() bool
 	GetGeneralPurposeMachineFamilies() []string
 	IsAutopilotNapDefaultFallbackEnabled() bool

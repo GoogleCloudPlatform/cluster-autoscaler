@@ -35,6 +35,7 @@ import (
 
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/dynamicresources"
@@ -598,7 +599,7 @@ func TestGetNodeResourceTargets_DraGpuTpu(t *testing.T) {
 	gkeManagerMock := &gke.GkeManagerMock{}
 	gkeManagerMock.On("GetAutoprovisioningDefaultFamily").Return(machinetypes.N1)
 	machineConfigProvider := machinetypes.NewMachineConfigProvider(nil)
-	provider, _ := gke.BuildGkeCloudProvider(gkeManagerMock, nil, nil, false, "us-test1", nil, false, false, nil, "", nil, machineConfigProvider, nil, 1000)
+	provider, _ := gke.BuildGkeCloudProvider(gkeManagerMock, nil, nil, false, "us-test1", nil, false, false, nil, "", nil, machineConfigProvider, nil, 1000, selfservice.NewRegistry(nil))
 	ctx := &ca_context.AutoscalingContext{CloudProvider: provider}
 	cache := nodetemplate.NewCache(100)
 	processor := NewProcessor(cache) // Centralized Processor
@@ -704,5 +705,5 @@ func TestGetNodeResourceTargets_DraGpuTpu(t *testing.T) {
 }
 
 func buildGkeCloudProvider(gkeManager gke.GkeManager) (cloudprovider.CloudProvider, error) {
-	return gke.BuildGkeCloudProvider(gkeManager, nil, nil, false, "us-test1", nil, false, false, nil, "", nil, nil, nil, 1000)
+	return gke.BuildGkeCloudProvider(gkeManager, nil, nil, false, "us-test1", nil, false, false, nil, "", nil, nil, nil, 1000, selfservice.NewRegistry(nil))
 }

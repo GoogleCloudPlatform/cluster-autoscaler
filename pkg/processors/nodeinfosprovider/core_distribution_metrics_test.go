@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
@@ -253,7 +254,7 @@ func TestUpdateCoreDistribution(t *testing.T) {
 			manager := &gke.GkeManagerMock{}
 			manager.On("GetZonesInRegion", "us-central1").Return(allZones, nil).Once()
 			manager.On("GetAutoprovisioningDefaultFamily").Return(machinetypes.E2)
-			provider, err := gke.BuildGkeCloudProvider(manager, nil, nil, true, "us-central1", nil, false, false, nil, "", nil, nil, nil, 1000)
+			provider, err := gke.BuildGkeCloudProvider(manager, nil, nil, true, "us-central1", nil, false, false, nil, "", nil, nil, nil, 1000, selfservice.NewRegistry(nil))
 			if err != nil {
 				t.Fatalf("gke.BuildGkeCloudProvider() error = %v", err)
 			}
