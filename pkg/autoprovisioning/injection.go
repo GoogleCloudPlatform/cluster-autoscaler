@@ -3660,17 +3660,19 @@ func (s *ResourceLabelsGenerator) UpdateNodePoolSpec(spec *gkeclient.NodePoolSpe
 	return nil
 }
 
-// SelfServiceGenerator is responsible for passing self-service features
-type SelfServiceGenerator struct{}
-
-func NewSelfServiceGenerator() *SelfServiceGenerator {
-	return &SelfServiceGenerator{}
+// SelfServiceGenerator is responsible for passing self-service features.
+type SelfServiceGenerator struct {
+	selfService *selfservice.Registry
 }
 
-func (*SelfServiceGenerator) UpdateRequirements(ngReq *nodeGroupRequirements, podReq *podrequirements.Requirements, _ machinetypes.GpuRequest, _ TpuRequest) caerrors.AutoscalerError {
+func NewSelfServiceGenerator(r *selfservice.Registry) *SelfServiceGenerator {
+	return &SelfServiceGenerator{selfService: r}
+}
+
+func (g *SelfServiceGenerator) UpdateRequirements(ngReq *nodeGroupRequirements, podReq *podrequirements.Requirements, _ machinetypes.GpuRequest, _ TpuRequest) caerrors.AutoscalerError {
 	// Add pod requirements self-service
 	selfServiceMetadata := make(selfservice.Metadata)
-	for k, v := range selfservice.LabelRequirementsMetadata(podReq.LabelReq) {
+	for k, v := range g.selfService.LabelRequirementsMetadata(podReq.LabelReq) {
 		selfServiceMetadata[k] = v
 	}
 	if len(selfServiceMetadata) > 0 {
@@ -3714,7 +3716,7 @@ func (*SelfServiceGenerator) UpdateParameters(params *nodeGroupParameters, ngReq
 	return nil
 }
 
-func (*SelfServiceGenerator) UpdateNodePoolSpec(spec *gkeclient.NodePoolSpec, systemLabels map[string]string, _ map[string]resource.Quantity) error {
+func (g *SelfServiceGenerator) UpdateNodePoolSpec(spec *gkeclient.NodePoolSpec, systemLabels map[string]string, _ map[string]resource.Quantity) error {
 	if metadataString, exist := systemLabels[gkelabels.SelfServiceLabelKey]; exist {
 		// TODO(go/gkecl/1159622): Remove the unmarshaling once the NewNodeGroup refactor is merged
 		metadataBytes := []byte(metadataString)
@@ -3728,7 +3730,7 @@ func (*SelfServiceGenerator) UpdateNodePoolSpec(spec *gkeclient.NodePoolSpec, sy
 		if spec.Labels == nil {
 			spec.Labels = make(map[string]string)
 		}
-		selfservice.UpdateNodePoolLabels(spec.Labels, metadata)
+		g.selfService.UpdateNodePoolLabels(spec.Labels, metadata)
 	}
 	return nil
 }

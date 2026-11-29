@@ -23,6 +23,7 @@ import (
 	"golang.org/x/oauth2"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/rest"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	fakeapi "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"sigs.k8s.io/cluster-autoscaler/pkg/loop"
@@ -72,7 +73,8 @@ func TestBuilder_Overrides(t *testing.T) {
 		WithLocation(location).
 		WithProject(project)
 
-	gkeClient := MustCreateGKEClient(fakeGkeApiClient, nil, project, location, fakeOptions, provConfigInformer, machineConfigProvider, fakeExperimentManager)
+	selfService := selfservice.NewRegistry(fakeExperimentManager)
+	gkeClient := MustCreateGKEClient(fakeGkeApiClient, nil, project, location, fakeOptions, provConfigInformer, machineConfigProvider, fakeExperimentManager, selfService)
 	fakeInformerFactory := informers.NewSharedInformerFactory(nil, 0)
 	fakeCbClient, err := cbclient.NewCapacityBufferClient(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	assert.NoError(t, err)
@@ -80,6 +82,7 @@ func TestBuilder_Overrides(t *testing.T) {
 
 	// TODO(b/450181314): Refactor this test passing fake clients once are available.
 	b := NewBuilder(tracker).
+		WithSelfService(selfService).
 		WithCAVersion(fakeCAVersion).
 		WithProjectID(project).
 		WithLocation(location).

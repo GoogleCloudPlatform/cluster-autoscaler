@@ -137,7 +137,8 @@ func configureStubClients(ctx context.Context, builder *internalautoscaler.Build
 	location := builder.GetLocation()
 	provConfigInformer := builder.GetProviderConfigInformer()
 	machineConfigProvider := builder.GetMachineConfigProvider()
-	gkeClient := internalautoscaler.MustCreateGKEClient(gkeApiClient, nil, projectID, location, options, provConfigInformer, machineConfigProvider, optsTracker.ExperimentsManager())
+	selfService := builder.GetSelfService()
+	gkeClient := internalautoscaler.MustCreateGKEClient(gkeApiClient, nil, projectID, location, options, provConfigInformer, machineConfigProvider, optsTracker.ExperimentsManager(), selfService)
 
 	return builder.
 		WithNodeSizeRecommenderFactory(nodesizerecommender.DefaultFactory).

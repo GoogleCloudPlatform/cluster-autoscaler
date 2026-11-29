@@ -26,6 +26,7 @@ import (
 	"google.golang.org/api/googleapi"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
@@ -337,7 +338,7 @@ func TestBalancerChainScaleUpAndNotifying(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			gkeManager := &gke.GkeManagerMock{}
 
-			gkeProvider, _ := gke.BuildGkeCloudProvider(gkeManager, nil, nil, true, "us-test1", nil, false, false, nil, "", nil, nil, nil, 1000)
+			gkeProvider, _ := gke.BuildGkeCloudProvider(gkeManager, nil, nil, true, "us-test1", nil, false, false, nil, "", nil, nil, nil, 1000, selfservice.NewRegistry(nil))
 
 			iaProvider := new(instanceavailability.MockProvider)
 			iaProvider.On("IncrementFlexAdvisorCacheQueryCount", mock.Anything, mock.Anything, mock.Anything).Maybe().Return()
@@ -503,7 +504,7 @@ func TestBalancerChainScaleUpTimeoutFallback_GceClient(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 
-				gkeProvider, _ := gke.BuildGkeCloudProvider(gkeManager, nil, nil, true, "us-test1", nil, false, false, nil, "", nil, machinetypes.NewMachineConfigProvider(nil), nil, 1000)
+				gkeProvider, _ := gke.BuildGkeCloudProvider(gkeManager, nil, nil, true, "us-test1", nil, false, false, nil, "", nil, machinetypes.NewMachineConfigProvider(nil), nil, 1000, selfservice.NewRegistry(nil))
 
 				// --- 2. Arrange: ComputeClass CRD & Lister Setup ---
 				mockLister := lister.NewMockCrdListerWithLabel([]crd.CRD{

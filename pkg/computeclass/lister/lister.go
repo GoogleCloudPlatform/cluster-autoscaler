@@ -19,6 +19,7 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
@@ -29,6 +30,7 @@ type listerCloudProvider interface {
 	IsAutopilotEnabled() bool
 	IsDefaultCCCEnabled() bool
 	MachineConfigProvider() *machinetypes.MachineConfigProvider
+	SelfService() *selfservice.Registry
 	GetAIZones() ([]string, error)
 	GetStandardZones() ([]string, error)
 	GetAutoprovisioningLocations() []string

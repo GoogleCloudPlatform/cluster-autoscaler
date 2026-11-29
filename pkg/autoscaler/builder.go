@@ -192,6 +192,7 @@ type Builder struct {
 
 	networkMatcher       networking.Matcher
 	capacityBufferClient *cbclient.CapacityBufferClient
+	selfService          *selfservice.Registry
 }
 
 // This helper struct is a way to deal with mutual dependency between
@@ -230,7 +231,19 @@ type ProviderConfigManager interface {
 func NewBuilder(optionsTracker *optstracking.OptionsTracker) *Builder {
 	return &Builder{
 		optsTracker: optionsTracker,
+		selfService: selfservice.NewRegistry(optionsTracker.ExperimentsManager()),
 	}
+}
+
+// WithSelfService allows injecting an isolated self-service feature registry.
+func (b *Builder) WithSelfService(r *selfservice.Registry) *Builder {
+	b.selfService = r
+	return b
+}
+
+// GetSelfService returns the configured self-service feature registry.
+func (b *Builder) GetSelfService() *selfservice.Registry {
+	return b.selfService
 }
 
 // GetOptionsTracker returns the configured projectID.
@@ -677,11 +690,6 @@ func (b *Builder) Build(
 	reservationsPuller := gceclient.NewReservationsPuller(b.gceClient, b.consumableReservationsClient, experimentsManager, zonesProvider, b.projectID, autoscalingOptions.EnableConsumablePuller)
 	go reservationsPuller.Run(bgContext)
 
-	// Self-service features must be registered before the GKE cloud provider is
-	// built, because BuildGKE builds the node pool specs, including their
-	// self-service metadata. The cloud provider is set once it exists.
-	selfservice.InitSelfService(experimentsManager)
-
 	// Create GKE cloud provider.
 	cloudProvider, err := gke.BuildGKE(bgContext, gke.Config{
 		ProjectId: b.projectID,
@@ -719,6 +727,7 @@ func (b *Builder) Build(
 		ReservationsPuller:                  reservationsPuller,
 		ResizableVmCustomThresholdsProvider: resizableVmCustomThresholdsProvider,
 		ChurnTrackerConfigProvider:          churnTrackerConfigProvider,
+		SelfService:                         b.selfService,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("error building GKE: %v", err)
@@ -728,7 +737,7 @@ func (b *Builder) Build(
 		b.npcCrdLister.SetCloudProvider(cloudProvider)
 	}
 
-	selfservice.SetCloudProvider(cloudProvider)
+	b.selfService.SetCloudProvider(cloudProvider)
 	// The custom resources processor is created before the cloud provider but
 	// needs it for machine config and available resources. Set it here, before
 	// the informers start and before any goroutine (e.g. the CCC validator)

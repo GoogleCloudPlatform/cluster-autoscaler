@@ -16,7 +16,6 @@ package selfservice
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
@@ -31,12 +30,8 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func TestMain(m *testing.M) {
-	initDefaultSelfService()
-	os.Exit(m.Run())
-}
-
 func TestNodepoolMetadata(t *testing.T) {
+	reg := newTestRegistry()
 	testCases := []struct {
 		name         string
 		nodepool     *container.NodePool
@@ -740,13 +735,14 @@ func TestNodepoolMetadata(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			metadata := NodepoolMetadata(tc.nodepool)
+			metadata := reg.NodepoolMetadata(tc.nodepool)
 			assert.Equal(t, tc.wantMetadata, metadata)
 		})
 	}
 }
 
 func TestPodRequirementsMetadata(t *testing.T) {
+	reg := newTestRegistry()
 	testCases := []struct {
 		name         string
 		req          podrequirements.LabelRequirements
@@ -786,13 +782,14 @@ func TestPodRequirementsMetadata(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			metadata := LabelRequirementsMetadata(tc.req)
+			metadata := reg.LabelRequirementsMetadata(tc.req)
 			assert.Equal(t, tc.wantMetadata, metadata)
 		})
 	}
 }
 
 func TestComputeClassSpecMetadata(t *testing.T) {
+	reg := newTestRegistry()
 	testCases := []struct {
 		name         string
 		spec         v1.ComputeClassSpec
@@ -1332,13 +1329,14 @@ func TestComputeClassSpecMetadata(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			metadata := ComputeClassSpecMetadata(tc.spec)
+			metadata := reg.ComputeClassSpecMetadata(tc.spec)
 			assert.Equal(t, tc.wantMetadata, metadata)
 		})
 	}
 }
 
 func TestPriorityMetadata(t *testing.T) {
+	reg := newTestRegistry()
 	testCases := []struct {
 		name         string
 		priority     v1.Priority
@@ -1473,13 +1471,14 @@ func TestPriorityMetadata(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			metadata := PriorityMetadata(tc.priority)
+			metadata := reg.PriorityMetadata(tc.priority)
 			assert.Equal(t, tc.wantMetadata, metadata)
 		})
 	}
 }
 
 func TestUpdateNodePoolLabels(t *testing.T) {
+	reg := newTestRegistry()
 	testCases := []struct {
 		name       string
 		metadata   Metadata
@@ -1600,13 +1599,14 @@ func TestUpdateNodePoolLabels(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			labels := make(map[string]string)
-			UpdateNodePoolLabels(labels, tc.metadata)
+			reg.UpdateNodePoolLabels(labels, tc.metadata)
 			assert.Equal(t, tc.wantLabels, labels)
 		})
 	}
 }
 
 func TestUpdateNodepool(t *testing.T) {
+	reg := newTestRegistry()
 	testCases := []struct {
 		name         string
 		nodepool     *container.NodePool
@@ -2191,7 +2191,7 @@ func TestUpdateNodepool(t *testing.T) {
 			if nodepool == nil {
 				nodepool = &container.NodePool{}
 			}
-			UpdateNodepool(nodepool, tc.metadata)
+			reg.UpdateNodepool(nodepool, tc.metadata)
 			assert.Equal(t, tc.wantNodepool, nodepool)
 		})
 	}
@@ -2199,11 +2199,6 @@ func TestUpdateNodepool(t *testing.T) {
 
 // TODO(b/539947856): Remove once Giraffe experiment is concluded
 func TestNestedVirtualizationDisabled(t *testing.T) {
-	t.Cleanup(func() {
-		// Reset InitSelfService for other tests
-		initDefaultSelfService()
-	})
-
 	testCases := []struct {
 		name               string
 		experimentsManager experiments.Manager
@@ -2234,7 +2229,7 @@ func TestNestedVirtualizationDisabled(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			InitSelfService(tc.experimentsManager)
+			reg := NewRegistry(tc.experimentsManager)
 
 			t.Run("FromNodepool", func(t *testing.T) {
 				np := &container.NodePool{
@@ -2245,7 +2240,7 @@ func TestNestedVirtualizationDisabled(t *testing.T) {
 						},
 					},
 				}
-				meta := NodepoolMetadata(np)
+				meta := reg.NodepoolMetadata(np)
 				_, ok := meta[NestedVirtualizationMetadataKey]
 				assert.False(t, ok, "FromNodepool should not extract NestedVirtualizationMetadataKey when feature is disabled")
 			})
@@ -2254,7 +2249,7 @@ func TestNestedVirtualizationDisabled(t *testing.T) {
 				p := v1.Priority{
 					EnableNestedVirtualization: ptr.To(true),
 				}
-				meta := PriorityMetadata(p)
+				meta := reg.PriorityMetadata(p)
 				_, ok := meta[NestedVirtualizationMetadataKey]
 				assert.False(t, ok, "FromPriority should not extract NestedVirtualizationMetadataKey when feature is disabled")
 			})
@@ -2273,13 +2268,13 @@ func TestNestedVirtualizationDisabled(t *testing.T) {
 					},
 				}
 
-				UpdateNodepool(nodepool, Metadata{})
+				reg.UpdateNodepool(nodepool, Metadata{})
 				assert.Equal(t, expectedNodepool, nodepool, "UpdateNodepool should not modify nodepool when feature is disabled")
 
 				fakeMetadata := Metadata{
 					NestedVirtualizationMetadataKey: "true",
 				}
-				UpdateNodepool(nodepool, fakeMetadata)
+				reg.UpdateNodepool(nodepool, fakeMetadata)
 				assert.Equal(t, expectedNodepool, nodepool, "UpdateNodepool should not modify nodepool even if metadata contains key when feature is disabled")
 			})
 		})
@@ -2287,7 +2282,7 @@ func TestNestedVirtualizationDisabled(t *testing.T) {
 }
 
 func TestArrayFeaturesMatchingUnordered(t *testing.T) {
-	initDefaultSelfService()
+	reg := newTestRegistry()
 
 	t.Run("NetworkTags matches regardless of order and reconstructs sorted", func(t *testing.T) {
 		spec := v1.ComputeClassSpec{
@@ -2300,12 +2295,12 @@ func TestArrayFeaturesMatchingUnordered(t *testing.T) {
 				Tags: []string{"lessgo", "hello"},
 			},
 		}
-		specMetadata := ComputeClassSpecMetadata(spec)
-		npMetadata := NodepoolMetadata(np)
+		specMetadata := reg.ComputeClassSpecMetadata(spec)
+		npMetadata := reg.NodepoolMetadata(np)
 		assert.Equal(t, specMetadata, npMetadata)
 
 		targetNp := &container.NodePool{}
-		UpdateNodepool(targetNp, specMetadata)
+		reg.UpdateNodepool(targetNp, specMetadata)
 		assert.Equal(t, []string{"hello", "lessgo"}, targetNp.Config.Tags)
 	})
 
@@ -2320,12 +2315,12 @@ func TestArrayFeaturesMatchingUnordered(t *testing.T) {
 				OauthScopes: []string{"https://www.googleapis.com/auth/compute", "https://www.googleapis.com/auth/devstorage.read_only"},
 			},
 		}
-		specMetadata := ComputeClassSpecMetadata(spec)
-		npMetadata := NodepoolMetadata(np)
+		specMetadata := reg.ComputeClassSpecMetadata(spec)
+		npMetadata := reg.NodepoolMetadata(np)
 		assert.Equal(t, specMetadata, npMetadata)
 
 		targetNp := &container.NodePool{}
-		UpdateNodepool(targetNp, specMetadata)
+		reg.UpdateNodepool(targetNp, specMetadata)
 		assert.Equal(t, []string{"https://www.googleapis.com/auth/compute", "https://www.googleapis.com/auth/devstorage.read_only"}, targetNp.Config.OauthScopes)
 	})
 
@@ -2353,10 +2348,10 @@ func TestArrayFeaturesMatchingUnordered(t *testing.T) {
 				},
 			},
 		}
-		specMetadata := ComputeClassSpecMetadata(spec)
+		specMetadata := reg.ComputeClassSpecMetadata(spec)
 
 		targetNp := &container.NodePool{}
-		UpdateNodepool(targetNp, specMetadata)
+		reg.UpdateNodepool(targetNp, specMetadata)
 		assert.Equal(t, []*container.AdditionalNodeNetworkConfig{
 			{
 				Network:    "net-1",
@@ -2377,7 +2372,7 @@ func TestArrayFeaturesMatchingUnordered(t *testing.T) {
 			},
 		}, targetNp.NetworkConfig.AdditionalPodNetworkConfigs)
 
-		npMetadata := NodepoolMetadata(targetNp)
+		npMetadata := reg.NodepoolMetadata(targetNp)
 		assert.Equal(t, specMetadata[additionalNetworksKey], npMetadata[additionalNetworksKey])
 	})
 }
@@ -2422,9 +2417,10 @@ func TestImageStreamingToNodepoolMarshalJSON(t *testing.T) {
 		},
 	}
 
+	reg := NewRegistry(nil)
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			UpdateNodepool(tc.initial, tc.metadata)
+			reg.UpdateNodepool(tc.initial, tc.metadata)
 			if !assert.NotNil(t, tc.initial.Config) || !assert.NotNil(t, tc.initial.Config.GcfsConfig) {
 				return
 			}

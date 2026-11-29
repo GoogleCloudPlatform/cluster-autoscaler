@@ -119,6 +119,7 @@ type autoscalingGkeClientV1beta1 struct {
 
 	machineConfigProvider *machinetypes.MachineConfigProvider
 	experimentsManager    experiments.Manager
+	selfService           *selfservice.Registry
 
 	napMaxNodes int
 }
@@ -134,7 +135,10 @@ type ClusterTranslator interface {
 }
 
 // NewAutoscalingGkeClientV1beta1 creates a new client for communicating with GKE v1beta1 API.
-func NewAutoscalingGkeClientV1beta1(apiClient gkeapi.Client, clusterTranslator ClusterTranslator, projectId, location, clusterName string, provider *machinetypes.MachineConfigProvider, napMaxNodes int, experimentsManager experiments.Manager) (*autoscalingGkeClientV1beta1, error) {
+func NewAutoscalingGkeClientV1beta1(apiClient gkeapi.Client, clusterTranslator ClusterTranslator, projectId, location, clusterName string, provider *machinetypes.MachineConfigProvider, napMaxNodes int, experimentsManager experiments.Manager, selfService *selfservice.Registry) (*autoscalingGkeClientV1beta1, error) {
+	if selfService == nil {
+		return nil, errors.New("selfService registry must not be nil")
+	}
 	autoscalingGkeClient := &autoscalingGkeClientV1beta1{
 		apiClient:             apiClient,
 		clusterTranslator:     clusterTranslator,
@@ -145,6 +149,7 @@ func NewAutoscalingGkeClientV1beta1(apiClient gkeapi.Client, clusterTranslator C
 		operationPollInterval: defaultOperationPollInterval,
 		machineConfigProvider: provider,
 		experimentsManager:    experimentsManager,
+		selfService:           selfService,
 		napMaxNodes:           napMaxNodes,
 	}
 
@@ -291,7 +296,7 @@ func (m *autoscalingGkeClientV1beta1) GetCluster() (Cluster, error) {
 				ServiceAccount:                pool.Config.ServiceAccount,
 				LinuxNodeConfig:               linuxNodeConfig(pool.Config.LinuxNodeConfig),
 				KubeletConfig:                 nodeKubeletConfig(pool.Config.KubeletConfig),
-				SelfServiceMetadata:           selfservice.NodepoolMetadata(pool),
+				SelfServiceMetadata:           m.selfService.NodepoolMetadata(pool),
 				UpgradeSettings:               pool.UpgradeSettings,
 				Subnetwork:                    subnet,
 				PlacementGroup:                placementGroup(pool),
@@ -1024,7 +1029,7 @@ func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *N
 
 	m.applyDefaults(&createRequest, defaults)
 
-	selfservice.UpdateNodepool(pool, spec.SelfServiceMetadata)
+	m.selfService.UpdateNodepool(pool, spec.SelfServiceMetadata)
 
 	if m.clusterTranslator != nil {
 		m.clusterTranslator.ToGkeApi(pool, spec)

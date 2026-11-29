@@ -76,7 +76,7 @@ func TestBuildGkeCloudProvider(t *testing.T) {
 		map[string]int64{cloudprovider.ResourceNameCores: 1, cloudprovider.ResourceNameMemory: 10000000},
 		map[string]int64{cloudprovider.ResourceNameCores: 10, cloudprovider.ResourceNameMemory: 100000000})
 
-	provider, err := BuildGkeCloudProvider(gkeManagerMock, nil, resourceLimiter, false, "us-test1", &gkedebuggingsnapshot.GkeDebuggingSnapshotter{}, false, false, nil, "", nil, nil, nil, napMaxNodes)
+	provider, err := BuildGkeCloudProvider(gkeManagerMock, nil, resourceLimiter, false, "us-test1", &gkedebuggingsnapshot.GkeDebuggingSnapshotter{}, false, false, nil, "", nil, nil, nil, napMaxNodes, selfservice.NewRegistry(nil))
 	assert.NoError(t, err)
 	assert.NotNil(t, provider)
 }
@@ -583,6 +583,7 @@ func TestMig(t *testing.T) {
 		gkeManager:            gkeManagerMock,
 		machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
 		napMaxNodes:           napMaxNodes,
+		selfService:           selfservice.NewRegistry(nil),
 	}
 
 	// Test NewNodeGroup.
@@ -1767,6 +1768,7 @@ func TestNewNodeNameWithCompactPlacement(t *testing.T) {
 		compactPlacementEnabled: true,
 		nodePoolSpecBuilders:    []napcloudprovider.NodePoolSpecBuilder{placementSetter{}},
 		machineConfigProvider:   machinetypes.NewMachineConfigProvider(nil),
+		selfService:             selfservice.NewRegistry(nil),
 	}
 
 	zone := "ss-moon-1"
@@ -1813,6 +1815,7 @@ func TestNewNodeLocationPolicyDefaultsToAnyForSpot(t *testing.T) {
 		gkeManager:            gkeManagerMock,
 		nodePoolSpecBuilders:  []napcloudprovider.NodePoolSpecBuilder{mockSpotNodePoolSpecBuilder},
 		machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
+		selfService:           selfservice.NewRegistry(nil),
 	}
 
 	zone := "ss-moon-1"
@@ -1859,6 +1862,7 @@ func TestNewNodeLocationPolicyUsesSelfService(t *testing.T) {
 		gkeManager:            gkeManagerMock,
 		nodePoolSpecBuilders:  []napcloudprovider.NodePoolSpecBuilder{mockSelfServiceNodePoolSpecBuilder},
 		machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
+		selfService:           selfservice.NewRegistry(nil),
 	}
 
 	zone := "ss-moon-1"
@@ -1907,6 +1911,7 @@ func TestNewNodeGroupPrivateNodeTaint(t *testing.T) {
 				gkeManager:            gkeManagerMock,
 				nodePoolSpecBuilders:  []napcloudprovider.NodePoolSpecBuilder{&mockPrivateNodeSpecBuilder{autopilotManaged: tc.autopilotManaged}},
 				machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
+				selfService:           selfservice.NewRegistry(nil),
 			}
 			zone := "ss-moon-1"
 			gkeManagerMock.On("GetProjectId").Return("project1")
@@ -1994,6 +1999,7 @@ func TestNodePoolNameWithAutopilotForNewNodeGroup(t *testing.T) {
 		gkeManager:            gkeManagerMock,
 		autopilotEnabled:      true,
 		machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
+		selfService:           selfservice.NewRegistry(nil),
 	}
 
 	zone := "us-west1-b"
@@ -2056,6 +2062,7 @@ func TestReservationAffinityDefaulting(t *testing.T) {
 				gkeManager:            gkeManagerMock,
 				autopilotEnabled:      tc.autopilotEnabled,
 				machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
+				selfService:           selfservice.NewRegistry(nil),
 			}
 
 			zone := "us-west1-b"
@@ -2097,6 +2104,7 @@ func TestNodePoolNameForNewNodeGroup(t *testing.T) {
 	gke := &gkeCloudProviderImpl{
 		gkeManager:            gkeManagerMock,
 		machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
+		selfService:           selfservice.NewRegistry(nil),
 	}
 
 	zone := "us-west1-b"
@@ -3307,6 +3315,7 @@ func TestAcceleratorSliceNodeGroupMaxSize(t *testing.T) {
 					placementSetter{puller: placement.NewFakeResourcePolicyPullerProvider([]*gceclient.GceResourcePolicy{&policy}, nil)},
 				},
 				machineConfigProvider: machinetypes.NewMachineConfigProvider(nil),
+				selfService:           selfservice.NewRegistry(nil),
 			}
 			nodeGroup, err := gke.NewNodeGroup(context.TODO(), tc.machineType, make(map[string]string), systemLabels, nil, nil)
 			assert.NoError(t, err)
@@ -3842,7 +3851,7 @@ func TestRefreshClearsRecommendations(t *testing.T) {
 	gkeManagerMock.On("Refresh").Return(nil).Once()
 	gkeManagerMock.On("ClearRecommendations").Return().Once()
 
-	provider, err := BuildGkeCloudProvider(gkeManagerMock, nil, nil, true, "us-central1", nil, false, false, nil, "", nil, nil, nil, 1000)
+	provider, err := BuildGkeCloudProvider(gkeManagerMock, nil, nil, true, "us-central1", nil, false, false, nil, "", nil, nil, nil, 1000, selfservice.NewRegistry(nil))
 	assert.NoError(t, err)
 
 	err = provider.Refresh(context.Background())

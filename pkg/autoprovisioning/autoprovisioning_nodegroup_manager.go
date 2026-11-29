@@ -208,7 +208,7 @@ func NewAutoprovisioningNodeGroupManager(opts AutoprovisioningNodeGroupManagerOp
 	nodeGroupOptionsGenerators = append(nodeGroupOptionsGenerators, generator)
 	specGenerators = append(specGenerators, computeClassGenerator)
 	nodeGroupRequirementsGenerators = append(nodeGroupRequirementsGenerators, computeClassGenerator, rg)
-	selfServiceGenerator := NewSelfServiceGenerator()
+	selfServiceGenerator := NewSelfServiceGenerator(opts.CloudProvider.SelfService())
 	specGenerators = append(specGenerators, selfServiceGenerator)
 	podIsolationCPULabelGenerator := NewPodIsolationLabelGenerator(opts.CloudProvider)
 	podCapacityLabelGenerator := NewPodCapacityLabelGenerator(opts.CloudProvider)

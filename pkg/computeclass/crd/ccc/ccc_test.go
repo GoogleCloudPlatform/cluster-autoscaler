@@ -16,7 +16,6 @@ package ccc
 
 import (
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -41,11 +40,6 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
 )
-
-func TestMain(m *testing.M) {
-	selfservice.InitSelfService(nil)
-	os.Exit(m.Run())
-}
 
 func TestNewCccCrd(t *testing.T) {
 	familyName := "e2"
@@ -2401,7 +2395,7 @@ func TestCccAutoscalingPolicy(t *testing.T) {
 				},
 			}
 
-			gotCrd := NewCccCrd(ccc, "", false, nil, testOptionsTracker(nil))
+			gotCrd := NewCccCrd(ccc, "", false, crd.TestDefaultDataProvider(), testOptionsTracker(nil))
 			assert.Equal(t, gotCrd.ConsolidationDelay(), test.wantScaleDownUnneededTime)
 			assert.Equal(t, gotCrd.ConsolidationThreshold(), test.wantScaleDownUtilizationThreshold)
 			assert.Equal(t, gotCrd.GPUConsolidationThreshold(), test.wantScaleDownGpuUtilizationThreshold)
@@ -2467,7 +2461,7 @@ func TestCCCEnsureAllDaemonSetPodsRunning(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			gotCrd := NewCccCrd(tc.ccc, "", false, nil, testOptionsTracker(nil))
+			gotCrd := NewCccCrd(tc.ccc, "", false, crd.TestDefaultDataProvider(), testOptionsTracker(nil))
 
 			if got := gotCrd.EnsureAllDaemonSetPodsRunning(); got != tc.wantEnsureAllDaemonSetPodsRunning {
 				t.Errorf("invalid EnsureAllDaemonSetPodsRunning, want: %t, got: %t", tc.wantEnsureAllDaemonSetPodsRunning, got)
@@ -2858,7 +2852,7 @@ func TestCccSpecSelfService(t *testing.T) {
 		},
 	}
 	for _, tc := range testCases {
-		gotCrd := NewCccCrd(tc.ccc, "", false, nil, testOptionsTracker(nil))
+		gotCrd := NewCccCrd(tc.ccc, "", false, crd.TestDefaultDataProvider(), testOptionsTracker(nil))
 		assert.Equal(t, fmt.Sprint(tc.wantLabels), fmt.Sprint(gotCrd.SelfServiceMetadata()))
 	}
 }
@@ -2945,7 +2939,7 @@ func TestPrioritySelfService(t *testing.T) {
 		},
 	}
 	for _, tc := range testCases {
-		gotCrd := NewCccCrd(tc.ccc, "", false, nil, testOptionsTracker(nil))
+		gotCrd := NewCccCrd(tc.ccc, "", false, crd.TestDefaultDataProvider(), testOptionsTracker(nil))
 		for i, rule := range gotCrd.Rules() {
 			assert.Equal(t, tc.wantLabels[i], rule.SelfServiceMetadata())
 		}
@@ -3041,7 +3035,7 @@ func TestUserDefinedLabels(t *testing.T) {
 			tracker := testOptionsTracker(func(opts *internalopts.InternalOptions) {
 				opts.CccAllowedSystemLabels = tc.cccAllowedSystemLabels
 			})
-			gotCrd := NewCccCrd(tc.ccc, "", false, nil, tracker)
+			gotCrd := NewCccCrd(tc.ccc, "", false, crd.TestDefaultDataProvider(), tracker)
 			assert.Equal(t, tc.wantLabels, gotCrd.UserDefinedLabels())
 		})
 	}
@@ -3264,7 +3258,7 @@ func TestUserDefinedTaints(t *testing.T) {
 		},
 	}
 	for _, tc := range testCases {
-		gotCrd := NewCccCrd(tc.ccc, "", false, nil, testOptionsTracker(nil))
+		gotCrd := NewCccCrd(tc.ccc, "", false, crd.TestDefaultDataProvider(), testOptionsTracker(nil))
 		assert.Equal(t, tc.wantTaints, gotCrd.UserDefinedTaints())
 	}
 }
@@ -3472,7 +3466,7 @@ func TestTpuDriverMode(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ccc := NewCccCrd(tc.ccc, "", false, nil, testOptionsTracker(nil))
+			ccc := NewCccCrd(tc.ccc, "", false, crd.TestDefaultDataProvider(), testOptionsTracker(nil))
 			assert.Equal(t, tc.wantTpuDriverMode, ccc.TpuDriverMode())
 		})
 	}
@@ -3761,7 +3755,7 @@ func TestAtomicGroupLabels_DefensiveCopy(t *testing.T) {
 			},
 		},
 	}
-	ccc := NewCccCrd(c, "", false, nil, nil)
+	ccc := NewCccCrd(c, "", false, crd.TestDefaultDataProvider(), nil)
 
 	// Get the labels slice from the method.
 	returnedLabels := ccc.AtomicGroupLabels()

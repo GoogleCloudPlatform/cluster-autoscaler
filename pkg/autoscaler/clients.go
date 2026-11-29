@@ -42,6 +42,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 	mccclient "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/client/clientset/versioned"
 	mccinformers "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/client/informers/externalversions"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
@@ -337,11 +338,11 @@ func MustCreateGKEAPIClient(httpClient *http.Client, userAgent, endpoint string)
 }
 
 // MustCreateGKEClient returns the gke client.
-func MustCreateGKEClient(apiClient gkeapi.Client, clusterTranslator gkeclient.ClusterTranslator, projectID, location string, opts internalopts.AutoscalingOptions, observer multitenancy.ProviderConfigObserver, machineConfigProvider *machinetypes.MachineConfigProvider, experimentsManager experiments.Manager) gkeclient.AutoscalingGkeClient {
+func MustCreateGKEClient(apiClient gkeapi.Client, clusterTranslator gkeclient.ClusterTranslator, projectID, location string, opts internalopts.AutoscalingOptions, observer multitenancy.ProviderConfigObserver, machineConfigProvider *machinetypes.MachineConfigProvider, experimentsManager experiments.Manager, selfService *selfservice.Registry) gkeclient.AutoscalingGkeClient {
 	var client gkeclient.AutoscalingGkeClient
 	var err error
 	if opts.MultitenancyEnabled && observer != nil {
-		mtClient, err := gkeclient.NewMultitenancyGkeClientV1beta1(apiClient, clusterTranslator, projectID, location, opts.ClusterName, machineConfigProvider, opts.NapMaxNodes, experimentsManager)
+		mtClient, err := gkeclient.NewMultitenancyGkeClientV1beta1(apiClient, clusterTranslator, projectID, location, opts.ClusterName, machineConfigProvider, opts.NapMaxNodes, experimentsManager, selfService)
 		if err != nil {
 			klog.Fatalf("Failed to create MT GKE Client: %v", err)
 		}
@@ -350,7 +351,7 @@ func MustCreateGKEClient(apiClient gkeapi.Client, clusterTranslator gkeclient.Cl
 		}
 		client = mtClient
 	} else {
-		client, err = gkeclient.NewAutoscalingGkeClientV1beta1(apiClient, clusterTranslator, projectID, location, opts.ClusterName, machineConfigProvider, opts.NapMaxNodes, experimentsManager)
+		client, err = gkeclient.NewAutoscalingGkeClientV1beta1(apiClient, clusterTranslator, projectID, location, opts.ClusterName, machineConfigProvider, opts.NapMaxNodes, experimentsManager, selfService)
 		if err != nil {
 			klog.Fatalf("Failed to create GKE Client: %v", err)
 		}

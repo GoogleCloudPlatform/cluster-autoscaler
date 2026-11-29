@@ -46,6 +46,7 @@ import (
 	mccfake "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/client/clientset/versioned/fake"
 	mcv1 "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/cloud.google.com/v1"
 	osconfig "k8s.io/gke-autoscaling/cluster-autoscaler/config"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoscaler"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
@@ -294,7 +295,8 @@ func DefaultAutoscalingBuilder(
 		}
 	}
 
-	gkeClient := autoscaler.MustCreateGKEClient(fakeGkeService, nil, config.ProjectID, config.Location, fakeOptions, provConfigInformer, machineConfigProvider, fakeExperimentsManager)
+	selfService := selfservice.NewRegistry(fakeExperimentsManager)
+	gkeClient := autoscaler.MustCreateGKEClient(fakeGkeService, nil, config.ProjectID, config.Location, fakeOptions, provConfigInformer, machineConfigProvider, fakeExperimentsManager, selfService)
 
 	fakeUpdateInfosClient := updateinfosclient.NewSimpleClientset()
 	reactors.SimulateInitialListStreamForWatchCalls(&fakeUpdateInfosClient.Fake, fakeUpdateInfosClient.Tracker(), "*", &updateinfov1alpha1.UpdateInfo{})
@@ -347,6 +349,7 @@ func DefaultAutoscalingBuilder(
 	}
 
 	b := autoscaler.NewBuilder(tracker).
+		WithSelfService(selfService).
 		WithCAVersion(fakeCAVersion).
 		WithKubeConfig(kubeConfig).
 		WithKubeJSON(kubeConfig).

@@ -145,7 +145,7 @@ func TestMatchesCrdLabel(t *testing.T) {
 }
 
 func TestMatchesCrdConfig(t *testing.T) {
-	selfservice.InitSelfService(nil)
+	selfService := selfservice.NewRegistry(nil)
 	testCrdLabel := "test.io/crd"
 
 	testCases := []struct {
@@ -523,7 +523,7 @@ func TestMatchesCrdConfig(t *testing.T) {
 					Labels: map[string]string{
 						gkelabels.ComputeClassLabel: "crd-1",
 					},
-					SelfServiceMetadata: selfservice.NodepoolMetadata(&container.NodePool{
+					SelfServiceMetadata: selfService.NodepoolMetadata(&container.NodePool{
 						Config: &container.NodeConfig{
 							ContainerdConfig: &container.ContainerdConfig{
 								WritableCgroups: &container.WritableCgroups{
@@ -560,7 +560,7 @@ func TestMatchesCrdConfig(t *testing.T) {
 					Labels: map[string]string{
 						gkelabels.ComputeClassLabel: "crd-1",
 					},
-					SelfServiceMetadata: selfservice.NodepoolMetadata(&container.NodePool{
+					SelfServiceMetadata: selfService.NodepoolMetadata(&container.NodePool{
 						Config: &container.NodeConfig{
 							ContainerdConfig: &container.ContainerdConfig{
 								PrivateRegistryAccessConfig: &container.PrivateRegistryAccessConfig{
@@ -602,7 +602,7 @@ func TestMatchesCrdConfig(t *testing.T) {
 					Labels: map[string]string{
 						gkelabels.ComputeClassLabel: "crd-1",
 					},
-					SelfServiceMetadata: selfservice.NodepoolMetadata(&container.NodePool{
+					SelfServiceMetadata: selfService.NodepoolMetadata(&container.NodePool{
 						Config: &container.NodeConfig{
 							ContainerdConfig: &container.ContainerdConfig{
 								PrivateRegistryAccessConfig: &container.PrivateRegistryAccessConfig{
