@@ -176,9 +176,9 @@ func (m *multitenancyResizeRequestClientBeta) SetReportState(rr ResizeRequestSta
 }
 
 func (m *multitenancyResizeRequestClientBeta) RegisterFailedResizeRequestsCreation(migRef gce.GceRef, err error, count int) {
-	client, err := m.resizeRequestClient(migRef.Project)
-	if err != nil {
-		klog.Warningf("Couldn't get client for MIG %+v: %v", migRef, err)
+	client, clientErr := m.resizeRequestClient(migRef.Project)
+	if clientErr != nil {
+		klog.Warningf("Couldn't get client for MIG %+v: %v", migRef, clientErr)
 		return
 	}
 	client.RegisterFailedResizeRequestsCreation(migRef, err, count)

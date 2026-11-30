@@ -16,6 +16,7 @@ package resizerequestclient
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -519,4 +520,30 @@ func TestMultitenancyResizeRequestClient_UpdateAuthConfig(t *testing.T) {
 	err = mtClient.AddProviderConfig(pcUpdated)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, clientCount, "Should NOT recreate client when AuthConfig changes after simplification")
+}
+
+func TestMultitenancyResizeRequestClient_RegisterFailedResizeRequestsCreation(t *testing.T) {
+	t.Parallel()
+
+	client := &http.Client{}
+	mtClient, err := NewMultitenancyResizeRequestClientBeta(client, "cluster-project", 12345, "user-agent", "", ResizeRequestModeFlex, nil)
+	assert.NoError(t, err)
+
+	err = mtClient.AddProviderConfig(&multitenancy.ProviderConfig{
+		Name:      "tenant-1",
+		ProjectID: "tenant-project",
+	})
+	assert.NoError(t, err)
+
+	migRef := gce.GceRef{Project: "tenant-project", Zone: "us-central1-a", Name: "mig-1"}
+	creationErr := errors.New("quota exceeded")
+	mtClient.RegisterFailedResizeRequestsCreation(migRef, creationErr, 3)
+
+	got := mtClient.ResetFailedResizeRequestsCreation(migRef)
+	assert.Equal(t, map[error]int{creationErr: 3}, got)
+
+	// Unknown project should be a safe no-op.
+	unknownMigRef := gce.GceRef{Project: "unknown-project", Zone: "us-central1-a", Name: "mig-2"}
+	mtClient.RegisterFailedResizeRequestsCreation(unknownMigRef, creationErr, 2)
+	assert.Nil(t, mtClient.ResetFailedResizeRequestsCreation(unknownMigRef))
 }
