@@ -45,6 +45,7 @@ import (
 	"k8s.io/kubernetes/pkg/controller/daemon"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
+	capodutils "sigs.k8s.io/cluster-autoscaler/pkg/utils/pod"
 	taintutils "sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
 )
 
@@ -364,10 +365,15 @@ func stringifyResourceList(resourceList apiv1.ResourceList) string {
 	return fmt.Sprint(resources)
 }
 
+// isUserPod reports whether the pod is a user workload. Like in cluster scale-to-0, DaemonSet pods aren't.
+func isUserPod(pod *apiv1.Pod, classifier systempods.Classifier) bool {
+	return !classifier.IsSystemPod(pod) && !capodutils.IsDaemonSetPod(pod)
+}
+
 func sumNonSystemPodRequests(nodeInfo *framework.NodeInfo, classifier systempods.Classifier) apiv1.ResourceList {
 	resources := apiv1.ResourceList{}
 	for _, podInfo := range nodeInfo.Pods() {
-		if classifier.IsSystemPod(podInfo.Pod) {
+		if !isUserPod(podInfo.Pod, classifier) {
 			continue
 		}
 		podResources := podutils.PodRequests(podInfo.Pod)

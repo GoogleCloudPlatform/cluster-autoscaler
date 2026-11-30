@@ -739,6 +739,22 @@ func TestSumNonSystemPodRequests(t *testing.T) {
 				apiv1.ResourceMemory: *resource.NewQuantity(500, resource.DecimalSI),
 			},
 		},
+		{
+			name: "only daemonset pods",
+			nodeInfo: framework.NewTestNodeInfo(test.BuildTestNode("node-1", 1000, 1000),
+				test.BuildTestPod("pod-1", 1000, 1000, test.WithDSController())),
+			want: apiv1.ResourceList{},
+		},
+		{
+			name: "daemonset pods are not considered",
+			nodeInfo: framework.NewTestNodeInfo(test.BuildTestNode("node-1", 1000, 1000),
+				test.BuildTestPod("pod-1", 1000, 1000, test.WithDSController()),
+				test.BuildTestPod("pod-2", 500, 500)),
+			want: apiv1.ResourceList{
+				apiv1.ResourceCPU:    *resource.NewMilliQuantity(500, resource.DecimalSI),
+				apiv1.ResourceMemory: *resource.NewQuantity(500, resource.DecimalSI),
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

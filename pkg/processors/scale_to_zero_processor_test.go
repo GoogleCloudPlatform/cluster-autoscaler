@@ -23,6 +23,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics/filter"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
@@ -434,6 +435,18 @@ func TestScaleToZeroProcessor(t *testing.T) {
 			expectSystemPodsFiltered:    true,
 			expectedDrainabilityOutcome: drainability.SkipDrain,
 		},
+		"quick remove node filtered out immediately with lookahead pod": {
+			nodeInfos: []*framework.NodeInfo{
+				quickRemoveNode,
+			},
+			unschedulablePods: []*apiv1.Pod{
+				buildTestPod(metav1.NamespaceSystem, "kube-dns"),
+				lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, "ek"),
+			},
+			expectClusterEmptyTimer:     true,
+			expectSystemPodsFiltered:    true,
+			expectedDrainabilityOutcome: drainability.SkipDrain,
+		},
 	}
 	for tn, tc := range testCases {
 		t.Run(tn, func(t *testing.T) {
@@ -474,6 +487,66 @@ func TestScaleToZeroProcessor(t *testing.T) {
 				drainabilityStatus := proc.Drainable(nil, nil, nodeInfo)
 				assert.Equal(t, tc.expectedDrainabilityOutcome, drainabilityStatus.Outcome)
 			}
+		})
+	}
+}
+
+// TestScaleToZeroProcessorWithLookaheadPods follows a cluster without user pods
+// that gets lookahead pods for its first workload.
+func TestScaleToZeroProcessorWithLookaheadPods(t *testing.T) {
+	// Cluster scale-to-0 finds lookahead pods pending if it runs before
+	// ScheduleLookaheadPods, and placed in the snapshot if it runs after it
+	// (ScaleToZero::LateRun).
+	for _, lookaheadPodPlaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lookahead pod placed: %t", lookaheadPodPlaced), func(t *testing.T) {
+			metricsFilter := filter.NewMetricsFilter()
+			proc := NewScaleToZeroPodListProcessor(metricsFilter, 5*time.Minute, systempods.NewClassifier([]string{metav1.NamespaceSystem}))
+			process := func(nodeInfos []*framework.NodeInfo, pendingPods []*apiv1.Pod, wantSystemPodsFiltered bool) []*apiv1.Pod {
+				snapshot := testsnapshot.NewTestSnapshotOrDie(t)
+				for _, ni := range nodeInfos {
+					assert.NoError(t, snapshot.AddNodeInfo(ni))
+				}
+				pods, err := proc.Process(t.Context(), &ca_context.AutoscalingContext{ClusterSnapshot: snapshot}, pendingPods, nil)
+				assert.NoError(t, err)
+				validateSnapshotState(t, nodeInfos, snapshot, wantSystemPodsFiltered)
+				return pods
+			}
+			lookaheadPod := lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, "ek")
+			pendingSystemPod := buildTestPod(metav1.NamespaceSystem, "kube-dns")
+
+			// At 0 nodes without lookahead pods, system pods are filtered out.
+			assert.Empty(t, process(nil, []*apiv1.Pod{pendingSystemPod}, true))
+			assert.Empty(t, metricsFilter.FilterOutPods([]*apiv1.Pod{pendingSystemPod}))
+			assert.Equal(t, drainability.SkipDrain, proc.Drainable(nil, nil, nil).Outcome)
+
+			// At 0 nodes with a lookahead pod, only the lookahead pod stays pending to create a node.
+			assert.ElementsMatch(t, []*apiv1.Pod{lookaheadPod}, process(nil, []*apiv1.Pod{lookaheadPod, pendingSystemPod}, true))
+			assert.Empty(t, metricsFilter.FilterOutPods([]*apiv1.Pod{pendingSystemPod}))
+			assert.Equal(t, drainability.UndefinedOutcome, proc.Drainable(nil, nil, nil).Outcome)
+
+			// Once the node exists, nothing is filtered out, even after the grace period
+			// and even if podsFilteredOut was previously true.
+			proc.emptySince = time.Now().Add(-time.Hour)
+			proc.podsFilteredOut.Store(true)
+			emptySince := proc.emptySince
+			nodePods := []*apiv1.Pod{buildTestPod(metav1.NamespaceSystem, "metrics-server")}
+			pendingPods := []*apiv1.Pod{pendingSystemPod}
+			if lookaheadPodPlaced {
+				nodePods = append(nodePods, lookaheadPod)
+			} else {
+				pendingPods = append(pendingPods, lookaheadPod)
+			}
+			node := buildTestNodeInfo("lookahead-node", nodePods)
+			assert.ElementsMatch(t, pendingPods, process([]*framework.NodeInfo{node}, pendingPods, false))
+			assert.ElementsMatch(t, pendingPods, metricsFilter.FilterOutPods(pendingPods))
+			assert.Equal(t, emptySince, proc.emptySince)
+			assert.Equal(t, drainability.UndefinedOutcome, proc.Drainable(nil, nil, node).Outcome)
+
+			// Once lookahead stops, system pods are filtered out right away.
+			node = buildTestNodeInfo("lookahead-node", []*apiv1.Pod{buildTestPod(metav1.NamespaceSystem, "metrics-server")})
+			assert.Empty(t, process([]*framework.NodeInfo{node}, []*apiv1.Pod{pendingSystemPod}, true))
+			assert.Empty(t, metricsFilter.FilterOutPods([]*apiv1.Pod{pendingSystemPod}))
+			assert.Equal(t, drainability.SkipDrain, proc.Drainable(nil, nil, node).Outcome)
 		})
 	}
 }
