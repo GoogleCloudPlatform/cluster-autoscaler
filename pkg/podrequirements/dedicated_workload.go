@@ -26,7 +26,7 @@ import (
 // ExtractWorkloadID produces string describing dedicated workload from a node
 func ExtractWorkloadID(node *apiv1.Node) string {
 	widTaints := ExtractWorkloadIDTaints(node)
-	return taintsToWorkloadID(widTaints)
+	return TaintsToWorkloadID(widTaints)
 }
 
 // ExtractWorkloadIDTaints extracts taints describing dedicated workload from a node
@@ -56,9 +56,9 @@ func ExtractWorkloadIDTaints(node *apiv1.Node) []apiv1.Taint {
 	return widTaints
 }
 
-// taintsToWorkloadID constructs a workload ID from a set of workload separation taints.
+// TaintsToWorkloadID constructs a workload ID from a set of workload separation taints.
 // It is the caller's responsibility to only enter taints belonging to the workload ID.
-func taintsToWorkloadID(taints []apiv1.Taint) string {
+func TaintsToWorkloadID(taints []apiv1.Taint) string {
 	var keyValuePairs []string
 	for _, taint := range taints {
 		pair := fmt.Sprintf("%s:%s:%s", taint.Effect, taint.Key, taint.Value)

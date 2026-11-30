@@ -947,10 +947,11 @@ func TestProcess(t *testing.T) {
 			},
 		},
 		{
-			// maxWorkloadSeparations is left at 0 (CLI default) to verify default-workload ("") passes the limiter.
-			desc:                    "Empty cluster - eligible",
+			// Zero maxWorkloadSeparations (CLI default) verifies default-workload ("") passes the limiter while non-empty workload IDs obey it.
+			desc:                    "Empty cluster - eligible default workload passes limit 0",
 			launchStatus:            lookaheadbuffer_strategy.Enabled,
-			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			maxWorkloadSeparations:  0,
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{ok: true},
 			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 			expectedPods: []*apiv1.Pod{
 				lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, machinetypes.EK.Name()),
@@ -958,9 +959,30 @@ func TestProcess(t *testing.T) {
 			},
 		},
 		{
+			desc:                    "Empty cluster - eligible non-default workload within limit",
+			launchStatus:            lookaheadbuffer_strategy.Enabled,
+			maxWorkloadSeparations:  1,
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{workloadID: autopilotManagedNodeWorkloadID, ok: true},
+			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			expectedPods: []*apiv1.Pod{
+				lookaheadbuffer.BuildTestLookaheadPod(autopilotManagedNodeWorkloadID, 1000, 1000, machinetypes.EK.Name()),
+				test.BuildTestPod("pod-1", 100, 100),
+			},
+		},
+		{
+			desc:                    "Empty cluster - eligible non-default workload exceeds limit 0",
+			launchStatus:            lookaheadbuffer_strategy.Enabled,
+			maxWorkloadSeparations:  0,
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{workloadID: autopilotManagedNodeWorkloadID, ok: true},
+			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			expectedPods: []*apiv1.Pod{
+				test.BuildTestPod("pod-1", 100, 100),
+			},
+		},
+		{
 			desc:                    "Empty cluster - ineligible",
 			launchStatus:            lookaheadbuffer_strategy.Enabled,
-			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: false},
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{ok: false},
 			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 			expectedPods: []*apiv1.Pod{
 				test.BuildTestPod("pod-1", 100, 100),
@@ -969,7 +991,7 @@ func TestProcess(t *testing.T) {
 		{
 			desc:                    "Empty cluster - backed off by churn tracker",
 			launchStatus:            lookaheadbuffer_strategy.Enabled,
-			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{ok: true},
 			lookaheadChurnTracker:   &fakeLookaheadChurnTracker{backedOff: map[string]map[string]bool{machinetypes.EK.Name(): {"": true}}},
 			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 			expectedPods: []*apiv1.Pod{
@@ -979,7 +1001,7 @@ func TestProcess(t *testing.T) {
 		{
 			desc:                    "Empty cluster - existing user requests skip empty cluster injection",
 			launchStatus:            lookaheadbuffer_strategy.Enabled,
-			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{ok: true},
 			nodeInfos: []*framework.NodeInfo{
 				framework.NewTestNodeInfo(
 					node32WithWorkloadSeparation(machinetypes.EK.Name(), "node-1", 1000, 1000),
@@ -997,7 +1019,7 @@ func TestProcess(t *testing.T) {
 			launchStatusByFamily: map[string]lookaheadbuffer_strategy.Status{
 				machinetypes.E4.Name(): lookaheadbuffer_strategy.Enabled,
 			},
-			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{ok: true},
 			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 			expectedPods: []*apiv1.Pod{
 				test.BuildTestPod("pod-1", 100, 100),
@@ -2050,9 +2072,10 @@ func (f *fakeLookaheadChurnTracker) IsBackedOff(machineFamily, workloadID string
 }
 
 type fakeEmptyClusterEligibility struct {
-	eligible bool
+	workloadID string
+	ok         bool
 }
 
-func (f *fakeEmptyClusterEligibility) IsEligible(_ []*framework.NodeInfo, _ *taintutils.TaintConfig) bool {
-	return f.eligible
+func (f *fakeEmptyClusterEligibility) EligibleWorkloadID(_ []*framework.NodeInfo, _ *taintutils.TaintConfig) (string, bool) {
+	return f.workloadID, f.ok
 }

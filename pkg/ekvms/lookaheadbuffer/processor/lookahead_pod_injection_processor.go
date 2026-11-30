@@ -83,10 +83,10 @@ type lookaheadChurnTracker interface {
 	IsBackedOff(machineFamily, workloadID string) bool
 }
 
-// EmptyClusterEligibility reports whether a cluster without scheduled user pods
-// is eligible for EK lookahead pods.
+// EmptyClusterEligibility returns the workload ID for empty-cluster EK lookahead
+// when a cluster without scheduled user pods is eligible.
 type EmptyClusterEligibility interface {
-	IsEligible(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig) bool
+	EligibleWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig) (string, bool)
 }
 
 // LookaheadPodInjectionProcessor injects lookahead pods to unschedulable pods.
@@ -166,10 +166,10 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 	taintConfig := taintutils.NewTaintConfig(autoscalingCtx.AutoscalingOptions)
 	requests := p.podRequestsPerMachineFamilyPerWorkloadID(nodeInfos, &taintConfig, machineFamiliesWithLAEnabled)
 	if len(requests) == 0 && machineFamiliesWithLAEnabled[machinetypes.EK.Name()] && p.emptyClusterEligibility != nil {
-		if p.emptyClusterEligibility.IsEligible(nodeInfos, &taintConfig) {
-			// Without user pods there are no requests. Inject 0 CPUs of EK demand and let the
-			// lookahead strategy decide if the cluster gets lookahead pods.
-			requests[machinetypes.EK.Name()] = map[string]apiv1.ResourceList{"": {}}
+		if workloadID, ok := p.emptyClusterEligibility.EligibleWorkloadID(nodeInfos, &taintConfig); ok {
+			// Without user pods there are no requests. Inject 0 CPUs of EK demand before the limiter so
+			// Autopilot ("") stays exempt and Standard default-ComputeClass clusters obey the workload-separation limit.
+			requests[machinetypes.EK.Name()] = map[string]apiv1.ResourceList{workloadID: {}}
 		}
 	}
 	topRequests := p.limiter.Limit(requests)
