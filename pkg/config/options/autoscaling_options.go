@@ -51,6 +51,7 @@ type InternalOptions struct {
 	Location                                     string
 	AutoscalerNames                              []string
 	CccNodeAutoprovisioningEnabled               bool
+	DeletedCccNodePoolCleanupEnabled             bool
 	MaxAutoprovisionedNodeGroupCount             int
 	UseCapacityRequests                          bool
 	UseAutoscalerVisibility                      bool

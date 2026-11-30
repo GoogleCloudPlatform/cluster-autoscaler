@@ -22,6 +22,7 @@ import (
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/sets"
 	gce_cloudprovider "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
@@ -95,6 +96,8 @@ type AutoprovisioningNodeGroupManager struct {
 	asyncNodeGroupDeletionEnabled           bool
 	enableUserAnyZoneSelection              bool
 	reservationSubBlockDeduplicationEnabled bool
+	cccNodeAutoprovisioningEnabled          bool
+	deletedCccNodePoolCleanupEnabled        bool
 	maxAutoprovisionedNodeGroupCount        int
 
 	specGenerators                  []NodePoolSpecGenerator
@@ -130,14 +133,16 @@ type AutoprovisioningNodeGroupManagerOptions struct {
 // AutoprovisioningNodeGroupManagerFlags defines flags responsible for enablement of autoprovisioning features.
 type AutoprovisioningNodeGroupManagerFlags struct {
 	ReservationFlags
-	ProvisioningLabelEnabled       bool
-	TpuAutoprovisioningEnabled     bool
-	MultiNetworkingEnabled         bool
-	BootDiskConfigEnabled          bool
-	AsyncNodeGroupsDeletionEnabled bool
-	EnableUserAnyZoneSelection     bool
-	EnableComputeClassMinCapacity  bool
-	EnableComputeClassConfigHash   bool
+	ProvisioningLabelEnabled         bool
+	TpuAutoprovisioningEnabled       bool
+	MultiNetworkingEnabled           bool
+	BootDiskConfigEnabled            bool
+	AsyncNodeGroupsDeletionEnabled   bool
+	EnableUserAnyZoneSelection       bool
+	EnableComputeClassMinCapacity    bool
+	EnableComputeClassConfigHash     bool
+	CccNodeAutoprovisioningEnabled   bool
+	DeletedCccNodePoolCleanupEnabled bool
 }
 
 // ReservationFlags defines flags impacting autoprovisioning with reservations.
@@ -258,6 +263,8 @@ func NewAutoprovisioningNodeGroupManager(opts AutoprovisioningNodeGroupManagerOp
 		asyncNodeGroupDeletionEnabled:           opts.Flags.AsyncNodeGroupsDeletionEnabled,
 		enableUserAnyZoneSelection:              opts.Flags.EnableUserAnyZoneSelection,
 		reservationSubBlockDeduplicationEnabled: opts.Flags.ReservationSubBlockDeduplicationEnabled,
+		cccNodeAutoprovisioningEnabled:          opts.Flags.CccNodeAutoprovisioningEnabled,
+		deletedCccNodePoolCleanupEnabled:        opts.Flags.DeletedCccNodePoolCleanupEnabled,
 		specGenerators:                          specGenerators,
 		nodeGroupRequirementsGenerators:         nodeGroupRequirementsGenerators,
 		nodeGroupOptionsGenerators:              nodeGroupOptionsGenerators,
@@ -537,7 +544,7 @@ func (m *AutoprovisioningNodeGroupManager) RemoveUnneededNodeGroups(ctx context.
 		if !nodePoolMig.Autoprovisioned(ctx) {
 			continue
 		}
-		if !m.cloudProvider.UseAutoprovisioningFeaturesForNodeGroup(nodePoolMig) {
+		if !m.cloudProvider.UseAutoprovisioningFeaturesForNodeGroup(nodePoolMig) && !m.canCleanUpForDeletedCcc(nodePoolMig) {
 			continue
 		}
 
@@ -590,6 +597,32 @@ func (m *AutoprovisioningNodeGroupManager) RemoveUnneededNodeGroups(ctx context.
 		return []cloudprovider.NodeGroup{nodePoolMig}, nil
 	}
 	return nil, nil
+}
+
+func (m *AutoprovisioningNodeGroupManager) canCleanUpForDeletedCcc(nodeGroup cloudprovider.NodeGroup) bool {
+	if !m.cccNodeAutoprovisioningEnabled || !m.deletedCccNodePoolCleanupEnabled || m.computeClassLister == nil {
+		return false
+	}
+	if m.experimentsManager != nil && !m.experimentsManager.DirectLaunchBoolFlag(experiments.DeletedCccNodePoolCleanupFlag) {
+		return false
+	}
+	_, name, err := m.computeClassLister.NodeGroupCrd(nodeGroup)
+	// Only treat explicitly not-found ComputeClasses as deleted; filter out
+	// transient lookup errors, label extraction failures (empty name), and
+	// empty label values. Existing ComputeClasses, unlabeled pools, and
+	// predefined ComputeClass pools return err == nil.
+	if name == "" || !apierrors.IsNotFound(err) {
+		return false
+	}
+	// Once the ComputeClass is deleted its annotations are gone, so
+	// IsNodeGroupOwned falls back to whether this instance handles unannotated
+	// classes. In dual-CA, the standard instance cleans up pools of deleted
+	// solver-owned classes while the solver instance skips them.
+	if !m.computeClassLister.IsNodeGroupOwned(nodeGroup) {
+		return false
+	}
+	klog.V(2).Infof("ComputeClass %q for node group %q not found; allowing autoprovisioning cleanup", name, nodeGroup.Id())
+	return true
 }
 
 func (m *AutoprovisioningNodeGroupManager) deleteNodeGroupAsync(context *ca_context.AutoscalingContext, nodePoolMig interfaces.AutoprovisionedNodeGroup) ([]cloudprovider.NodeGroup, error) {
