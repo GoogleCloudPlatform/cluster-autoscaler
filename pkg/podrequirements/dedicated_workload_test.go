@@ -243,7 +243,7 @@ func TestTaintsToWorkloadID(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := taintsToWorkloadID(tc.taints); got != tc.want {
+			if got := TaintsToWorkloadID(tc.taints); got != tc.want {
 				t.Errorf("TaintsToWorkloadID() = %v, want %v", got, tc.want)
 			}
 		})

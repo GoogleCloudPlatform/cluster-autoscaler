@@ -34,6 +34,12 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
 )
 
+var autopilotManagedNodeWorkloadID = podrequirements.TaintsToWorkloadID([]apiv1.Taint{{
+	Key:    labels.ManagedNodeLabel,
+	Value:  "true",
+	Effect: apiv1.TaintEffectNoSchedule,
+}})
+
 // EmptyClusterEligibilityChecker checks whether a cluster without scheduled
 // user pods is eligible for EK lookahead pods.
 type EmptyClusterEligibilityChecker struct {
@@ -53,31 +59,40 @@ func NewEmptyClusterEligibilityChecker(machineSelector machineselection.Selector
 	}
 }
 
-// IsEligible reports whether EK lookahead pods can be injected into a cluster
-// without scheduled user pods, so that the first workload on a new Autopilot
-// cluster lands on lookahead capacity.
-func (c *EmptyClusterEligibilityChecker) IsEligible(nodeInfos []*framework.NodeInfo, taintConfig *taints.TaintConfig) bool {
+// EligibleWorkloadID returns the workload ID for empty-cluster EK lookahead if
+// EK lookahead pods can be injected into a cluster without scheduled user pods,
+// so that the first workload on a new Autopilot cluster or a Standard cluster
+// with an eligible cluster-default Autopilot ComputeClass lands on lookahead
+// capacity.
+func (c *EmptyClusterEligibilityChecker) EligibleWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taints.TaintConfig) (string, bool) {
 	if c.multitenancyEnabled {
-		return false
+		return "", false
 	}
-	if !c.hasOnlyEmptyDefaultEKNodes(nodeInfos, taintConfig) {
-		return false
+	var id string
+	if !c.machineSelector.CloudProvider.IsAutopilotEnabled() {
+		id = autopilotManagedNodeWorkloadID
 	}
-	return c.isEKSelectedForFirstWorkload()
+	if !c.hasOnlyEmptyEKNodes(nodeInfos, taintConfig, id) {
+		return "", false
+	}
+	if !c.isEKSelectedForFirstWorkload() {
+		return "", false
+	}
+	return id, true
 }
 
-func (c *EmptyClusterEligibilityChecker) hasOnlyEmptyDefaultEKNodes(nodeInfos []*framework.NodeInfo, taintConfig *taints.TaintConfig) bool {
+func (c *EmptyClusterEligibilityChecker) hasOnlyEmptyEKNodes(nodeInfos []*framework.NodeInfo, taintConfig *taints.TaintConfig, expectedWorkloadID string) bool {
 	mcp := c.machineSelector.CloudProvider.MachineConfigProvider()
 	for _, ni := range nodeInfos {
 		node := ni.Node()
-		// Reject clusters with nodes that aren't eligible default-workload EK nodes (including quick-remove
+		// Reject clusters with nodes that aren't eligible EK nodes matching expectedWorkloadID (including quick-remove
 		// default-pool nodes, which are non-EK or carry the unsupported gke-quick-remove taint) so empty-cluster
 		// lookahead doesn't hold unrelated nodes from scaling to 0 or add EK nodes alongside them.
 		machineFamily, err := utils.GetMachineFamilyName(node)
 		if err != nil || machineFamily != machinetypes.EK.Name() {
 			return false
 		}
-		if !isEligibleForLookahead(node, taintConfig, mcp, c.cccLister) || podrequirements.ExtractWorkloadID(node) != "" {
+		if !isEligibleForLookahead(node, taintConfig, mcp, c.cccLister) || podrequirements.ExtractWorkloadID(node) != expectedWorkloadID {
 			return false
 		}
 		// Pending user pods don't count: they haven't created nodes yet.
@@ -107,7 +122,7 @@ func (c *EmptyClusterEligibilityChecker) isEKSelectedForFirstWorkload() bool {
 		klog.Warningf("Skipping lookahead pods for an empty cluster, failed to get default ComputeClass: %v", err)
 		return false
 	}
-	if !c.machineSelector.CloudProvider.IsAutopilotEnabled() {
+	if !c.machineSelector.CloudProvider.IsAutopilotEnabled() && defaultCC == nil {
 		return false
 	}
 	var rule rules.Rule

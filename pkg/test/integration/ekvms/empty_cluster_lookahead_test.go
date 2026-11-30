@@ -16,18 +16,25 @@ package ekvms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	cccv1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
+	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/ccc"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/pod"
 	integration_synctest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/synctest"
+	"k8s.io/utils/ptr"
 	kube_test "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
@@ -46,12 +53,10 @@ const (
 	emptyClusterLoopInterval = 10 * time.Minute
 )
 
-// newEmptyAutopilotClusterTestConfig returns the config of a new single-tenant Autopilot cluster without node pools,
-// with EK lookahead and cluster scale-to-0 enabled.
-func newEmptyAutopilotClusterTestConfig() *integration.TestConfig {
+// newEmptyClusterLookaheadBaseConfig returns the shared config for empty new-cluster EK lookahead tests.
+func newEmptyClusterLookaheadBaseConfig() *integration.TestConfig {
 	return integration.NewTestConfig().
 		WithClusterOverrides(
-			integration.WithClusterAutoProvisioningEnabled(),
 			// The new-cluster lookahead tier depends on the cluster age. DefaultCluster.CreateTime is the wall-clock
 			// time of the package initialization, decades after the synctest clock that starts in 2000, so the
 			// cluster would never get old. Create the cluster when the autoscaler is set up, inside the bubble.
@@ -66,7 +71,6 @@ func newEmptyAutopilotClusterTestConfig() *integration.TestConfig {
 			integration.WithClusterScaleToZeroEnabled(emptyClusterScaleToZeroGracePeriod),
 			integration.WithScaleDownUnneededTime(emptyClusterScaleDownUnneededTime),
 			func(o *internalopts.AutoscalingOptions) *internalopts.AutoscalingOptions {
-				o.AutopilotEnabled = true
 				o.NapDefaultMachineTypeFamily = "e2"
 				o.EkLookaheadPodStrategy = fmt.Sprintf(emptyClusterEkLookaheadPodStrategyFormat, int(emptyClusterNewClusterMaxAge.Hours()))
 				// Like the GKE CA manifest. Balloon pods count as DaemonSet pods: without it, an EK node is never
@@ -77,11 +81,88 @@ func newEmptyAutopilotClusterTestConfig() *integration.TestConfig {
 		)
 }
 
+// newEmptyAutopilotClusterTestConfig returns the config of a new single-tenant Autopilot cluster without node pools,
+// with EK lookahead and cluster scale-to-0 enabled.
+func newEmptyAutopilotClusterTestConfig() *integration.TestConfig {
+	return newEmptyClusterLookaheadBaseConfig().
+		WithClusterOverrides(integration.WithClusterAutoProvisioningEnabled()).
+		WithOverrides(
+			func(o *internalopts.AutoscalingOptions) *internalopts.AutoscalingOptions {
+				o.AutopilotEnabled = true
+				return o
+			},
+		)
+}
+
+// newEmptyStandardAutopilotDefaultCCClusterTestConfig returns the config of a new single-tenant Standard cluster
+// without node pools or cluster-wide NAP, configured with a cluster-default Autopilot ComputeClass.
+func newEmptyStandardAutopilotDefaultCCClusterTestConfig() *integration.TestConfig {
+	defaultAutopilotCC := ccc.NewComputeClassBuilder(gkelabels.DefaultCCCName).
+		WithAutopilot(true).
+		WithNodePoolAutoCreation(true).
+		WithPriorities(cccv1.Priority{
+			PodFamily: ptr.To(rules.GeneralPurposePodFamily),
+		}).
+		Build()
+	return newEmptyClusterLookaheadBaseConfig().
+		WithDefaultComputeClassEnabled().
+		WithCccCrds(defaultAutopilotCC).
+		WithOverrides(
+			integration.WithCccNodeAutoprovisioningEnabled(),
+			func(o *internalopts.AutoscalingOptions) *internalopts.AutoscalingOptions {
+				o.AutopilotEnabled = false
+				// Standard managed nodes carry a non-empty workload ID, so allow at least one workload separation for lookahead.
+				o.EkLookaheadMaxWorkloadSeparations = 1
+				return o
+			},
+		)
+}
+
+type emptyClusterMode struct {
+	name           string
+	config         func() *integration.TestConfig
+	podOpts        []func(*apiv1.Pod)
+	wantNodeLabels map[string]string
+	wantNodeTaints []apiv1.Taint
+}
+
+func emptyClusterModes() []emptyClusterMode {
+	return []emptyClusterMode{
+		{
+			name:   "autopilot",
+			config: newEmptyAutopilotClusterTestConfig,
+		},
+		{
+			name:   "standard_default_autopilot_cc",
+			config: newEmptyStandardAutopilotDefaultCCClusterTestConfig,
+			// The integration harness skips admission mutation, so pods set the autopilot-managed-node toleration explicitly.
+			podOpts: []func(*apiv1.Pod){
+				pod.WithTolerationValue(gkelabels.ManagedNodeLabel, apiv1.TolerationOpEqual, "true", apiv1.TaintEffectNoSchedule),
+			},
+			wantNodeLabels: map[string]string{
+				gkelabels.ComputeClassLabel: gkelabels.DefaultCCCName,
+				gkelabels.ManagedNodeLabel:  "true",
+			},
+			wantNodeTaints: []apiv1.Taint{
+				{Key: gkelabels.ManagedNodeLabel, Value: "true", Effect: apiv1.TaintEffectNoSchedule},
+			},
+		},
+	}
+}
+
 // TestEkLookaheadOnEmptyNewClusterScaleToZero verifies that lookahead pods bring up an EK node for the first workload
-// of a new Autopilot cluster, that cluster scale-to-0 keeps the node while the cluster is new, and removes it right
-// after.
+// of a new Autopilot or default-Autopilot-ComputeClass Standard cluster, that cluster scale-to-0 keeps the node while
+// the cluster is new, and removes it right after.
 func TestEkLookaheadOnEmptyNewClusterScaleToZero(t *testing.T) {
-	testConfig := newEmptyAutopilotClusterTestConfig()
+	for _, mode := range emptyClusterModes() {
+		t.Run(mode.name, func(t *testing.T) {
+			runEmptyNewClusterScaleToZero(t, mode)
+		})
+	}
+}
+
+func runEmptyNewClusterScaleToZero(t *testing.T, mode emptyClusterMode) {
+	testConfig := mode.config()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer integration_synctest.TearDown(cancel)
@@ -94,7 +175,7 @@ func TestEkLookaheadOnEmptyNewClusterScaleToZero(t *testing.T) {
 		newClusterWindowEnd := createTime.Add(emptyClusterNewClusterMaxAge)
 
 		// Given: A new cluster without nodes and user pods, so its system pods are pending.
-		systemPod := kube_test.BuildTestPod("kube-dns", 100, 100*1024*1024, kube_test.MarkUnschedulable())
+		systemPod := kube_test.BuildTestPod("kube-dns", 100, 100*1024*1024, append([]func(*apiv1.Pod){kube_test.MarkUnschedulable()}, mode.podOpts...)...)
 		systemPod.Namespace = "kube-system"
 		kube_test.SetRSPodSpec(systemPod, "kube-dns")
 		infra.Fakes.K8s.AddPod(systemPod)
@@ -109,6 +190,13 @@ func TestEkLookaheadOnEmptyNewClusterScaleToZero(t *testing.T) {
 			t.Fatalf("EK nodes = %v, want 1", initialNodes)
 		}
 		ekNode := initialNodes[0]
+		node, err := infra.Fakes.KubeClient.CoreV1().Nodes().Get(ctx, ekNode, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("Nodes().Get(%q) failed: %v", ekNode, err)
+		}
+		if err := validateNode(node, mode); err != nil {
+			t.Errorf("Created EK node for %s: %v", mode.name, err)
+		}
 		got, err := infra.Fakes.KubeClient.CoreV1().Pods(systemPod.Namespace).Get(ctx, systemPod.Name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatalf("Pods(%q).Get(%q) failed: %v", systemPod.Namespace, systemPod.Name, err)
@@ -139,10 +227,19 @@ func TestEkLookaheadOnEmptyNewClusterScaleToZero(t *testing.T) {
 	})
 }
 
-// TestEkLookaheadOnEmptyNewClusterFirstWorkload verifies that the first workload on a new Autopilot cluster lands on
-// the EK node created for lookahead pods without another scale-up.
+// TestEkLookaheadOnEmptyNewClusterFirstWorkload verifies that the first workload on a new Autopilot or
+// default-Autopilot-ComputeClass Standard cluster lands on the EK node created for lookahead pods without another
+// scale-up.
 func TestEkLookaheadOnEmptyNewClusterFirstWorkload(t *testing.T) {
-	testConfig := newEmptyAutopilotClusterTestConfig()
+	for _, mode := range emptyClusterModes() {
+		t.Run(mode.name, func(t *testing.T) {
+			runEmptyNewClusterFirstWorkload(t, mode)
+		})
+	}
+}
+
+func runEmptyNewClusterFirstWorkload(t *testing.T, mode emptyClusterMode) {
+	testConfig := mode.config()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer integration_synctest.TearDown(cancel)
@@ -156,21 +253,28 @@ func TestEkLookaheadOnEmptyNewClusterFirstWorkload(t *testing.T) {
 			t.Fatalf("EK nodes = %v, want 1", initialNodes)
 		}
 		ekNode := initialNodes[0]
+		node, err := infra.Fakes.KubeClient.CoreV1().Nodes().Get(ctx, ekNode, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("Nodes().Get(%q) failed: %v", ekNode, err)
+		}
+		if err := validateNode(node, mode); err != nil {
+			t.Errorf("Created EK node for %s: %v", mode.name, err)
+		}
 
 		// When: The first workload is created.
-		pod := kube_test.BuildTestPod("first-workload", 1000, 2*1024*1024*1024, kube_test.MarkUnschedulable())
-		pod.Namespace = "default"
-		infra.Fakes.K8s.AddPod(pod)
+		workloadPod := kube_test.BuildTestPod("first-workload", 1000, 2*1024*1024*1024, append([]func(*apiv1.Pod){kube_test.MarkUnschedulable()}, mode.podOpts...)...)
+		workloadPod.Namespace = "default"
+		infra.Fakes.K8s.AddPod(workloadPod)
 		integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Second)
 		infra.Fakes.RunScheduler(ctx, t)
 
 		// Then: The workload runs on the EK node without another scale-up.
-		got, err := infra.Fakes.KubeClient.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{})
+		got, err := infra.Fakes.KubeClient.CoreV1().Pods(workloadPod.Namespace).Get(ctx, workloadPod.Name, metav1.GetOptions{})
 		if err != nil {
-			t.Fatalf("Pods(%q).Get(%q) failed: %v", pod.Namespace, pod.Name, err)
+			t.Fatalf("Pods(%q).Get(%q) failed: %v", workloadPod.Namespace, workloadPod.Name, err)
 		}
 		if got.Spec.NodeName != ekNode {
-			t.Errorf("Pod %q node = %q, want EK node %q", pod.Name, got.Spec.NodeName, ekNode)
+			t.Errorf("Pod %q node = %q, want EK node %q", workloadPod.Name, got.Spec.NodeName, ekNode)
 		}
 		if nodes := mustListEkNodeNames(ctx, t, infra); !slices.Equal(nodes, []string{ekNode}) {
 			t.Errorf("EK nodes = %v, want [%s]", nodes, ekNode)
@@ -193,4 +297,19 @@ func mustListEkNodeNames(ctx context.Context, t *testing.T, infra *integration.T
 		names = append(names, node.Name)
 	}
 	return names
+}
+
+func validateNode(n *apiv1.Node, mode emptyClusterMode) error {
+	var errs []error
+	for k, want := range mode.wantNodeLabels {
+		if got := n.Labels[k]; got != want {
+			errs = append(errs, fmt.Errorf("node %q label %q = %q, want %q", n.Name, k, got, want))
+		}
+	}
+	for _, want := range mode.wantNodeTaints {
+		if !slices.Contains(n.Spec.Taints, want) {
+			errs = append(errs, fmt.Errorf("node %q taints = %+v, want taint %+v", n.Name, n.Spec.Taints, want))
+		}
+	}
+	return errors.Join(errs...)
 }
