@@ -1435,6 +1435,11 @@ func TestNodePoolTargetSizeSkipsBlockedMigs(t *testing.T) {
 	// otherMigsSize = 10 - 4 = 6; MaxSize = 100 - 6 = 94, MinSize = max(0, 3 - 6) = 0.
 	assert.Equal(t, 94, migB.MaxSize(t.Context()))
 	assert.Equal(t, 0, migB.MinSize(t.Context()))
+
+	// Calling MaxSize/MinSize on the blocked MIG itself must return safe fallback
+	// bounds without calling GetMigsTargetSize or GetMigSize.
+	assert.Equal(t, minAutoprovisionedSize, migA.MaxSize(t.Context()))
+	assert.Equal(t, napMaxNodes, migA.MinSize(t.Context()))
 	mock.AssertExpectationsForObjects(t, gkeManagerMock)
 }
 
