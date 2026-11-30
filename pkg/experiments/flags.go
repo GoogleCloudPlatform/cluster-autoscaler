@@ -422,3 +422,8 @@ const StandbyModeFeature = "StandbyMode"
 // TODO(b/517121197): Remove once ClusterTargetNodeVersion::Enable is
 // cleaned up.
 const ClusterTargetNodeVersionEnableFlag = "ClusterTargetNodeVersion::Enable"
+
+// DeletedCccNodePoolCleanupFlag is a direct-launch Giraffe kill-switch that controls
+// whether empty autoprovisioned node pools of deleted ComputeClasses are cleaned up
+// when cluster-level NAP is disabled.
+const DeletedCccNodePoolCleanupFlag = "DeletedCccNodePoolCleanup::Enabled" // Direct launch.

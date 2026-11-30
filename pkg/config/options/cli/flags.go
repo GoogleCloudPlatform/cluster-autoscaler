@@ -60,6 +60,7 @@ var (
 	location                                     = flag.String("location", "", "Cluster location")
 	autoscalerNames                              = flag.String("autoscaler-names", "", "Comma-separated list of exact autoscaler annotation values owned by this instance. If empty, ComputeClass autoscaler partitioning is disabled.")
 	cccNodeAutoprovisioningEnabled               = flag.Bool("ccc-node-autoprovisioning-enabled", false, "Should CA enable autoprovisioning for CCC node groups")
+	deletedCccNodePoolCleanupEnabled             = flag.Bool("deleted-ccc-node-pool-cleanup-enabled", false, "Whether CA should delete empty autoprovisioned node pools of deleted ComputeClasses when cluster-level NAP is disabled.")
 	maxAutoprovisionedNodeGroupCount             = flag.Int("max-autoprovisioned-node-group-count", 15, "The maximum number of autoprovisioned groups in the cluster.")
 	useCapacityRequests                          = flag.Bool("use-capacity-requests", false, "Should CA use Capacity Requests information when running simulations for the cluster.")
 	useAutoscalerVisibility                      = flag.Bool("use-ca-viz", false, "Should CA emit visibility events.")
@@ -311,6 +312,7 @@ func InternalOptsFromFlags(flagOverrideResult internalopts.FlagOverrideResult) i
 		Location:                                     *location,
 		AutoscalerNames:                              parsedAutoscalerNames,
 		CccNodeAutoprovisioningEnabled:               *cccNodeAutoprovisioningEnabled,
+		DeletedCccNodePoolCleanupEnabled:             *deletedCccNodePoolCleanupEnabled,
 		MaxAutoprovisionedNodeGroupCount:             *maxAutoprovisionedNodeGroupCount,
 		UseCapacityRequests:                          *useCapacityRequests,
 		UseAutoscalerVisibility:                      *useAutoscalerVisibility,

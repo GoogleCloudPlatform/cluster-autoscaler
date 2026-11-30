@@ -837,6 +837,15 @@ func WithCccNodeAutoprovisioningEnabled() Option[*config.AutoscalingOptions] {
 	}
 }
 
+// WithDeletedCccNodePoolCleanupEnabled enables or disables cleanup of empty autoprovisioned
+// node pools whose ComputeClass was deleted when cluster-level NAP is disabled.
+func WithDeletedCccNodePoolCleanupEnabled(enabled bool) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.DeletedCccNodePoolCleanupEnabled = enabled
+		return o
+	}
+}
+
 // WithAutoscalerVisibility enables or disables CA visibility events.
 func WithAutoscalerVisibility(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {

@@ -25,10 +25,12 @@ import (
 	"testing"
 	"testing/synctest"
 
+	cccv1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	appsv1 "k8s.io/api/apps/v1"
 	apiv1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -61,7 +63,9 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/placement"
 	gke_version "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
+	pkgcomputeclass "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	computeclass "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd/ccc"
 	computeclass_lister "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	crd_rules "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config"
@@ -1464,6 +1468,258 @@ func TestRemoveUnneededNodeGroups(t *testing.T) {
 	}
 }
 
+func TestRemoveUnneededNodeGroups_DeletedCccCleanup(t *testing.T) {
+	cccs := []computeclass.CRD{
+		computeclass.NewTestCrd(computeclass.WithLabel(labels.ComputeClassLabel), computeclass.WithCrdType(ccc.CrdType), computeclass.WithName("ccc-ap"), computeclass.WithAutoprovisioningEnabled()),
+		computeclass.NewTestCrd(computeclass.WithLabel(labels.ComputeClassLabel), computeclass.WithCrdType(ccc.CrdType), computeclass.WithName("ccc-no-ap")),
+	}
+
+	notFoundErr := apierrors.NewNotFound(cccv1.Resource("computeclass"), "deleted-ccc")
+	transientErr := errors.New("transient lookup error")
+	templateNotFoundErr := apierrors.NewNotFound(cccv1.Resource("computeclass"), "template")
+
+	testCases := []struct {
+		name               string
+		clusterNapEnabled  bool
+		cccNapEnabled      bool
+		cleanupFlagOn      bool
+		giraffeFlagOff     bool
+		autoscalerNames    []string
+		lookupErr          error
+		templateErr        error
+		hasLabel           bool
+		cccLabel           string
+		nonAutoprovisioned bool
+		size               int
+		wantDeleted        bool
+	}{
+		{
+			name:          "deleted ccc with cleanup CLI flag and Giraffe enabled",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "deleted-ccc",
+			wantDeleted:   true,
+		},
+		{
+			name:          "deleted ccc with cleanup CLI flag disabled",
+			cccNapEnabled: true,
+			cleanupFlagOn: false,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "deleted-ccc",
+			wantDeleted:   false,
+		},
+		{
+			name:           "deleted ccc with Giraffe kill switch disabled",
+			cccNapEnabled:  true,
+			cleanupFlagOn:  true,
+			giraffeFlagOff: true,
+			lookupErr:      notFoundErr,
+			hasLabel:       true,
+			cccLabel:       "deleted-ccc",
+			wantDeleted:    false,
+		},
+		{
+			name:          "deleted ccc with ccc NAP disabled",
+			cccNapEnabled: false,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "deleted-ccc",
+			wantDeleted:   false,
+		},
+		{
+			name:              "deleted ccc with cluster NAP enabled and cleanup CLI flag disabled",
+			clusterNapEnabled: true,
+			cccNapEnabled:     true,
+			cleanupFlagOn:     false,
+			lookupErr:         notFoundErr,
+			hasLabel:          true,
+			cccLabel:          "deleted-ccc",
+			wantDeleted:       true,
+		},
+		{
+			name:          "transient lookup error does not allow deletion",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     transientErr,
+			hasLabel:      true,
+			cccLabel:      "deleted-ccc",
+			wantDeleted:   false,
+		},
+		{
+			name:          "label extraction NotFound error with empty crd name does not allow deletion",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			templateErr:   templateNotFoundErr,
+			wantDeleted:   false,
+		},
+		{
+			name:          "node group without compute class label is not deleted",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			wantDeleted:   false,
+		},
+		{
+			name:          "node group with empty compute class label value is not deleted",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "",
+			wantDeleted:   false,
+		},
+		{
+			name:          "predefined compute class node group is not deleted",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "Balanced",
+			wantDeleted:   false,
+		},
+		{
+			name:          "existing ccc with NAP disabled is not deleted",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "ccc-no-ap",
+			wantDeleted:   false,
+		},
+		{
+			name:          "existing ccc with NAP enabled remains eligible",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "ccc-ap",
+			wantDeleted:   true,
+		},
+		{
+			name:               "non-autoprovisioned node group of deleted ccc is not deleted",
+			cccNapEnabled:      true,
+			cleanupFlagOn:      true,
+			lookupErr:          notFoundErr,
+			hasLabel:           true,
+			cccLabel:           "deleted-ccc",
+			nonAutoprovisioned: true,
+			wantDeleted:        false,
+		},
+		{
+			name:          "non-empty node group of deleted ccc is not deleted",
+			cccNapEnabled: true,
+			cleanupFlagOn: true,
+			lookupErr:     notFoundErr,
+			hasLabel:      true,
+			cccLabel:      "deleted-ccc",
+			size:          1,
+			wantDeleted:   false,
+		},
+		{
+			name:            "multi-instance CA handling unannotated cleans up deleted ccc",
+			cccNapEnabled:   true,
+			cleanupFlagOn:   true,
+			autoscalerNames: []string{options.UnannotatedAutoscalerName, options.StandardAutoscalerName},
+			lookupErr:       notFoundErr,
+			hasLabel:        true,
+			cccLabel:        "deleted-ccc",
+			wantDeleted:     true,
+		},
+		{
+			name:            "multi-instance CA not handling unannotated skips deleted ccc",
+			cccNapEnabled:   true,
+			cleanupFlagOn:   true,
+			autoscalerNames: []string{options.SolverAutoscalerName},
+			lookupErr:       notFoundErr,
+			hasLabel:        true,
+			cccLabel:        "deleted-ccc",
+			wantDeleted:     false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &stubCrdLister{
+				MockCrdLister: computeclass_lister.NewMockCrdListerWithLabel(cccs, labels.ComputeClassLabel),
+				lookupErr:     tc.lookupErr,
+			}
+			crdLister := computeclass_lister.NewFilteredCccLister(stub, tc.autoscalerNames)
+
+			eligibility := pkgcomputeclass.NewAutoprovisioningEligibility(crdLister, tc.cccNapEnabled)
+			eligibility.SetClusterAutoprovisioningEnabled(tc.clusterNapEnabled)
+
+			var deleted []string
+			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+				WithOnNodeGroupDelete(func(id string) error {
+					deleted = append(deleted, id)
+					return nil
+				}).
+				WithAutoprovisioningEligibility(eligibility).
+				Build()
+
+			var spec *gkeclient.NodePoolSpec
+			if tc.hasLabel {
+				spec = &gkeclient.NodePoolSpec{
+					Labels: map[string]string{
+						labels.ComputeClassLabel: tc.cccLabel,
+					},
+				}
+			}
+			ng := &testComputeClassNodeGroup{
+				TestGkeNodeGroup: provider.NewTestGkeNodeGroup("np1", "ng1", tc.size, true, !tc.nonAutoprovisioned, "", false, false, true),
+				spec:             spec,
+				templateErr:      tc.templateErr,
+			}
+			provider.InsertNodeGroup(ng)
+
+			boolFlags := map[string]bool{}
+			if tc.giraffeFlagOff {
+				boolFlags[experiments.DeletedCccNodePoolCleanupFlag] = false
+			}
+			em := experiments.NewMockManagerWithOptions(gke_version.Version{}, boolFlags, map[string]string{})
+
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
+			manager := NewAutoprovisioningNodeGroupManager(AutoprovisioningNodeGroupManagerOptions{
+				CloudProvider:        provider,
+				Backoff:              gke_backoff.NewGkeBackoff(gke_backoff.Config{CustomResourceProcessor: processor, NpcLister: crdLister}),
+				Lister:               crdLister,
+				ExperimentsManager:   em,
+				OptionsTracker:       tracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, em),
+				ResourcePolicyPuller: &placement.FakeResourcePolicyPullerProvider{},
+				Flags: AutoprovisioningNodeGroupManagerFlags{
+					CccNodeAutoprovisioningEnabled:   tc.cccNapEnabled,
+					DeletedCccNodePoolCleanupEnabled: tc.cleanupFlagOn,
+				},
+			})
+
+			fakeClient := &fake.Clientset{}
+			fakeRecorder := kube_util.CreateEventRecorder(t.Context(), fakeClient, false)
+			fakeLogRecorder, _ := utils.NewStatusMapRecorder(fakeClient, "kube-system", fakeRecorder, false, "test-configmap")
+			autoscalingCtx := &ca_context.AutoscalingContext{
+				AutoscalingKubeClients: ca_context.AutoscalingKubeClients{
+					LogRecorder: fakeLogRecorder,
+				},
+				ProcessorCallbacks: callbacks.NewTestProcessorCallbacks(),
+			}
+
+			removed, err := manager.RemoveUnneededNodeGroups(t.Context(), autoscalingCtx)
+			assert.NoError(t, err)
+			if tc.wantDeleted {
+				assert.Equal(t, []string{"ng1"}, deleted)
+				assert.Len(t, removed, 1)
+			} else {
+				assert.Empty(t, deleted)
+				assert.Empty(t, removed)
+			}
+		})
+	}
+}
+
 func TestRecognizeFailedScaleUpReason(t *testing.T) {
 	testCases := []struct {
 		desc         string
@@ -2113,4 +2369,34 @@ func TestExtendedDurationPodStandardManagedComputeClass(t *testing.T) {
 			}
 		})
 	}
+}
+
+type stubCrdLister struct {
+	*computeclass_lister.MockCrdLister
+	lookupErr error
+}
+
+func (s *stubCrdLister) NodeGroupCrd(nodeGroup cloudprovider.NodeGroup) (computeclass.CRD, string, error) {
+	c, name, err := s.MockCrdLister.NodeGroupCrd(nodeGroup)
+	if err != nil && s.lookupErr != nil {
+		return nil, name, s.lookupErr
+	}
+	return c, name, err
+}
+
+type testComputeClassNodeGroup struct {
+	*gke.TestGkeNodeGroup
+	spec        *gkeclient.NodePoolSpec
+	templateErr error
+}
+
+func (ng *testComputeClassNodeGroup) Spec() *gkeclient.NodePoolSpec {
+	return ng.spec
+}
+
+func (ng *testComputeClassNodeGroup) TemplateNodeLabels() (map[string]string, error) {
+	if ng.templateErr != nil {
+		return nil, ng.templateErr
+	}
+	return map[string]string{}, nil
 }
