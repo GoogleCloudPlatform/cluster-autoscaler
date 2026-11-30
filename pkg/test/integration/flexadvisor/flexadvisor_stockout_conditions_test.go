@@ -258,9 +258,7 @@ func TestStockOutConditionsClearedWhenHealthy(t *testing.T) {
 		assert.NoError(t, err)
 		defer integration_synctest.TearDown(cancel)
 
-		pod := tu.BuildTestPod("standard-pod", 3000, 12000, tu.MarkUnschedulable(), pod.WithNodeSelector(map[string]string{
-			gkelabels.ComputeClassLabel: "test-ccc",
-		}))
+		pod := tu.BuildTestPod("standard-pod", 3000, 12000, tu.MarkUnschedulable(), pod.WithCCC("test-ccc"))
 		infra.Fakes.K8s.AddPod(pod)
 
 		// Loop 1: Register the ComputeClass scope and initiate background cache fetching from Flex Advisor.

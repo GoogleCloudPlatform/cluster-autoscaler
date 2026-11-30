@@ -24,6 +24,7 @@ import (
 	gcev1 "google.golang.org/api/compute/v1"
 	gkeapibeta "google.golang.org/api/container/v1beta1"
 	"google.golang.org/api/googleapi"
+	apiv1 "k8s.io/api/core/v1"
 	gceinternal "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
@@ -259,8 +260,21 @@ func toKubeTaintString(taints []*gkeapibeta.NodeTaint) string {
 	}
 	var parts []string
 	for _, t := range taints {
-		parts = append(parts, fmt.Sprintf("%s=%s:%s", t.Key, t.Value, t.Effect))
+		parts = append(parts, fmt.Sprintf("%s=%s:%s", t.Key, t.Value, toKubeTaintEffect(t.Effect)))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, ",")
+}
+
+func toKubeTaintEffect(effect string) string {
+	switch effect {
+	case "NO_SCHEDULE":
+		return string(apiv1.TaintEffectNoSchedule)
+	case "PREFER_NO_SCHEDULE":
+		return string(apiv1.TaintEffectPreferNoSchedule)
+	case "NO_EXECUTE":
+		return string(apiv1.TaintEffectNoExecute)
+	default:
+		return effect
+	}
 }

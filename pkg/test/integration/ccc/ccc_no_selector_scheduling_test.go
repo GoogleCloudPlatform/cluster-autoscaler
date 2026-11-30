@@ -87,7 +87,7 @@ func TestCCCSchedulingWithoutNodeSelector(t *testing.T) {
 			expectPodScheduledOnNodePool: "",
 		},
 		{
-			// we expect CA to schedule
+			// we expect CA to NOT schedule because cccNodePool has a NoSchedule taint
 			name: "Workload with CCC node-selector, but missing toleration",
 			pod: tu.BuildTestPod("pod", 1000, 1000,
 				tu.MarkUnschedulable(),
@@ -95,7 +95,7 @@ func TestCCCSchedulingWithoutNodeSelector(t *testing.T) {
 					labels.ComputeClassLabel: cccName,
 				}),
 			),
-			expectPodScheduledOnNodePool: cccNodePool.Name,
+			expectPodScheduledOnNodePool: "",
 		},
 		{
 			// we expect CA to schedule
@@ -191,7 +191,7 @@ func TestCCCSchedulingWithoutNodeSelector(t *testing.T) {
 			expectPodScheduledOnNodePool: cccNodePool.Name,
 		},
 		{
-			// we expect CA to schedule
+			// we expect CA to NOT schedule because Gt does not tolerate a non-numeric NoSchedule taint
 			name: "Workload without node-selector, but with unsupported operator in toleration",
 			pod: tu.BuildTestPod("pod", 1000, 1000,
 				tu.MarkUnschedulable(),
@@ -202,7 +202,7 @@ func TestCCCSchedulingWithoutNodeSelector(t *testing.T) {
 					// missing effect matches all effects
 				}),
 			),
-			expectPodScheduledOnNodePool: cccNodePool.Name,
+			expectPodScheduledOnNodePool: "",
 		},
 		{
 			name: "Workload with broad CCC key toleration and no nodeSelector",
