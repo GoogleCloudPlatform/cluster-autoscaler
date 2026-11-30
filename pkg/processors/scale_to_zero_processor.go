@@ -16,10 +16,12 @@ package processors
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics/filter"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	"k8s.io/klog/v2"
@@ -73,6 +75,8 @@ func newScaleToZeroPodListProcessorWithNodeFilter(metricsFilter filter.MetricsFi
 // daemonset or system pods. If this is true and has been true for the duration
 // of grace period it filters out non-ds pods both from list of unschedulable
 // pods and ClusterSnapshot.
+// Lookahead pods stay pending at 0 nodes, and non-quick-remove nodes are kept
+// while any lookahead pod is pending or placed (without resetting emptySince).
 // otherPendingPods are pending pods handled by other CA instances. They block
 // scale-to-0 the same way unschedulablePods do, but are never returned.
 func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, unschedulablePods, otherPendingPods []*apiv1.Pod) ([]*apiv1.Pod, error) {
@@ -98,23 +102,60 @@ func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCt
 	}
 	klog.Infof("No user pods observed since %v", p.emptySince)
 
-	if p.alreadyAtZero(nodeInfos) || p.allNodesQuickRemoveCandidates(nodeInfos) || p.emptySince.Add(p.gracePeriod).Before(time.Now()) {
-		p.metricsFilter.ObserveScaleToZero(unschedulablePods, nodeInfos, p.ignoreNodeFn, true)
-		klog.Info("Filtering out system pods to allow cluster scale-to-0")
-		err := p.filterOutSystemPods(autoscalingCtx.ClusterSnapshot)
-		if err != nil {
-			return []*apiv1.Pod{}, errors.ToAutoscalerError(errors.InternalError, err).AddPrefix("Failed when filtering system pods for clusters scale-to-0")
-		}
-		// Filtering out all pods from pending pods list.
-		// It's important that we remove unschedulable user DS from this
-		// list. Otherwise there is a large chance they would be scheduled
-		// in filterOutSchedulable (since we've filtered out system pods
-		// that are running on the node and thus freed resources for DS)
-		// which would block scale-down (via DisableScaleDownForLoop call
-		// in filterOutSchedulable).
-		return []*apiv1.Pod{}, nil
+	// At 0 nodes, drop pending system pods immediately so they don't trigger
+	// scale-up, but keep lookahead pods so an empty cluster can scale up.
+	if p.alreadyAtZero(nodeInfos) {
+		lookaheadPods, filteredOutPods := splitByLookahead(unschedulablePods)
+		// Pass true even when podsFilteredOut is false to keep dropped system pods out of unschedulable metrics.
+		p.metricsFilter.ObserveScaleToZero(filteredOutPods, nodeInfos, p.ignoreNodeFn, true)
+		p.podsFilteredOut.Store(len(lookaheadPods) == 0)
+		return lookaheadPods, nil
 	}
-	return unschedulablePods, nil
+
+	// At >0 non quick-remove nodes, lookahead and grace period holds the nodes.
+	if !p.allNodesQuickRemoveCandidates(nodeInfos) {
+		if p.lookaheadPodsPresent(nodeInfos, unschedulablePods) {
+			p.podsFilteredOut.Store(false)
+			klog.Info("Lookahead pods present, not filtering out system pods")
+			return unschedulablePods, nil
+		}
+		if !p.emptySince.Add(p.gracePeriod).Before(time.Now()) {
+			return unschedulablePods, nil
+		}
+	}
+
+	p.metricsFilter.ObserveScaleToZero(unschedulablePods, nodeInfos, p.ignoreNodeFn, true)
+	klog.Info("Filtering out system pods to allow cluster scale-to-0")
+	if err := p.filterOutSystemPods(autoscalingCtx.ClusterSnapshot); err != nil {
+		return []*apiv1.Pod{}, errors.ToAutoscalerError(errors.InternalError, err).AddPrefix("Failed when filtering system pods for clusters scale-to-0")
+	}
+	// Filtering out all pods from pending pods list.
+	// It's important that we remove unschedulable user DS from this
+	// list. Otherwise there is a large chance they would be scheduled
+	// in filterOutSchedulable (since we've filtered out system pods
+	// that are running on the node and thus freed resources for DS)
+	// which would block scale-down (via DisableScaleDownForLoop call
+	// in filterOutSchedulable).
+	return []*apiv1.Pod{}, nil
+}
+
+// lookaheadPodsPresent reports whether any lookahead pod is pending or placed
+// in the cluster snapshot.
+func (p *ScaleToZeroPodListProcessor) lookaheadPodsPresent(nodeInfos []*framework.NodeInfo, unschedulablePods []*apiv1.Pod) bool {
+	if slices.ContainsFunc(unschedulablePods, lookaheadbuffer.IsLookaheadPod) {
+		return true
+	}
+	for _, ni := range nodeInfos {
+		if p.ignoreNode(ni) {
+			continue
+		}
+		for _, podInfo := range ni.Pods() {
+			if lookaheadbuffer.IsLookaheadPod(podInfo.Pod) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (p *ScaleToZeroPodListProcessor) blockingPodsPresent(nodeInfos []*framework.NodeInfo, unschedulable, otherPending []*apiv1.Pod) bool {
@@ -258,4 +299,15 @@ func containsTaint(node *apiv1.Node, taint string) bool {
 		}
 	}
 	return false
+}
+
+func splitByLookahead(pods []*apiv1.Pod) (lookahead, other []*apiv1.Pod) {
+	for _, pod := range pods {
+		if lookaheadbuffer.IsLookaheadPod(pod) {
+			lookahead = append(lookahead, pod)
+		} else {
+			other = append(other, pod)
+		}
+	}
+	return lookahead, other
 }
