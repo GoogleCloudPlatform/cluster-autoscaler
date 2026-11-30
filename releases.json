@@ -8,6 +8,38 @@
           "gerrit_commit": "e12eb44e20edf9a2c952a73908be3922cad01c1e",
           "github_commit": "ee04c73b035ca0bbd9821682739538231157a4a1",
           "release_notes": []
+        },
+        "cluster-autoscaler-v37.256.0": {
+          "date": "2026-11-24T11:06:27Z",
+          "gerrit_commit": "58894d020386ff5b4239dbf65b702672e24516b5",
+          "github_commit": "f7503c8cbc978ec99121edffeeb5b7da2d9876ab",
+          "release_notes": [
+            "Cluster autoscaler noScaleUp visibility events now list node pools that were rejected only because of insufficient resources (NodeResourcesFit) first.",
+            "refreshMachinesCache now runs asynchronous refreshes after initial fetch, GetMachineType treats resulting cache authoritatively without falling back to GET MachineType requests",
+            "ComputeClasses whose name is longer than 63 characters are now reported as CrdMisconfigured (reason InvalidComputeClassName) and Health=False, and cluster autoscaler no longer tries to provision their minimum capacity.",
+            "Extended the histogram bucket boundaries for binpacking_node_groups_total, binpacking_node_groups_processed, and binpacking_node_groups_skipped metrics up to 10,000",
+            "Fixed NAP node templates predicting the iam.gke.io/gke-metadata-server-enabled and iam.gke.io/workload-identity-image-pull-enabled labels for ComputeClass node pools with workloadMetadata GCE_METADATA, Autopilot-managed node pools with image streaming, and during rollback-safe upgrades.",
+            "Enables nested virtualization support on E4 machine types.",
+            "Cluster autoscaler no longer repeats GCE MIG list and get requests to a zone after listing the MIGs in that zone failed earlier in the same loop, for example when the GCE read requests quota is exhausted.",
+            "Bumped sigs.k8s.io/cluster-autoscaler to dc6df3b03377a4aa70476a526c83c837e4987cdf and k8s.io/autoscaler/cluster-autoscaler/apis to v0.0.0-20260928111432-157f7565d9b6",
+            "Adds a lock wait watchdog (--enable-lock-wait-watchdog, enabled by default) that logs goroutine stacks once per minute when a goroutine has been blocked acquiring a mutex for at least 1 minute and restarts Cluster Autoscaler after 5 minutes once initial startup completes."
+          ]
+        },
+        "cluster-autoscaler-v37.258.0": {
+          "date": "2026-11-26T11:06:23Z",
+          "gerrit_commit": "2f8fb749c94c27851600b9df5489c41e318ffd3a",
+          "github_commit": "0d871fbacb02ebc6c8fd693b743ab1f5e47107f0",
+          "release_notes": [
+            "ComputeClass priorities now support storage.ephemeralStorageLocalSsdConfig (including ephemeralCapacityGb for mixed Local SSD mode) and storage.localNvmeSsdBlockConfig (raw block Local SSD). Cluster autoscaler validates these configs, simulates them in node templates, and creates node pools that use them.",
+            "FlexAdvisor now operates by default in shard-based scheduling mode, registering scopes for long polling based on the order they will be processed vs greedily registering based on the whole set of unschedulable pods.",
+            "Autopilot-managed node pools auto-provisioned in GKE Standard clusters now use Autopilot default surge upgrade settings (max surge 1, max unavailable 0) instead of inheriting cluster autoprovisioning default upgrade settings, while preserving specialized workload upgrade settings."
+          ]
+        },
+        "cluster-autoscaler-v37.259.0": {
+          "date": "2026-11-27T14:06:14Z",
+          "gerrit_commit": "c6baa6bac57c84a5d6d990376260ec59c6fa86d8",
+          "github_commit": "ee5b06adfc0a5b052267e44ca11684137cc9893d",
+          "release_notes": []
         }
       }
     }
