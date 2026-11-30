@@ -1802,6 +1802,12 @@ func (mig *GkeMig) AtomicIncreaseSize(ctx context.Context, delta int) error {
 // be scaled up or down, to the corresponding source, in this case to the
 // `bluegreen.BlockedMigsSource`.
 func (mig *GkeMig) otherMigsTargetSize() (int, error) {
+	// NodePoolTargetSize skips blocked MIGs, so subtracting mig.TargetSize()
+	// would both miscompute the difference and issue extra FetchMig calls for
+	// an already-blocked MIG still present in a pre-block NodeGroups snapshot.
+	if mig.isBlocked() {
+		return 0, fmt.Errorf("mig (%s) is blocked", mig.Id())
+	}
 	nodePoolTargetSize, err := mig.NodePoolTargetSize()
 	if err != nil {
 		return 0, fmt.Errorf("could not get target size for nodepool (%s), got error: %w", mig.NodePoolName(), err)
