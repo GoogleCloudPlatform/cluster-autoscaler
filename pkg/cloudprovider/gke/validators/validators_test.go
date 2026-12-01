@@ -21,6 +21,8 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1033,7 +1035,8 @@ func TestComputeBackoff(t *testing.T) {
 }
 
 type fetchHooks struct {
-	onFetchGPU func()
+	onFetchGPU         func()
+	onFetchMachineType func(zone, machineType string) error
 }
 
 func newTestValidator(hooks fetchHooks) *cachedMachineConfigValidator {
@@ -1045,6 +1048,9 @@ func newTestValidator(hooks fetchHooks) *cachedMachineConfigValidator {
 			return testZoneGpuCounts, nil
 		},
 		func(zone, machineType string) error {
+			if hooks.onFetchMachineType != nil {
+				return hooks.onFetchMachineType(zone, machineType)
+			}
 			return nil
 		},
 		func(zone string) error {
@@ -1056,9 +1062,9 @@ func newTestValidator(hooks fetchHooks) *cachedMachineConfigValidator {
 	)
 }
 
-// TestZoneRefreshWithConcurrentlyAddedCustomMachineType records that a
-// background zone refresh overwrites the zone cache without preserving a custom
-// machine type added while the refresh was in flight.
+// TestZoneRefreshWithConcurrentlyAddedCustomMachineType verifies that a
+// background zone refresh preserves a valid custom machine type added while
+// the refresh was in flight and does not promote an unavailable custom type.
 func TestZoneRefreshWithConcurrentlyAddedCustomMachineType(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const zone = "us-central1-a"
@@ -1083,16 +1089,18 @@ func TestZoneRefreshWithConcurrentlyAddedCustomMachineType(t *testing.T) {
 		<-inGPUFetch
 
 		assert.NoError(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
+		assert.Error(t, validator.ValidateMachineTypeConfig(customMachineTypeN2, zone))
 
 		close(releaseGPUFetch)
 		synctest.Wait()
-		assert.Error(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
+		assert.NoError(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
+		assert.Error(t, validator.ValidateMachineTypeConfig(customMachineTypeN2, zone))
 	})
 }
 
-// TestUnknownCustomMachineTypeWithPreviouslyReturnedSnapshot records that
-// registering a new custom machine type mutates a previously returned zone
-// snapshot map in place.
+// TestUnknownCustomMachineTypeWithPreviouslyReturnedSnapshot verifies that
+// registering a new custom machine type leaves previously returned zone snapshot
+// maps unmodified while subsequent reads observe the new type.
 func TestUnknownCustomMachineTypeWithPreviouslyReturnedSnapshot(t *testing.T) {
 	const zone = "us-central1-a"
 	validator := newTestValidator(fetchHooks{})
@@ -1102,5 +1110,154 @@ func TestUnknownCustomMachineTypeWithPreviouslyReturnedSnapshot(t *testing.T) {
 	assert.False(t, snapshot[customMachineTypeN1])
 
 	assert.NoError(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
-	assert.True(t, snapshot[customMachineTypeN1])
+	assert.False(t, snapshot[customMachineTypeN1])
+	assert.NoError(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
+}
+
+// TestConcurrentValidateMachineTypeConfigAndRefresh exercises concurrent
+// predefined reads, GPU checks, valid and 404 custom machine-type
+// registrations, and a warm background zone refresh without data races or lost
+// custom shapes.
+func TestConcurrentValidateMachineTypeConfigAndRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		zones := []string{"us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"}
+		zoneMachineTypes := make(map[string]map[string]bool, len(zones))
+		zoneGpuCounts := make(map[string]map[string]int64, len(zones))
+		for _, z := range zones {
+			zoneMachineTypes[z] = map[string]bool{machineTypeN1: true}
+			zoneGpuCounts[z] = map[string]int64{machinetypes.NvidiaTeslaK80.Name(): 8}
+		}
+		customTypes := make([]string, 8)
+		for i := range customTypes {
+			customTypes[i] = fmt.Sprintf("n2-custom-%d-65536", (i+1)*2)
+			for _, z := range zones {
+				zoneMachineTypes[z][customTypes[i]] = true
+			}
+		}
+		const invalidCustom = "n2-custom-999-65536"
+
+		var gpuFetchCount atomic.Int32
+		validator := buildAdvancedCachedMachineConfigValidator(
+			func() (map[string]map[string]int64, error) {
+				gpuFetchCount.Add(1)
+				return zoneGpuCounts, nil
+			},
+			func(fetchZone, machineType string) error {
+				if machineType == invalidCustom {
+					return &googleapi.Error{Code: http.StatusNotFound}
+				}
+				return nil
+			},
+			func(fetchZone string) error { return nil },
+			&zoneMachineTypes,
+			nil,
+			time.Second,
+		)
+
+		assert.NoError(t, validator.ValidateMachineTypeConfig(machineTypeN1, zones[0]))
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				<-start
+				for j := 0; j < 20; j++ {
+					z := zones[(worker+j)%len(zones)]
+					assert.NoError(t, validator.ValidateMachineTypeConfig(machineTypeN1, z))
+					assert.NoError(t, validator.ValidateGpuConfig(machinetypes.NvidiaTeslaK80.Name(), "", "", "", machineTypeN1, 1, z, 4, 16))
+				}
+			}(i)
+		}
+
+		for i, ct := range customTypes {
+			wg.Add(1)
+			go func(idx int, customType string) {
+				defer wg.Done()
+				<-start
+				assert.NoError(t, validator.ValidateMachineTypeConfig(customType, zones[idx%len(zones)]))
+			}(i, ct)
+		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			assert.Error(t, validator.ValidateMachineTypeConfig(invalidCustom, zones[0]))
+		}()
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			expired := time.Now().Add(maxCacheValidity + time.Hour)
+			_, _, err := validator.getZone(zones[0], expired)
+			assert.NoError(t, err)
+		}()
+
+		close(start)
+		wg.Wait()
+		synctest.Wait()
+		// Expect 1 warmup + 3 cold starts + 1 expired background refresh = 5 zone GPU fetches.
+		assert.Equal(t, int32(5), gpuFetchCount.Load())
+
+		for _, z := range zones {
+			for _, ct := range customTypes {
+				assert.NoError(t, validator.ValidateMachineTypeConfig(ct, z))
+			}
+			assert.False(t, validator.configCaches[z].machineTypes[invalidCustom])
+		}
+		assert.True(t, validator.isKnownCustomMachineType(invalidCustom))
+	})
+}
+
+// TestUnknownCustomMachineTypeProbesZoneCachedMidFlight verifies that an
+// in-flight custom machine-type registration also probes a zone whose cache is
+// populated while the initial probe is running.
+func TestUnknownCustomMachineTypeProbesZoneCachedMidFlight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			zoneA = "us-central1-a"
+			zoneB = "us-central1-b"
+		)
+		inZoneAFetch := make(chan struct{})
+		releaseZoneAFetch := make(chan struct{})
+		releaseZoneAFetchOnce := sync.OnceFunc(func() { close(releaseZoneAFetch) })
+		defer releaseZoneAFetchOnce()
+		var zoneBFetches atomic.Int32
+
+		validator := newTestValidator(fetchHooks{
+			onFetchMachineType: func(fetchZone, machineType string) error {
+				if machineType != customMachineTypeN1 {
+					return nil
+				}
+				switch fetchZone {
+				case zoneA:
+					close(inZoneAFetch)
+					<-releaseZoneAFetch
+				case zoneB:
+					zoneBFetches.Add(1)
+				}
+				return nil
+			},
+		})
+
+		assert.NoError(t, validator.ValidateMachineTypeConfig(machineTypeN1, zoneA))
+
+		validateDone := make(chan error, 1)
+		go func() {
+			validateDone <- validator.ValidateMachineTypeConfig(customMachineTypeN1, zoneA)
+		}()
+		<-inZoneAFetch
+
+		// Cold-start zoneB while ValidateMachineTypeConfig is probing zoneA.
+		assert.NoError(t, validator.ValidateMachineTypeConfig(machineTypeN1, zoneB))
+
+		releaseZoneAFetchOnce()
+		assert.NoError(t, <-validateDone)
+		assert.NoError(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zoneB))
+		assert.Equal(t, int32(1), zoneBFetches.Load())
+	})
 }
