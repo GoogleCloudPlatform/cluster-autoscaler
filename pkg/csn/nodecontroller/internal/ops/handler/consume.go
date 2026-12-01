@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"iter"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -84,14 +85,22 @@ func NewConsumeHandler(sm StateManager, cp CloudProvider, c K8sClient, nl NodeLi
 // reported as soon as they are patched. Waiting for readiness is behind an
 // experiment flag: with it off, every node is reported as soon as it is patched.
 //
-// Nodes progress independently, so the slowest node of a batch only delays this
-// call, never its peers.
-func (h *ConsumeHandler) Handle(ctx context.Context, op ops.Operation) (ops.Result, error) {
-	result := ops.NewResult()
+// For now, the outcomes are only streamed once the whole batch is done.
+// TODO(b/575732112): Stream each node as soon as it is consumed.
+func (h *ConsumeHandler) Handle(ctx context.Context, op ops.Operation) (iter.Seq2[string, error], error) {
 	if op.Type != ops.ConsumeOp {
-		return result, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.ConsumeOp)
+		return nil, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.ConsumeOp)
 	}
+	return func(yield func(string, error) bool) {
+		yieldResult(yield, h.consumeBatch(ctx, op))
+	}, nil
+}
 
+// consumeBatch consumes the nodes of op, and returns the outcome of the whole
+// batch. Nodes progress independently, so the slowest node of a batch only
+// delays this call, never its peers.
+func (h *ConsumeHandler) consumeBatch(ctx context.Context, op ops.Operation) ops.Result {
+	result := ops.NewResult()
 	categorized := h.resume.categorizeInstances(op.MIG, op.NodeNames, &result)
 
 	// Patching runs on its own goroutine so that the poll loop below can keep an
@@ -135,7 +144,7 @@ func (h *ConsumeHandler) Handle(ctx context.Context, op ops.Operation) (ops.Resu
 	// failed.
 	cancelSuspensionConstraintsRemoval()
 	waitForReadiness(&result, consumed)
-	return result, nil
+	return result
 }
 
 // startPatchWorker starts a goroutine that patches nodes to the consumed state
@@ -257,7 +266,7 @@ func (h *ConsumeHandler) waitForNodeReadinessEnabled() bool {
 // failures are only logged.
 //
 // cancel cancels the removals left and waits for the one under way. It must be
-// called before Handle returns, as other operations may take over the nodes
+// called before consumeBatch returns, as other operations may take over the nodes
 // from then on.
 func (h *ConsumeHandler) startSuspensionSchedulingConstraintsRemoval(ctx context.Context, resuming []gce.GceRef) (cancel func()) {
 	if len(resuming) == 0 || !h.removeSuspensionSchedulingConstraintsEarlyEnabled() {

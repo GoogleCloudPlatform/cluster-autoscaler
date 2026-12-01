@@ -228,7 +228,7 @@ func TestConsumeHandler_Handle(t *testing.T) {
 			// TestConsumeHandler_WaitsForResumedNodesToBecomeReady.
 			h := NewConsumeHandler(stateManager, cloudProvider, k8sClient, test.ReadyNodeLister(), &mockCSNCompositeBackoff{}, readinessWaitExperiment(true))
 
-			res, err := h.Handle(t.Context(), tc.op)
+			res, err := collectResult(t, h.Handle, tc.op)
 
 			if tc.expectError {
 				assert.Error(t, err)
@@ -318,7 +318,7 @@ func TestConsumeHandler_ReportsResumptionErrors(t *testing.T) {
 			backoff := &mockCSNCompositeBackoff{}
 			h := NewConsumeHandler(sm, cp, &test.MockK8sClient{}, test.ReadyNodeLister(), backoff, readinessWaitExperiment(true))
 
-			res, err := h.Handle(t.Context(), ops.Operation{
+			res, err := collectResult(t, h.Handle, ops.Operation{
 				MIG:       testMIG,
 				Type:      ops.ConsumeOp,
 				NodeNames: set.New(node.Name),
@@ -503,7 +503,7 @@ func TestConsumeHandler_WaitsForResumedNodesToBecomeReady(t *testing.T) {
 				deltas := readinessWaitDeltas(t, tc.expectedObservedWait)
 
 				start := time.Now()
-				res, err := h.Handle(t.Context(), op)
+				res, err := collectResult(t, h.Handle, op)
 				waited := time.Since(start)
 
 				assert.NoError(t, err)
@@ -740,7 +740,7 @@ func TestConsumeHandler_RemovesSuspensionSchedulingConstraintsWhileResuming(t *t
 					<-pollStarted
 				}()
 
-				res, err := h.Handle(t.Context(), op)
+				res, err := collectResult(t, h.Handle, op)
 
 				assert.Zero(t, removalsUnderWay.Load(), "Handle returned before the removal did")
 				assert.NoError(t, err)

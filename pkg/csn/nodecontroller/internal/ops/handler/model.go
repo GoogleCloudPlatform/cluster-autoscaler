@@ -63,3 +63,19 @@ type StateManager interface {
 
 // Enqueue is an abstraction for adding operations.
 type Enqueue func(o ops.Operation) error
+
+// yieldResult streams all successes and errors recorded in res, returning false
+// if the caller stopped iterating.
+func yieldResult(yield func(string, error) bool, res ops.Result) bool {
+	for nodeName := range res.Success {
+		if !yield(nodeName, nil) {
+			return false
+		}
+	}
+	for nodeName, err := range res.Errs {
+		if !yield(nodeName, err) {
+			return false
+		}
+	}
+	return true
+}

@@ -128,10 +128,10 @@ type fakeHandler struct {
 	ErrsHappenOnce bool
 }
 
-func (f *fakeHandler) Handle(_ context.Context, op ops.Operation) (ops.Result, error) {
+func (f *fakeHandler) Handle(_ context.Context, op ops.Operation) (iter.Seq2[string, error], error) {
 	f.HandleChan <- op.Type
 	if f.Err != nil {
-		return ops.NewResult(), f.Err
+		return nil, f.Err
 	}
 	f.mutex.Lock()
 	errs := maps.Clone(f.NodeErrs)
@@ -142,13 +142,11 @@ func (f *fakeHandler) Handle(_ context.Context, op ops.Operation) (ops.Result, e
 		})
 	}
 	f.mutex.Unlock()
-	maps.DeleteFunc(errs, func(k string, _ error) bool {
-		return !op.NodeNames.Has(k)
-	})
-	return ops.Result{
-		Success: op.NodeNames.Difference(set.KeySet(errs)),
-		Errs:    errs,
-	}, nil
+	outcomes := make(map[string]error, len(op.NodeNames))
+	for nodeName := range op.NodeNames {
+		outcomes[nodeName] = errs[nodeName]
+	}
+	return maps.All(outcomes), nil
 }
 
 func TestDispatcher(t *testing.T) {
@@ -564,7 +562,7 @@ func newOneShotDispatcherWithRetries(maxRetries int, releaseEarly bool, nodeName
 
 // stream makes the SUSPEND handler stream outcomes.
 func (d *oneShotDispatcher) stream(outcomes iter.Seq2[string, error]) {
-	d.dispatcher.registerStreamingHandler(ops.SuspendOp, func(context.Context, ops.Operation) (iter.Seq2[string, error], error) {
+	d.dispatcher.RegisterHandler(ops.SuspendOp, func(context.Context, ops.Operation) (iter.Seq2[string, error], error) {
 		return outcomes, nil
 	})
 }

@@ -17,7 +17,9 @@ package handler
 import (
 	"context"
 	"fmt"
+	"iter"
 
+	"k8s.io/autoscaler/cluster-autoscaler/apis/capacitybuffer/autoscaling.x-k8s.io/v1beta1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/ops"
 )
 
@@ -33,33 +35,33 @@ func NewAssignBufferHandler(sm StateManager, c K8sClient) *AssignBufferHandler {
 	}
 }
 
-func (h *AssignBufferHandler) Handle(ctx context.Context, op ops.Operation) (ops.Result, error) {
-	result := ops.NewResult()
+func (h *AssignBufferHandler) Handle(ctx context.Context, op ops.Operation) (iter.Seq2[string, error], error) {
 	if op.Type != ops.AssignBufferOp {
-		return result, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.AssignBufferOp)
+		return nil, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.AssignBufferOp)
 	}
-
-	nodeToBuffer := h.stateManager.GetAssignedBuffers(op.NodeNames.UnsortedList()...)
-
-	for nodeFromOp := range op.NodeNames {
-		if _, ok := nodeToBuffer[nodeFromOp]; !ok {
-			// node could have been consumed if it doesn't have a buffer.
-			result.Success.Insert(nodeFromOp)
+	return func(yield func(string, error) bool) {
+		nodeToBuffer := h.stateManager.GetAssignedBuffers(op.NodeNames.UnsortedList()...)
+		for nodeName := range op.NodeNames {
+			if !yield(nodeName, h.assignBuffer(ctx, nodeName, nodeToBuffer)) {
+				return
+			}
 		}
+	}, nil
+}
+
+func (h *AssignBufferHandler) assignBuffer(ctx context.Context, nodeName string, nodeToBuffer map[string]*v1beta1.CapacityBuffer) error {
+	buffer, ok := nodeToBuffer[nodeName]
+	if !ok {
+		// Node could have been consumed if it doesn't have a buffer.
+		return nil
 	}
-
-	for nodeName, buffer := range nodeToBuffer {
-		tn, ok := h.stateManager.Get(nodeName)
-		if !ok {
-			// Looks like the node was deleted. Omitting it.
-			result.Success.Insert(nodeName)
-			continue
-		}
-		if err := h.k8sClient.ApplyNodeToBufferAssignmentPatch(ctx, tn.Node, buffer); err != nil {
-			result.Errs[nodeName] = fmt.Errorf("failed to patch node %q to indicate assignment to buffer \"%s/%s\": %w", nodeName, buffer.Namespace, buffer.Name, err)
-		} else {
-			result.Success.Insert(nodeName)
-		}
+	tn, ok := h.stateManager.Get(nodeName)
+	if !ok {
+		// Looks like the node was deleted. Omitting it.
+		return nil
 	}
-	return result, nil
+	if err := h.k8sClient.ApplyNodeToBufferAssignmentPatch(ctx, tn.Node, buffer); err != nil {
+		return fmt.Errorf("failed to patch node %q to indicate assignment to buffer %q: %w", nodeName, buffer.Namespace+"/"+buffer.Name, err)
+	}
+	return nil
 }

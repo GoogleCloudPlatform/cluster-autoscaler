@@ -42,9 +42,11 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/cfg"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/ops"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/ops/handler"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/test"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
+	"k8s.io/utils/set"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 )
 
@@ -353,6 +355,88 @@ func TestList_PendingOperations(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Len(t, list, 1)
 	})
+}
+
+// TestList_PendingOperationsClearedPerNode checks that a node's pending
+// operation is cleared as soon as that node is done, so a slow instance doesn't
+// keep the rest of its batch from being consumed.
+func TestList_PendingOperationsClearedPerNode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		oldEnoughToSuspend := func(n *v1.Node) {
+			n.CreationTimestamp = metav1.Time{Time: time.Now().Add(-15 * time.Minute)}
+		}
+		fastNode := test.CreateNode("fast-node", test.StateOpt(csn.NodeStateChilling), oldEnoughToSuspend)
+		slowNode := test.CreateNode("slow-node", test.StateOpt(csn.NodeStateChilling), oldEnoughToSuspend)
+		mig := gke.NewTestGkeMigBuilder().
+			SetGceRef(gce.GceRef{Project: "project", Zone: "zone", Name: "mig"}).
+			Build()
+		// pollStarted receives once the SUSPEND handler starts polling GCE.
+		pollStarted := make(chan struct{})
+		// GCE reports fast-node suspended right away, and slow-node only once
+		// slowInstanceSuspended is closed.
+		slowInstanceSuspended := make(chan struct{})
+
+		c, _ := createSuite(t,
+			withInitialNodes(fastNode, slowNode),
+			withCloudProvider(&test.MockCloudProvider{
+				BlockPoll:     pollStarted,
+				NodeNameToMIG: map[string]*gke.GkeMig{fastNode.Name: mig, slowNode.Name: mig},
+				Instances: func(gce.GceRef) *gce.GceInstance {
+					return &gce.GceInstance{GCEStatus: "RUNNING"}
+				},
+				ManagedInstances: map[gce.GceRef][]*gceclient.ManagedInstance{
+					mig.GceRef(): {
+						test.ManagedInstance(fastNode.Name, "RUNNING"),
+						test.ManagedInstance(slowNode.Name, "RUNNING"),
+					},
+				},
+				PollUntilHeldBack: map[string]<-chan struct{}{slowNode.Name: slowInstanceSuspended},
+			}),
+			withSkipCacheSync(),
+		)
+		synctest.Wait()
+
+		// Both nodes are in the same MIG, so they are suspended in the same batch.
+		suspended := c.MarkAsSuspendable([]*framework.NodeInfo{
+			framework.NewTestNodeInfo(fastNode),
+			framework.NewTestNodeInfo(slowNode),
+		})
+		assert.Equal(t, 2, suspended.Len())
+
+		// GCE is done with the fast node, but not with the slow one. Once every
+		// goroutine is blocked (synctest.Wait), the handler is stuck waiting on
+		// slow-node: only fast-node should be free again.
+		<-pollStarted
+		synctest.Wait()
+		list, counts, err := c.List(WithoutPendingOperationsFilter)
+		assert.NoError(t, err)
+		assert.Equal(t, []string{fastNode.Name}, csnNodeNames(list))
+		assert.Equal(t, map[string]int{"WithoutPendingOperations": 1}, counts)
+
+		// fast-node can be consumed while slow-node still holds the batch; slow-node
+		// is left untouched, as its SUSPEND is still pending.
+		consumed := c.Consume([]string{fastNode.Name, slowNode.Name})
+		assert.Equal(t, set.New(fastNode.Name), consumed)
+		slowTN, ok := c.nodeStateManager.Get(slowNode.Name)
+		assert.True(t, ok)
+		assert.Equal(t, ops.SuspendOp, slowTN.PendingOperations)
+		assert.Equal(t, csn.NodeStateSuspended, slowTN.DesiredState)
+
+		// GCE finishes slow-node, so the batch ends and slow-node is free too.
+		close(slowInstanceSuspended)
+		synctest.Wait()
+		list, _, err = c.List(WithoutPendingOperationsFilter)
+		assert.NoError(t, err)
+		assert.Contains(t, csnNodeNames(list), slowNode.Name)
+	})
+}
+
+func csnNodeNames(nodes []CSNNode) []string {
+	names := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		names = append(names, n.Name)
+	}
+	return names
 }
 
 func TestConsume(t *testing.T) {

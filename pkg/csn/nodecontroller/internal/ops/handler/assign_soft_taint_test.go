@@ -159,7 +159,7 @@ func TestAssignSoftTaintHandler_Handle(t *testing.T) {
 			}
 
 			h := NewAssignSoftTaintHandler(sm, k8sClient, tracker)
-			res, err := h.Handle(t.Context(), tc.op)
+			res, err := collectResult(t, h.Handle, tc.op)
 			if tc.expectError {
 				assert.Error(t, err)
 			} else {
@@ -170,4 +170,29 @@ func TestAssignSoftTaintHandler_Handle(t *testing.T) {
 			assert.ElementsMatch(t, tc.expectedPatches, k8sClient.GetSoftTaintPatchCalls())
 		})
 	}
+}
+
+// TestAssignSoftTaintHandler_StreamsEachNodeOnceItIsPatched checks that a node
+// is streamed right after its own patch, before the next node is patched.
+func TestAssignSoftTaintHandler_StreamsEachNodeOnceItIsPatched(t *testing.T) {
+	sm := &statetest.MockStateManager{Nodes: map[string]state.TrackedNode{
+		"node-1": {Node: &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}},
+		"node-2": {Node: &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}}},
+	}}
+	tracker := &mockTaintTracker{
+		Counts:  map[string]int{"node-1": 1, "node-2": 1},
+		Tracked: map[string]bool{"node-1": true, "node-2": true},
+	}
+	kc := &test.MockK8sClient{}
+	op := ops.Operation{Type: ops.AssignSoftTaintOp, NodeNames: set.New("node-1", "node-2")}
+	outcomes, err := NewAssignSoftTaintHandler(sm, kc, tracker).Handle(t.Context(), op)
+	assert.NoError(t, err)
+
+	for _, err := range outcomes {
+		// When the first node is streamed, only that node is patched.
+		assert.NoError(t, err)
+		assert.Len(t, kc.GetSoftTaintPatchCalls(), 1)
+		return
+	}
+	t.Fatalf("AssignSoftTaintHandler.Handle(%+v) streamed 0 nodes, want at least 1", op)
 }

@@ -17,6 +17,7 @@ package ops
 import (
 	"context"
 	"fmt"
+	"iter"
 	"maps"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -158,5 +159,18 @@ func (r *Result) AddResult(other Result) {
 	maps.Copy(r.Errs, other.Errs)
 }
 
-// OperationHandler performs the logic for a specific operation type.
-type OperationHandler func(ctx context.Context, op Operation) (Result, error)
+// OperationHandler processes op and streams the outcome of each node:
+// (nodeName, nil) once all work for the node in op is finished, or
+// (nodeName, err) if the node failed. A non-nil error rejects the whole op
+// before any outcome is streamed.
+//
+// The handler:
+//   - streams each succeeded node as soon as it is done, as another operation
+//     may start on it right away; failures may be streamed at any time;
+//   - streams each node in op.NodeNames once, and no others;
+//   - calls yield from the goroutine running the iterator, never concurrently,
+//     and never with a lock held, as yield runs the caller's code.
+//
+// The stream is read once: the work happens while it is read, so reading it
+// again would redo it.
+type OperationHandler func(ctx context.Context, op Operation) (iter.Seq2[string, error], error)
