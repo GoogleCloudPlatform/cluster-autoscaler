@@ -405,6 +405,7 @@ const LockWaitWatchdogEnabledFlag = "LockWaitWatchdog::Enabled"
 const LockWaitWatchdogMinCAVersionFlag = "LockWaitWatchdog::MinCAVersion"
 
 const AutopilotManagedNodePoolDefaultSurgeSettingsFlag = "Autopilot::ManagedNodePoolDefaultSurgeSettings" // Direct launch.
+const ScopeStorageNodeAffinityFlag = "StorageNodeAffinity::ScopeByComputeClass"                           // Direct launch.
 
 // StandbyModeFeature gates stand-by mode (waiting before starting when a non-*
 // CA instance owns no ComputeClasses) via StandbyMode::MinCAVersion and
