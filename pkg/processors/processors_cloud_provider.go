@@ -46,6 +46,7 @@ type ProcessorsCloudProvider interface {
 	SetRecommendation(migId string, rec gke.ScaleUpRecommendation)
 	PopRecommendation(migId string) (rec gke.ScaleUpRecommendation, ok bool)
 	ClearRecommendations()
+	IsAutopilotEnabled() bool
 	IsMachineSerenityLabelsEnabled() bool
 	IsE4StatefulEnabledInAutopilot() bool
 }
