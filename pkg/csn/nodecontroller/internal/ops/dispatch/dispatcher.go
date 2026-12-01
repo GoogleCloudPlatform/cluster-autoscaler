@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"iter"
-	"maps"
 	"math"
 	"strconv"
 	"sync"
@@ -63,47 +62,13 @@ type Dispatcher struct {
 	clearPendingOperation ClearPendingOperationF
 	onPermanentFailure    OnPermanentFailureF
 	assignedBuffers       AssignedBuffersF
-	handlers              map[ops.OperationType]streamingHandler
+	handlers              map[ops.OperationType]ops.OperationHandler
 	workerCount           int
 	backoffManager        *retry.BackoffManager
 	eventEmitter          eventEmitter
 	// experimentsManager says whether nodes are released as soon as the handler
 	// reports them, rather than once the whole batch is done.
 	experimentsManager experiments.Manager
-}
-
-// streamingHandler processes op and streams the outcome of each node as soon as
-// it is known: (nodeName, nil) once all work for the node in op is finished, or
-// (nodeName, err) if the node failed. A non-nil error rejects the whole op
-// before any outcome is streamed; after that, failures are streamed per node.
-//
-// The handler:
-//   - streams each node in op.NodeNames once, and no others;
-//   - calls yield from the goroutine running the iterator, never concurrently
-//     (handlers with worker goroutines funnel outcomes through a channel).
-//
-// The Dispatcher always reads the whole stream without stopping early.
-type streamingHandler func(ctx context.Context, op ops.Operation) (iter.Seq2[string, error], error)
-
-// streamResult adapts a handler that returns the Result of the whole batch at
-// once into a streamingHandler. A node in both res.Success and res.Errs counts
-// as a success.
-//
-// TODO(b/575732112): Remove streamResult and streamingHandler once handlers
-// stream their outcomes, and make ops.OperationHandler streaming instead.
-func streamResult(handler ops.OperationHandler) streamingHandler {
-	return func(ctx context.Context, op ops.Operation) (iter.Seq2[string, error], error) {
-		res, err := handler(ctx, op)
-		if err != nil {
-			return nil, err
-		}
-		outcomes := make(map[string]error, len(res.Errs)+len(res.Success))
-		maps.Copy(outcomes, res.Errs)
-		for nodeName := range res.Success {
-			outcomes[nodeName] = nil
-		}
-		return maps.All(outcomes), nil
-	}
 }
 
 // NewDispatcher returns a concrete Dispatcher struct.
@@ -118,7 +83,7 @@ func NewDispatcher(workerCount int, retryCfg retry.Config, queue Queue, clearOpF
 		clearPendingOperation: clearOpF,
 		onPermanentFailure:    onPermFailureF,
 		assignedBuffers:       assignedBuffersF,
-		handlers:              make(map[ops.OperationType]streamingHandler),
+		handlers:              make(map[ops.OperationType]ops.OperationHandler),
 		workerCount:           workerCount,
 		backoffManager: retry.NewBackoffManager(
 			clock.RealClock{},
@@ -131,15 +96,6 @@ func NewDispatcher(workerCount int, retryCfg retry.Config, queue Queue, clearOpF
 }
 
 func (d *Dispatcher) RegisterHandler(opType ops.OperationType, handler ops.OperationHandler) {
-	d.registerStreamingHandler(opType, streamResult(handler))
-}
-
-// registerStreamingHandler registers a handler that streams the outcome of each
-// node.
-//
-// TODO(b/575732112): Fold into RegisterHandler once ops.OperationHandler
-// streams.
-func (d *Dispatcher) registerStreamingHandler(opType ops.OperationType, handler streamingHandler) {
 	d.handlers[opType] = handler
 }
 

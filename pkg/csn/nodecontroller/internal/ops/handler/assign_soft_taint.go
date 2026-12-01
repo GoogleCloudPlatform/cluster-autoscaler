@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"iter"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/nodecontroller/internal/ops"
 )
@@ -50,28 +51,30 @@ func NewAssignSoftTaintHandler(sm StateManager, c K8sClient, t TaintTracker) *As
 // * get the number of taints to assign from the taint tracker,
 // * call k8sClient to apply the taints to nodes from the operation if
 // they are tracked by all dependencies.
-func (h *AssignSoftTaintHandler) Handle(ctx context.Context, op ops.Operation) (ops.Result, error) {
-	result := ops.NewResult()
+func (h *AssignSoftTaintHandler) Handle(ctx context.Context, op ops.Operation) (iter.Seq2[string, error], error) {
 	if op.Type != ops.AssignSoftTaintOp {
-		return result, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.AssignSoftTaintOp)
+		return nil, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.AssignSoftTaintOp)
 	}
+	return func(yield func(string, error) bool) {
+		for name := range op.NodeNames {
+			if !yield(name, h.assignSoftTaints(ctx, name)) {
+				return
+			}
+		}
+	}, nil
+}
 
-	for name := range op.NodeNames {
-		count, tracked := h.tracker.GetTaintCountToAssign(name)
-		if !tracked {
-			result.Success.Insert(name)
-			continue
-		}
-		tn, ok := h.stateManager.Get(name)
-		if !ok || tn.Node == nil {
-			result.Success.Insert(name)
-			continue
-		}
-		if err := h.k8sClient.ApplyAdditionalSoftTaintsPatch(ctx, tn.Node, count); err != nil {
-			result.Errs[name] = fmt.Errorf("failed to apply taints to node %q: %w", name, err)
-		} else {
-			result.Success.Insert(name)
-		}
+func (h *AssignSoftTaintHandler) assignSoftTaints(ctx context.Context, name string) error {
+	count, tracked := h.tracker.GetTaintCountToAssign(name)
+	if !tracked {
+		return nil
 	}
-	return result, nil
+	tn, ok := h.stateManager.Get(name)
+	if !ok || tn.Node == nil {
+		return nil
+	}
+	if err := h.k8sClient.ApplyAdditionalSoftTaintsPatch(ctx, tn.Node, count); err != nil {
+		return fmt.Errorf("failed to apply taints to node %q: %w", name, err)
+	}
+	return nil
 }

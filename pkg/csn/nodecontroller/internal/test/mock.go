@@ -84,10 +84,16 @@ type MockCloudProvider struct {
 	// that does not become ready. Its InstanceStatus is overwritten with the status
 	// Instances reports for the instance. Ignored when PollUntilErr is nil.
 	NonBlockingError *gceclient.NonBlockingInstanceError
+	// PollUntilHeldBack delays the named instances in PollUntilActionStops until
+	// their channel is closed, simulating instances GCE is slow to finish. The
+	// other instances are reported first, as the real client would. Held-back
+	// instances are reported in list order, not in the order they are released.
+	PollUntilHeldBack map[string]<-chan struct{}
 
-	resumeCalls    []ResumeCall
-	suspendCalls   []SuspendCall
-	pollUntilCalls []PollUntilCall
+	resumeCalls                []ResumeCall
+	suspendCalls               []SuspendCall
+	pollUntilCalls             []PollUntilCall
+	fetchManagedInstancesCalls int
 }
 
 func (m *MockCloudProvider) GkeMigForNode(node *v1.Node) (*gke.GkeMig, error) {
@@ -127,22 +133,18 @@ func (m *MockCloudProvider) PollUntilActionStops(ctx context.Context, action gce
 		m.pollUntilCalls = append(m.pollUntilCalls, PollUntilCall{Action: action, MIG: mig, Instances: instances})
 		pollErr := m.PollUntilErr
 		readyBeforeErr := m.PollUntilReadyBeforeErr
+		heldBack := m.PollUntilHeldBack
 		m.mutex.Unlock()
 
-		for _, ref := range instances {
+		// report yields the outcome of ref, returning false if the caller stopped.
+		report := func(ref gce.GceRef) bool {
 			if err := ctx.Err(); err != nil {
 				// Cancelled: the real client gives up on everything still pending.
-				if !yield(ref, gceclient.PollAborted{Err: err}) {
-					return
-				}
-				continue
+				return yield(ref, gceclient.PollAborted{Err: err})
 			}
 			if pollErr == nil || readyBeforeErr.Has(ref.Name) {
 				// Ready instances are never reported as failing, matching the real client.
-				if !yield(ref, gceclient.PollCompleted{}) {
-					return
-				}
-				continue
+				return yield(ref, gceclient.PollCompleted{})
 			}
 			if nonBlockingErr != nil {
 				// Copied so that the per-instance status does not leak into the next instance.
@@ -154,10 +156,29 @@ func (m *MockCloudProvider) PollUntilActionStops(ctx context.Context, action gce
 					}
 				}
 				if !yield(ref, gceclient.PollRetrying{Err: &perInstanceErr}) {
-					return
+					return false
 				}
 			}
-			if !yield(ref, gceclient.PollAborted{Err: pollErr}) {
+			return yield(ref, gceclient.PollAborted{Err: pollErr})
+		}
+
+		// Like a GCE poll tick: the instances not held back are done right away.
+		for _, ref := range instances {
+			if _, held := heldBack[ref.Name]; !held && !report(ref) {
+				return
+			}
+		}
+		// The held-back instances finish later, each once its channel is closed.
+		for _, ref := range instances {
+			release, held := heldBack[ref.Name]
+			if !held {
+				continue
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			if !report(ref) {
 				return
 			}
 		}
@@ -214,7 +235,16 @@ func (m *MockCloudProvider) InstanceByRef(ref gce.GceRef) *gce.GceInstance {
 func (m *MockCloudProvider) FetchManagedInstances(mig gce.GceRef, _ string) ([]*gceclient.ManagedInstance, error) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
+	m.fetchManagedInstancesCalls++
 	return m.ManagedInstances[mig], m.FetchManagedInstancesErr
+}
+
+// GetFetchManagedInstancesCalls returns how many times FetchManagedInstances
+// was called.
+func (m *MockCloudProvider) GetFetchManagedInstancesCalls() int {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	return m.fetchManagedInstancesCalls
 }
 
 type PatchCall struct {

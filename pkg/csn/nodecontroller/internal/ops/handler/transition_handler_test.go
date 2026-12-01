@@ -18,6 +18,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -46,26 +48,103 @@ func setupHandler(t *testing.T, v transitionVariant, nodeNames ...string) (ops.O
 	return v.newHandler(&statetest.MockStateManager{Nodes: nodes}, cp, kc), cp, kc
 }
 
-// TestHandlers_StopOnCancelledContext checks that the operation's context
-// reaches the poll. Without it a shutdown would leave the worker waiting for the
-// instances for as long as the action timeout allows.
-func TestHandlers_StopOnCancelledContext(t *testing.T) {
+// streamingVariants returns the transition variants whose handler streams each
+// node as soon as it is done.
+//
+// TODO(b/575732112): Use transitionVariants once CONSUME streams too.
+func streamingVariants() []transitionVariant {
+	var streaming []transitionVariant
 	for _, v := range transitionVariants() {
+		if v.opType != ops.ConsumeOp {
+			streaming = append(streaming, v)
+		}
+	}
+	return streaming
+}
+
+// TestHandlers_StopOnCancelledContext checks that cancelling the operation's
+// context mid-batch reaches the poll: nodes that already finished succeed, and
+// nodes still polling abort with context.Canceled instead of waiting for the
+// action timeout.
+func TestHandlers_StopOnCancelledContext(t *testing.T) {
+	for _, v := range streamingVariants() {
 		t.Run(v.handlerName, func(t *testing.T) {
-			handle, _, _ := setupHandler(t, v, "node-1")
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
+			synctest.Test(t, func(t *testing.T) {
+				handle, cp, _ := setupHandler(t, v, "fast-node", "slow-node")
+				slowInstanceDone := make(chan struct{})
+				cp.PollUntilHeldBack = map[string]<-chan struct{}{"slow-node": slowInstanceDone}
 
-			res, err := handle(ctx, ops.Operation{MIG: testMIG, Type: v.opType, NodeNames: set.New("node-1")})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
 
-			// The cancellation is reported per node rather than failing the whole
-			// operation, so that the nodes that did make it in time still count as
-			// successes.
-			assert.NoError(t, err)
-			assert.Empty(t, res.Success.UnsortedList())
-			assert.ErrorIs(t, res.Errs["node-1"], context.Canceled)
+				outcomes, err := handle(ctx, ops.Operation{MIG: testMIG, Type: v.opType, NodeNames: set.New("fast-node", "slow-node")})
+				assert.NoError(t, err)
+
+				succeeded := set.New[string]()
+				errs := make(map[string]error)
+				for nodeName, nodeErr := range outcomes {
+					if nodeErr != nil {
+						errs[nodeName] = nodeErr
+						continue
+					}
+					succeeded.Insert(nodeName)
+					// fast-node finished while the poll is blocked on slow-node;
+					// cancelling now must abort slow-node right away.
+					cancel()
+				}
+
+				assert.Equal(t, set.New("fast-node"), succeeded)
+				assert.ErrorIs(t, errs["slow-node"], context.Canceled)
+			})
 		})
 	}
+}
+
+// TestHandlers_StreamEachNodeAsSoonAsItIsDone checks that each node is streamed
+// as soon as it is done, so a slow instance doesn't hold back the rest of its
+// batch. A node whose instance is already done is streamed before the poll.
+func TestHandlers_StreamEachNodeAsSoonAsItIsDone(t *testing.T) {
+	// slowInstanceDelay is roughly how long a GCE guest timeout stalls an instance.
+	const slowInstanceDelay = 227 * time.Second
+
+	for _, v := range streamingVariants() {
+		t.Run(v.handlerName, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				handle, cp, _ := setupHandler(t, v, "fast-node", "slow-node", "done-node")
+				for i, inst := range cp.ManagedInstances[testMIG] {
+					if inst.Name == "done-node" {
+						cp.ManagedInstances[testMIG][i] = alreadyDone.managedInstance(v, inst.Name)
+					}
+				}
+				slowInstanceDone := make(chan struct{})
+				time.AfterFunc(slowInstanceDelay, func() { close(slowInstanceDone) })
+				cp.PollUntilHeldBack = map[string]<-chan struct{}{"slow-node": slowInstanceDone}
+				op := ops.Operation{MIG: testMIG, Type: v.opType, NodeNames: set.New("fast-node", "slow-node", "done-node")}
+
+				res, streamedAfter, err := collectTimedResult(t, handle, op)
+
+				assert.NoError(t, err)
+				assert.ElementsMatch(t, []string{"fast-node", "slow-node", "done-node"}, res.Success.UnsortedList())
+				assert.Equal(t, map[string]time.Duration{
+					"done-node": 0,
+					"fast-node": 0,
+					"slow-node": slowInstanceDelay,
+				}, streamedAfter)
+				assert.NotContains(t, pollUntilInstanceNames(cp), "done-node", "an instance already done should not be polled")
+			})
+		})
+	}
+}
+
+// pollUntilInstanceNames returns the names of the instances polled so far.
+func pollUntilInstanceNames(cp *test.MockCloudProvider) []string {
+	var names []string
+	for _, call := range cp.GetPollUntilCalls() {
+		for _, ref := range call.Instances {
+			names = append(names, ref.Name)
+		}
+	}
+	return names
 }
 
 // TestHandlers_LargeOperation runs an operation over more nodes than GCE accepts
@@ -83,7 +162,7 @@ func TestHandlers_LargeOperation(t *testing.T) {
 		t.Run(v.handlerName, func(t *testing.T) {
 			handle, cp, kc := setupHandler(t, v, nodeNames...)
 
-			res, err := handle(t.Context(), ops.Operation{MIG: testMIG, Type: v.opType, NodeNames: set.New(nodeNames...)})
+			res, err := collectResult(t, handle, ops.Operation{MIG: testMIG, Type: v.opType, NodeNames: set.New(nodeNames...)})
 
 			assert.NoError(t, err)
 			assert.ElementsMatch(t, nodeNames, res.Success.UnsortedList())

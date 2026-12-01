@@ -171,7 +171,7 @@ func TestAssignBufferHandler_Handle(t *testing.T) {
 				stateManager = tc.stateManager
 			}
 			h := NewAssignBufferHandler(stateManager, k8sClient)
-			res, err := h.Handle(t.Context(), tc.op)
+			res, err := collectResult(t, h.Handle, tc.op)
 			if tc.expectError {
 				assert.Error(t, err)
 			} else {
@@ -182,4 +182,29 @@ func TestAssignBufferHandler_Handle(t *testing.T) {
 			assert.ElementsMatch(t, tc.expectedPatched, k8sClient.GetBufferAssignmentPatchCalls())
 		})
 	}
+}
+
+// TestAssignBufferHandler_StreamsEachNodeOnceItIsPatched checks that a node is
+// streamed right after its own patch, before the next node is patched.
+func TestAssignBufferHandler_StreamsEachNodeOnceItIsPatched(t *testing.T) {
+	buffer := &v1beta1.CapacityBuffer{ObjectMeta: metav1.ObjectMeta{Name: "buffer-1", Namespace: "default"}}
+	sm := &statetest.MockStateManager{
+		Nodes: map[string]state.TrackedNode{
+			"node-1": {Node: test.CreateNode("node-1", test.StateOpt(csn.NodeStateChilling))},
+			"node-2": {Node: test.CreateNode("node-2", test.StateOpt(csn.NodeStateChilling))},
+		},
+		NodeNameToBuffer: map[string]*v1beta1.CapacityBuffer{"node-1": buffer, "node-2": buffer},
+	}
+	kc := &test.MockK8sClient{}
+	op := ops.Operation{Type: ops.AssignBufferOp, NodeNames: set.New("node-1", "node-2")}
+	outcomes, err := NewAssignBufferHandler(sm, kc).Handle(t.Context(), op)
+	assert.NoError(t, err)
+
+	for _, err := range outcomes {
+		// When the first node is streamed, only that node is patched.
+		assert.NoError(t, err)
+		assert.Len(t, kc.GetBufferAssignmentPatchCalls(), 1)
+		return
+	}
+	t.Fatalf("AssignBufferHandler.Handle(%+v) streamed 0 nodes, want at least 1", op)
 }

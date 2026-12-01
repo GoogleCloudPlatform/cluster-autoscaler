@@ -325,7 +325,7 @@ func TestSuspendHandler_Handle(t *testing.T) {
 
 			h := NewSuspendHandler(tc.stateManager, cloudProvider, tc.k8sClient, enqueue, time.Duration(0))
 
-			res, err := h.Handle(t.Context(), tc.op)
+			res, err := collectResult(t, h.Handle, tc.op)
 
 			if tc.expectError {
 				assert.Error(t, err)
@@ -338,6 +338,113 @@ func TestSuspendHandler_Handle(t *testing.T) {
 			assert.ElementsMatch(t, tc.expectedPolled, cloudProvider.GetPollUntilCalls())
 			assert.ElementsMatch(t, tc.expectedPatched, tc.k8sClient.GetPatchCalls())
 			assert.ElementsMatch(t, tc.expectedEnqueued, enqueued)
+		})
+	}
+}
+
+// TestSuspendHandler_StreamsEachNodeOnceItIsDone checks that a node is streamed
+// as soon as it is done: a node reverted to CONSUME, before GCE is called for
+// the nodes left to suspend.
+func TestSuspendHandler_StreamsEachNodeOnceItIsDone(t *testing.T) {
+	sm := &statetest.MockStateManager{Nodes: map[string]state.TrackedNode{
+		"node-1": {Node: test.CreateNode("node-1", test.StateOpt(csn.NodeStateChilling))},
+		"node-2": {Node: test.CreateNode("node-2", test.StateOpt(csn.NodeStateChilling))},
+	}}
+	cp := &test.MockCloudProvider{ManagedInstances: map[gce.GceRef][]*gceclient.ManagedInstance{
+		testMIG: {test.ManagedInstance("node-1", "RUNNING")},
+	}}
+	// node-2 has pods, so it is reverted to CONSUME instead of being suspended.
+	kc := &test.MockK8sClient{SuspensionBlocked: map[string]bool{"node-2": true}}
+	enqueue := func(ops.Operation) error { return nil }
+	op := ops.Operation{MIG: testMIG, Type: ops.SuspendOp, NodeNames: set.New("node-1", "node-2")}
+	outcomes, err := NewSuspendHandler(sm, cp, kc, enqueue, 0).Handle(t.Context(), op)
+	assert.NoError(t, err)
+
+	for nodeName, err := range outcomes {
+		// When the first node is streamed, GCE is not called yet.
+		assert.NoError(t, err)
+		assert.Equal(t, "node-2", nodeName)
+		assert.Zero(t, cp.GetFetchManagedInstancesCalls())
+		return
+	}
+	t.Fatalf("SuspendHandler.Handle(%+v) streamed 0 nodes, want at least 1", op)
+}
+
+// TestSuspendHandler_StopsWhenCallerStops checks that the handler stops when the
+// caller stops iterating, wherever it is in the batch.
+func TestSuspendHandler_StopsWhenCallerStops(t *testing.T) {
+	// In at_a_suspended_node, holding node-2 back puts node-1 first, as GCE reports
+	// them in random order otherwise. The channel is already closed, so node-2
+	// follows right away.
+	node2Suspended := make(chan struct{})
+	close(node2Suspended)
+
+	tests := []struct {
+		name             string
+		sm               *statetest.MockStateManager
+		cp               *test.MockCloudProvider
+		wantStreamed     string
+		wantErr          bool
+		wantSuspendCalls int
+	}{
+		{
+			// node-1 is no longer tracked, so it is streamed first.
+			name: "at_an_untracked_node",
+			sm: &statetest.MockStateManager{Nodes: map[string]state.TrackedNode{
+				"node-2": {Node: test.CreateNode("node-2", test.StateOpt(csn.NodeStateChilling))},
+			}},
+			cp: &test.MockCloudProvider{ManagedInstances: map[gce.GceRef][]*gceclient.ManagedInstance{
+				testMIG: {test.ManagedInstance("node-2", "RUNNING")},
+			}},
+			wantStreamed: "node-1",
+		},
+		{
+			// GCE doesn't list node-2's instance, so node-2 fails before node-1 is
+			// suspended.
+			name: "at_a_failed_node",
+			sm: &statetest.MockStateManager{Nodes: map[string]state.TrackedNode{
+				"node-1": {Node: test.CreateNode("node-1", test.StateOpt(csn.NodeStateChilling))},
+				"node-2": {Node: test.CreateNode("node-2", test.StateOpt(csn.NodeStateChilling))},
+			}},
+			cp: &test.MockCloudProvider{ManagedInstances: map[gce.GceRef][]*gceclient.ManagedInstance{
+				testMIG: {test.ManagedInstance("node-1", "RUNNING")},
+			}},
+			wantStreamed: "node-2",
+			wantErr:      true,
+		},
+		{
+			// node-1 is streamed once GCE reports its instance suspended.
+			name: "at_a_suspended_node",
+			sm: &statetest.MockStateManager{Nodes: map[string]state.TrackedNode{
+				"node-1": {Node: test.CreateNode("node-1", test.StateOpt(csn.NodeStateChilling))},
+				"node-2": {Node: test.CreateNode("node-2", test.StateOpt(csn.NodeStateChilling))},
+			}},
+			cp: &test.MockCloudProvider{
+				ManagedInstances: map[gce.GceRef][]*gceclient.ManagedInstance{
+					testMIG: {test.ManagedInstance("node-1", "RUNNING"), test.ManagedInstance("node-2", "RUNNING")},
+				},
+				PollUntilHeldBack: map[string]<-chan struct{}{"node-2": node2Suspended},
+			},
+			wantStreamed:     "node-1",
+			wantSuspendCalls: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			enqueue := func(ops.Operation) error { return nil }
+			op := ops.Operation{MIG: testMIG, Type: ops.SuspendOp, NodeNames: set.New("node-1", "node-2")}
+			outcomes, err := NewSuspendHandler(tc.sm, tc.cp, &test.MockK8sClient{}, enqueue, 0).Handle(t.Context(), op)
+			assert.NoError(t, err)
+
+			var streamed []string
+			for nodeName, nodeErr := range outcomes {
+				assert.Equal(t, tc.wantErr, nodeErr != nil)
+				streamed = append(streamed, nodeName)
+				break
+			}
+			assert.Equal(t, []string{tc.wantStreamed}, streamed)
+			assert.Len(t, tc.cp.GetSuspendCalls(), tc.wantSuspendCalls)
 		})
 	}
 }

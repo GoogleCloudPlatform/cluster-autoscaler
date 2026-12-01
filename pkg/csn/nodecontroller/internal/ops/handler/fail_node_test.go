@@ -197,7 +197,7 @@ func TestFailNodeHandler_Handle(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			h := NewFailNodeHandler(tc.stateManager, tc.k8sClient)
-			res, err := h.Handle(t.Context(), tc.op)
+			res, err := collectResult(t, h.Handle, tc.op)
 			if tc.expectError {
 				assert.Error(t, err)
 			} else {
@@ -216,4 +216,25 @@ func TestFailNodeHandler_Handle(t *testing.T) {
 			assert.ElementsMatch(t, tc.k8sClient.GetPatchCalls(), tc.expectedPatched)
 		})
 	}
+}
+
+// TestFailNodeHandler_StreamsEachNodeOnceItIsPatched checks that a node is
+// streamed right after its own patch, before the next node is patched.
+func TestFailNodeHandler_StreamsEachNodeOnceItIsPatched(t *testing.T) {
+	sm := &statetest.MockStateManager{Nodes: map[string]state.TrackedNode{
+		"node-1": {Node: test.CreateNode("node-1", test.StateOpt(csn.NodeStateChilling))},
+		"node-2": {Node: test.CreateNode("node-2", test.StateOpt(csn.NodeStateChilling))},
+	}}
+	kc := &test.MockK8sClient{}
+	op := ops.Operation{Type: ops.FailNodeOp, NodeNames: set.New("node-1", "node-2")}
+	outcomes, err := NewFailNodeHandler(sm, kc).Handle(t.Context(), op)
+	assert.NoError(t, err)
+
+	for _, err := range outcomes {
+		// When the first node is streamed, only that node is patched.
+		assert.NoError(t, err)
+		assert.Len(t, kc.GetPatchCalls(), 1)
+		return
+	}
+	t.Fatalf("FailNodeHandler.Handle(%+v) streamed 0 nodes, want at least 1", op)
 }

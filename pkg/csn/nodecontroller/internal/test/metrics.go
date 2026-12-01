@@ -16,18 +16,24 @@ package test
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	k8smetrics "k8s.io/component-base/metrics"
 	"k8s.io/component-base/metrics/testutil"
 )
 
+// metricTolerance absorbs float rounding in metric deltas. A delta is the
+// difference of two readings of a sum shared by all tests, which is inexact once
+// the sum has a fractional part.
+const metricTolerance = 1e-9
+
 type ValueCheck func(float64) error
 
 func ExpectedValue(val float64) ValueCheck {
 	return func(f float64) error {
-		if f != val {
-			return fmt.Errorf("unexpected metric diff, expected %f, got %f", val, f)
+		if math.Abs(f-val) > metricTolerance {
+			return fmt.Errorf("unexpected metric diff: got %v, want %v", f, val)
 		}
 		return nil
 	}

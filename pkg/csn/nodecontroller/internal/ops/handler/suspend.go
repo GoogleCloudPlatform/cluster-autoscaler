@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"iter"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -56,23 +57,72 @@ func NewSuspendHandler(
 	}
 }
 
-func (h *SuspendHandler) Handle(ctx context.Context, op ops.Operation) (ops.Result, error) {
-	result := ops.NewResult()
+// Handle suspends the nodes in op, yielding each node as soon as its outcome is
+// known:
+//  1. Untracked nodes, right away.
+//  2. Nodes reverted to CONSUME, once they are checked for pods.
+//  3. Nodes whose instance is already suspended, once GCE lists the instances.
+//  4. Each remaining node as soon as GCE reports its instance suspended.
+//  5. Any GCE start or poll failures once polling ends.
+func (h *SuspendHandler) Handle(ctx context.Context, op ops.Operation) (iter.Seq2[string, error], error) {
 	if op.Type != ops.SuspendOp {
-		return result, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.SuspendOp)
+		return nil, fmt.Errorf("got operation type %s, expected %s", op.Type, ops.SuspendOp)
 	}
-	// Patch nodes to Suspended (Initial intent)
-	// We need the node object to patch it.
-	nodesToPatch := make(map[string]*v1.Node)
-	for nodeName := range op.NodeNames {
-		tn, ok := h.stateManager.Get(nodeName)
-		if !ok {
-			result.Success.Insert(nodeName)
-			continue
+	return func(yield func(string, error) bool) {
+		// Patch nodes to Suspended (Initial intent)
+		// We need the node object to patch it.
+		nodesToPatch := make(map[string]*v1.Node)
+		for nodeName := range op.NodeNames {
+			tn, ok := h.stateManager.Get(nodeName)
+			if !ok {
+				if !yield(nodeName, nil) {
+					return
+				}
+				continue
+			}
+			nodesToPatch[nodeName] = tn.Node
 		}
-		nodesToPatch[nodeName] = tn.Node
-	}
 
+		res, toSuspend := h.prepareSuspension(ctx, op, nodesToPatch)
+		if !yieldResult(yield, res) || toSuspend.Len() == 0 {
+			return
+		}
+
+		res = ops.NewResult()
+		instances := h.suspend.categorizeInstances(op.MIG, toSuspend, &res)
+		// Instances that are already suspended need nothing more.
+		for _, ref := range instances.completed {
+			res.Success.Insert(ref.Name)
+		}
+		if !yieldResult(yield, res) {
+			return
+		}
+
+		res = ops.NewResult()
+		toPoll := h.suspend.start(op.MIG, instances, &res)
+		if len(toPoll) > 0 {
+			for ref, nonBlockingErr := range h.suspend.pollUntilDone(ctx, op.MIG, toPoll, &res) {
+				if nonBlockingErr != nil {
+					// GCE keeps retrying the suspension, and there is no suspension backoff to
+					// feed, so just leave a trace and keep waiting.
+					klog.V(4).Infof("%s suspending instance %q reported a non-blocking error: code %q, message: %q, instance status: %q",
+						suspendHandlerLogPrefix, ref.Name, nonBlockingErr.Code, nonBlockingErr.Message, nonBlockingErr.InstanceStatus)
+					continue
+				}
+				if !yield(ref.Name, nil) {
+					return
+				}
+			}
+		}
+		yieldResult(yield, res)
+	}, nil
+}
+
+// prepareSuspension runs the pre-GCE steps: patches nodesToPatch to Suspended,
+// and reverts the nodes with pods to CONSUME. It returns the outcomes of the
+// nodes that are already done, and the nodes left to suspend.
+func (h *SuspendHandler) prepareSuspension(ctx context.Context, op ops.Operation, nodesToPatch map[string]*v1.Node) (ops.Result, set.Set[string]) {
+	result := ops.NewResult()
 	for nodeName, node := range nodesToPatch {
 		if err := h.k8sClient.ApplyNodePatch(ctx, node, csn.NodeStateSuspended); err != nil {
 			result.Errs[nodeName] = fmt.Errorf("failed to patch node %q to be suspended: %w", nodeName, err)
@@ -117,36 +167,7 @@ func (h *SuspendHandler) Handle(ctx context.Context, op ops.Operation) (ops.Resu
 			result.AddSuccessForNodeSet(names)
 		}
 	}
-
-	// Nothing to suspend, return early.
-	if nodes.ToSuspend.Len() == 0 {
-		return result, nil
-	}
-
-	instances := h.suspend.categorizeInstances(op.MIG, nodes.ToSuspend, &result)
-
-	// Instances that are already suspended need nothing more.
-	for _, ref := range instances.completed {
-		result.Success.Insert(ref.Name)
-	}
-
-	toPoll := h.suspend.start(op.MIG, instances, &result)
-	if len(toPoll) == 0 {
-		return result, nil
-	}
-
-	for ref, nonBlockingErr := range h.suspend.pollUntilDone(ctx, op.MIG, toPoll, &result) {
-		if nonBlockingErr != nil {
-			// GCE keeps retrying the suspension, and there is no suspension backoff to
-			// feed, so just leave a trace and keep waiting.
-			klog.V(4).Infof("%s suspending instance %q reported a non-blocking error: code %q, message: %q, instance status: %q",
-				suspendHandlerLogPrefix, ref.Name, nonBlockingErr.Code, nonBlockingErr.Message, nonBlockingErr.InstanceStatus)
-			continue
-		}
-		result.Success.Insert(ref.Name)
-	}
-
-	return result, nil
+	return result, nodes.ToSuspend
 }
 
 type categorizedNodeNames struct {
