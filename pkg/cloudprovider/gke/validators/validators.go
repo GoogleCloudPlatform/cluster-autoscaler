@@ -16,6 +16,7 @@ package validators
 
 import (
 	"context"
+	"maps"
 	"math/rand"
 	"net/http"
 	"sync"
@@ -83,19 +84,10 @@ func NewCachedMachineConfigValidator(gceInternalService gceclient.AutoscalingInt
 func (mcv *cachedMachineConfigValidator) ValidateMachineTypeConfig(machineType, zone string) error {
 	timeNow := time.Now()
 	// User-defined, not yet known custom machine types case.
-	if !mcv.isKnownCustomMachineType(machineType) && gce.IsCustomMachine(machineType) {
+	if gce.IsCustomMachine(machineType) && !mcv.isKnownCustomMachineType(machineType) {
 		// We gather information about the custom machine type availability in all of zones and save the type as known
 		// into customMachineTypes map.
-		var zones []string
-		zones = append(zones, zone)
-		for cachedZone := range mcv.configCaches {
-			if cachedZone == zone {
-				continue
-			}
-			zones = append(zones, cachedZone)
-		}
-		err := mcv.processUnknownCustomMachineType(machineType, zones)
-		if err != nil {
+		if err := mcv.processUnknownCustomMachineType(machineType, zone); err != nil {
 			return err
 		}
 	}
@@ -113,52 +105,72 @@ func (mcv *cachedMachineConfigValidator) ValidateMachineTypeConfig(machineType, 
 }
 
 func (mcv *cachedMachineConfigValidator) isKnownCustomMachineType(machineType string) bool {
-	if _, found := mcv.customMachineTypes[machineType]; found {
+	mcv.cacheMutex.Lock()
+	_, found := mcv.customMachineTypes[machineType]
+	mcv.cacheMutex.Unlock()
+	if found {
 		return true
 	}
 	predefinedCustomTypes := mcv.machineConfigProvider.AllAutoprovisionedCustomTypes()
-	if _, found := predefinedCustomTypes[machineType]; found {
-		return true
-	}
-	return false
+	_, found = predefinedCustomTypes[machineType]
+	return found
 }
 
 // processUnknownCustomMachineType checks if the custom machine type is valid for any of the zones.
 // In case of successful gce api call, it saves the new custom machine type into customMachineTypes map of known custom types.
 // Updates caches for all zones where the custom machine type is valid.
 // In case of fetching error, it resets the cache update time for the zone and returns the error.
-func (mcv *cachedMachineConfigValidator) processUnknownCustomMachineType(machineType string, zones []string) error {
-	// Check validity for all other zones.
+func (mcv *cachedMachineConfigValidator) processUnknownCustomMachineType(machineType, requestedZone string) error {
+	// Check validity for requestedZone first, then any cached zones not yet probed.
+	zones := []string{requestedZone}
 	customMachineTypeValidZones := make(map[string]bool)
-	for _, zone := range zones {
-		isValid, fetchingError := mcv.validateCustomMachineType(machineType, zone)
-		if fetchingError != nil {
-			mcv.cacheMutex.Lock()
-			// Fetching error occurred. Reset cache update time and return immediately.
-			if configCache, found := mcv.configCaches[zone]; found {
-				configCache.expires = time.Time{}
-				mcv.configCaches[zone] = configCache
+	checkedZones := make(map[string]bool)
+	for {
+		for _, zone := range zones {
+			isValid, fetchingError := mcv.validateCustomMachineType(machineType, zone)
+			if fetchingError != nil {
+				mcv.cacheMutex.Lock()
+				// Fetching error occurred. Reset cache update time and return immediately.
+				if configCache, found := mcv.configCaches[zone]; found {
+					configCache.expires = time.Time{}
+					mcv.configCaches[zone] = configCache
+				}
+				mcv.cacheMutex.Unlock()
+				return fetchingError
 			}
+			checkedZones[zone] = true
+			if isValid {
+				customMachineTypeValidZones[zone] = true
+			}
+		}
+		mcv.cacheMutex.Lock()
+		// Probe every cached zone not yet checked (including zones cold-started
+		// while probing unlocked) before marking machineType known.
+		var uncheckedZones []string
+		for cachedZone, configCache := range mcv.configCaches {
+			if configCache.machineTypes != nil && !checkedZones[cachedZone] {
+				uncheckedZones = append(uncheckedZones, cachedZone)
+			}
+		}
+		if len(uncheckedZones) > 0 {
 			mcv.cacheMutex.Unlock()
-			return fetchingError
+			zones = uncheckedZones
+			continue
 		}
-		if isValid {
-			customMachineTypeValidZones[zone] = true
+		// Place custom machine type in the customMachineTypes map to mark it as known.
+		// Update cache for all zones where custom machine type is valid.
+		mcv.customMachineTypes[machineType] = true
+		for validZone := range customMachineTypeValidZones {
+			if configCache, found := mcv.configCaches[validZone]; found && configCache.machineTypes != nil {
+				updated := maps.Clone(configCache.machineTypes)
+				updated[machineType] = true
+				configCache.machineTypes = updated
+				mcv.configCaches[validZone] = configCache
+			}
 		}
+		mcv.cacheMutex.Unlock()
+		return nil // No fetching error.
 	}
-	mcv.cacheMutex.Lock()
-	defer mcv.cacheMutex.Unlock()
-	// Place custom machine type in the customMachineTypes map to mark it as known.
-	// Update cache for all zones where custom machine type is valid.
-	mcv.customMachineTypes[machineType] = true
-	for validZone := range customMachineTypeValidZones {
-		// We do not add cache for the zone in case it is not present in configCaches.
-		// We want validator to create it from scratch in getMachineTypes method call.
-		if _, found := mcv.configCaches[validZone]; found && mcv.configCaches[validZone].machineTypes != nil {
-			mcv.configCaches[validZone].machineTypes[machineType] = true
-		}
-	}
-	return nil // No fetching error.
 }
 
 // ValidateGpuConfig validates gpu config
@@ -220,11 +232,12 @@ func (mcv *cachedMachineConfigValidator) getZone(zone string, now time.Time) (ma
 			gpuCounts:    configCache.gpuCounts,
 		}
 
+		knownCustomTypes := maps.Clone(mcv.customMachineTypes)
 		if configCache.gpuCounts != nil && configCache.machineTypes != nil {
 			// Unlock and run update in the background
 			mcv.cacheMutex.Unlock()
 			go func() {
-				_, _, err := mcv.updateZone(zone, now, false)
+				_, _, err := mcv.updateZone(zone, now, knownCustomTypes, false)
 				if err != nil {
 					klog.Warningf("Failed to refreshed available machine config cache in %q: %v", zone, err)
 				}
@@ -232,7 +245,7 @@ func (mcv *cachedMachineConfigValidator) getZone(zone string, now time.Time) (ma
 		} else {
 			var err error
 			// Keep locked and update synchronously
-			configCache.machineTypes, configCache.gpuCounts, err = mcv.updateZone(zone, now, true)
+			configCache.machineTypes, configCache.gpuCounts, err = mcv.updateZone(zone, now, knownCustomTypes, true)
 			mcv.cacheMutex.Unlock()
 			if err != nil {
 				return nil, nil, err
@@ -247,7 +260,7 @@ func (mcv *cachedMachineConfigValidator) getZone(zone string, now time.Time) (ma
 	return configCache.machineTypes, configCache.gpuCounts, nil
 }
 
-func (mcv *cachedMachineConfigValidator) updateZone(zone string, now time.Time, lockAcquired bool) (map[string]bool, map[string]int64, error) {
+func (mcv *cachedMachineConfigValidator) updateZone(zone string, now time.Time, knownCustomTypes map[string]bool, lockAcquired bool) (map[string]bool, map[string]int64, error) {
 	predefinedMachineTypes, err := mcv.fetchPredefinedMachineTypes(zone)
 	if err != nil {
 		return nil, nil, err
@@ -256,7 +269,7 @@ func (mcv *cachedMachineConfigValidator) updateZone(zone string, now time.Time, 
 	if err != nil {
 		return nil, nil, err
 	}
-	customMachineTypes, err := mcv.fetchUserDefinedCustomMachineTypes(zone)
+	customMachineTypes, err := mcv.fetchUserDefinedCustomMachineTypes(knownCustomTypes, zone)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -280,6 +293,14 @@ func (mcv *cachedMachineConfigValidator) updateZone(zone string, now time.Time, 
 	if !lockAcquired {
 		mcv.cacheMutex.Lock()
 		defer mcv.cacheMutex.Unlock()
+		// Keep custom types that processUnknownCustomMachineType added to this zone after knownCustomTypes was snapshotted.
+		if existing := mcv.configCaches[zone].machineTypes; existing != nil {
+			for customType := range mcv.customMachineTypes {
+				if !knownCustomTypes[customType] && existing[customType] {
+					machineTypes[customType] = true
+				}
+			}
+		}
 	}
 
 	// Randomized to distribute updates of different zones
@@ -322,9 +343,9 @@ func (mcv *cachedMachineConfigValidator) fetchPredefinedCustomMachineTypes(zone 
 	klog.V(2).Infof("Fetching predefined custom machine types for %s", zone)
 	return mcv.fetchCustomMachineTypes(mcv.machineConfigProvider.AllAutoprovisionedCustomTypes(), zone)
 }
-func (mcv *cachedMachineConfigValidator) fetchUserDefinedCustomMachineTypes(zone string) (map[string]bool, error) {
+func (mcv *cachedMachineConfigValidator) fetchUserDefinedCustomMachineTypes(knownCustomTypes map[string]bool, zone string) (map[string]bool, error) {
 	klog.V(2).Infof("Fetching user-defined custom machine types for %s", zone)
-	return mcv.fetchCustomMachineTypes(mcv.customMachineTypes, zone)
+	return mcv.fetchCustomMachineTypes(knownCustomTypes, zone)
 }
 
 func (mcv *cachedMachineConfigValidator) fetchCustomMachineTypes(customTypes map[string]bool, zone string) (map[string]bool, error) {
