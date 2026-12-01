@@ -1031,3 +1031,76 @@ func TestComputeBackoff(t *testing.T) {
 		})
 	}
 }
+
+type fetchHooks struct {
+	onFetchGPU func()
+}
+
+func newTestValidator(hooks fetchHooks) *cachedMachineConfigValidator {
+	return buildAdvancedCachedMachineConfigValidator(
+		func() (map[string]map[string]int64, error) {
+			if hooks.onFetchGPU != nil {
+				hooks.onFetchGPU()
+			}
+			return testZoneGpuCounts, nil
+		},
+		func(zone, machineType string) error {
+			return nil
+		},
+		func(zone string) error {
+			return nil
+		},
+		&testZoneMachineTypes,
+		nil,
+		time.Second,
+	)
+}
+
+// TestZoneRefreshWithConcurrentlyAddedCustomMachineType records that a
+// background zone refresh overwrites the zone cache without preserving a custom
+// machine type added while the refresh was in flight.
+func TestZoneRefreshWithConcurrentlyAddedCustomMachineType(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const zone = "us-central1-a"
+		blockNextGPUFetch := false
+		inGPUFetch := make(chan struct{})
+		releaseGPUFetch := make(chan struct{})
+
+		validator := newTestValidator(fetchHooks{
+			onFetchGPU: func() {
+				if blockNextGPUFetch {
+					close(inGPUFetch)
+					<-releaseGPUFetch
+				}
+			},
+		})
+
+		assert.NoError(t, validator.ValidateMachineTypeConfig(machineTypeN1, zone))
+
+		blockNextGPUFetch = true
+		time.Sleep(maxCacheValidity + time.Hour)
+		assert.NoError(t, validator.ValidateMachineTypeConfig(machineTypeN1, zone))
+		<-inGPUFetch
+
+		assert.NoError(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
+
+		close(releaseGPUFetch)
+		synctest.Wait()
+		assert.Error(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
+	})
+}
+
+// TestUnknownCustomMachineTypeWithPreviouslyReturnedSnapshot records that
+// registering a new custom machine type mutates a previously returned zone
+// snapshot map in place.
+func TestUnknownCustomMachineTypeWithPreviouslyReturnedSnapshot(t *testing.T) {
+	const zone = "us-central1-a"
+	validator := newTestValidator(fetchHooks{})
+
+	snapshot, _, err := validator.getZone(zone, time.Now())
+	assert.NoError(t, err)
+	assert.False(t, snapshot[customMachineTypeN1])
+
+	assert.NoError(t, validator.ValidateMachineTypeConfig(customMachineTypeN1, zone))
+	assert.True(t, snapshot[customMachineTypeN1])
+}
