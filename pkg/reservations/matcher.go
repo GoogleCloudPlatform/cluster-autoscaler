@@ -17,6 +17,7 @@ package reservations
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
@@ -296,6 +297,7 @@ func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, r
 		}
 	}
 
+	tpuFamilies := provider.MachineConfigProvider().MachineFamiliesForTPUType(tpuType)
 	chipsRequired, err := provider.MachineConfigProvider().NumChipsFromTopology(tpuTopology)
 	if err != nil {
 		klog.V(5).Infof("Failed to determine amount of chips required for TPU topology (%s): %v", tpuTopology, err)
@@ -324,9 +326,9 @@ func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, r
 			continue
 		}
 
-		// If machine family isn't found, we'll still get a struct with empty name field.
-		machineFamily, _ := provider.MachineConfigProvider().MachineFamilyForTpuType(tpuType)
-		if rsvMachineFamily != machineFamily.Name() {
+		if !slices.ContainsFunc(tpuFamilies, func(family machinetypes.MachineFamily) bool {
+			return family.Name() == rsvMachineFamily
+		}) {
 			continue
 		}
 

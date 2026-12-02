@@ -15,7 +15,9 @@
 package machinetypes
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -618,28 +620,31 @@ func (p *MachineConfigProvider) NumChipsFromTopology(topology string) (int64, er
 
 // GetTpuCountForMachineType returns the number of TPU chips attached to the given machine type.
 func (p *MachineConfigProvider) GetTpuCountForMachineType(machineType string) (int64, error) {
-	count, found := fixedTpuCount[machineType]
+	spec, found := p.tpuSpec(machineType)
 	if !found {
 		return 0, errors.NewAutoscalerErrorf(errors.CloudProviderError, "Can't get TPU count for machine type %v", machineType)
 	}
-	return count, nil
+	return spec.fixedChipCount, nil
 }
 
-// TpuTypeForMachineFamily returns the single TPU type supported by the given machine family.
+// TpuTypeForMachineFamily returns the TPU type supported by the given machine family.
 func (p *MachineConfigProvider) TpuTypeForMachineFamily(mf string) (string, error) {
-	for tpuType, tpuFamily := range machineFamilyForTpuType {
-		if mf == tpuFamily.Name() {
-			return tpuType, nil
-		}
+	family, found := p.allMachineFamilies()[strings.ToLower(mf)]
+	if !found || family.supportedTPU == nil {
+		return "", errors.NewAutoscalerErrorf(errors.CloudProviderError, "Can't get TPU type for machine family %v", mf)
 	}
-	return "", errors.NewAutoscalerErrorf(errors.CloudProviderError, "Can't get TPU type for machine family %v", mf)
+	return family.supportedTPU.name, nil
 }
 
 // GetMaxTpuCount returns maximum TPU chips for the given TPU type.
 func (p *MachineConfigProvider) GetMaxTpuCount(tpuType string) (int64, error) {
-	count, found := maxTpuCount[tpuType]
-	if !found {
+	families := p.MachineFamiliesForTPUType(tpuType)
+	if len(families) == 0 {
 		return 0, errors.NewAutoscalerErrorf(errors.CloudProviderError, "TPU type %v not supported", tpuType)
+	}
+	var count int64
+	for _, family := range families {
+		count = max(count, family.supportedTPU.maxChipsPerNode)
 	}
 	return count, nil
 }
@@ -658,13 +663,11 @@ func (p *MachineConfigProvider) IsMultiHostTpuPodslice(tpuType, topology string,
 
 // IsTPUCountSupported checks whether the provided tpu count is supported.
 func (p *MachineConfigProvider) IsTPUCountSupported(tpuType string, tpuCount int64) bool {
-	mf, found := machineFamilyForTpuType[tpuType]
-	if !found {
-		return false
-	}
-	for mt := range mf.AllMachineTypes(NoConstraints) {
-		if fixedTpuCount[mt] == tpuCount {
-			return true
+	for _, family := range p.MachineFamiliesForTPUType(tpuType) {
+		for _, mt := range family.AllMachineTypes(NoConstraints) {
+			if mt.tpu != nil && mt.tpu.fixedChipCount == tpuCount {
+				return true
+			}
 		}
 	}
 	return false
@@ -672,35 +675,78 @@ func (p *MachineConfigProvider) IsTPUCountSupported(tpuType string, tpuCount int
 
 // IsTpuNapSupported returns true if the given TPU is supported for autoprovisioning.
 func (p *MachineConfigProvider) IsTpuNapSupported(tpuType string) bool {
-	_, supported := napSupportedTpuTypes[tpuType]
-	return supported
-}
-
-// IsTpuSupported returns true if the given TPU is supported.
-func (p *MachineConfigProvider) IsTpuSupported(tpuType string) bool {
-	for _, tpu := range supportedTpuTypes {
-		if tpu == tpuType {
+	for _, family := range p.MachineFamiliesForTPUType(tpuType) {
+		if family.supportedTPU.isNAPSupported {
 			return true
 		}
 	}
 	return false
 }
 
-// GetAllSupportedTpuTypes returns all supported TPU types.
+// IsTpuSupported returns true if the given TPU is supported.
+func (p *MachineConfigProvider) IsTpuSupported(tpuType string) bool {
+	return len(p.MachineFamiliesForTPUType(tpuType)) > 0
+}
+
+// GetAllSupportedTpuTypes returns all supported TPU types, sorted by name.
 func (p *MachineConfigProvider) GetAllSupportedTpuTypes() []string {
-	return supportedTpuTypes
+	var types []string
+	for _, family := range p.allMachineFamilies() {
+		if family.supportedTPU != nil {
+			types = append(types, family.supportedTPU.name)
+		}
+	}
+	slices.Sort(types)
+	return slices.Compact(types)
 }
 
 // GetSingleHostTopology returns the single host TPU topology for the given machine type.
 func (p *MachineConfigProvider) GetSingleHostTopology(machineType string) (string, bool) {
-	topology, found := singleHostTopologyMap[machineType]
-	return topology, found
+	spec, found := p.tpuSpec(machineType)
+	if !found || spec.singleHostTopology == "" {
+		return "", false
+	}
+	return spec.singleHostTopology, true
 }
 
-// MachineFamilyForTpuType returns the machine family required for the specified TPU if found.
-func (p *MachineConfigProvider) MachineFamilyForTpuType(tpuType string) (MachineFamily, bool) {
-	family, ok := machineFamilyForTpuType[tpuType]
-	return family, ok
+// MachineFamiliesForTPUType returns all machine families that support tpuType, sorted by name.
+func (p *MachineConfigProvider) MachineFamiliesForTPUType(tpuType string) []MachineFamily {
+	if tpuType == "" {
+		return nil
+	}
+	var families []MachineFamily
+	for _, family := range p.allMachineFamilies() {
+		if family.supportedTPU != nil && family.supportedTPU.name == tpuType {
+			families = append(families, family)
+		}
+	}
+	slices.SortFunc(families, func(a, b MachineFamily) int {
+		return cmp.Compare(a.Name(), b.Name())
+	})
+	return families
+}
+
+// tpuSpec returns the TPU spec of the given predefined machine type, if it has one.
+func (p *MachineConfigProvider) tpuSpec(machineType string) (tpuSpec, bool) {
+	for _, family := range p.allMachineFamilies() {
+		if family.supportedTPU == nil {
+			continue
+		}
+		if mt, found := family.AllMachineTypes(NoConstraints)[machineType]; found && mt.tpu != nil {
+			return *mt.tpu, true
+		}
+	}
+	return tpuSpec{}, false
+}
+
+// allMachineFamilies returns all machine families served by p, or the hard-coded ones if p is nil.
+//
+// Existing tests call TPU methods on a nil provider.
+func (p *MachineConfigProvider) allMachineFamilies() map[string]MachineFamily {
+	if p == nil {
+		return machineFamiliesByName
+	}
+	return p.cache.machineFamilies()
 }
 
 // Utility methods

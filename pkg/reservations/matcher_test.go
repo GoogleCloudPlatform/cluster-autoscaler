@@ -17,8 +17,10 @@ package reservations
 import (
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
+	mcv1 "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/cloud.google.com/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/reservation"
@@ -26,6 +28,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/tpu"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 )
 
@@ -1227,6 +1230,72 @@ func TestMatchAggregateReservation(t *testing.T) {
 			gotMatchReasons := MatchAggregateReservationShapeWithReasons(provider, test.reservation, test.tpuType, test.tpuTopology, test.tpuCount)
 			assert.Equal(t, test.wantMatch, len(gotMatchReasons) == 0)
 			assert.Equal(t, test.wantNoMatchReasons, gotMatchReasons)
+		})
+	}
+}
+
+func TestMatchAggregateReservation_MultipleFamiliesForSameTPUType(t *testing.T) {
+	mcp, err := machinetypes.NewTestMachineConfigProvider(
+		&mcv1.MachineFamily{
+			Name:         "tpu9x-vm",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu")}},
+		},
+		&mcv1.MachineFamily{
+			Name:         "tpu9x-metal",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu")}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider(%q, %q) unexpected error = %v", "tpu9x-vm", "tpu9x-metal", err)
+	}
+	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+		WithMachineConfigProvider(mcp).
+		Build()
+
+	tests := []struct {
+		name            string
+		acceleratorType string
+		wantReasons     []string
+	}{
+		{
+			name:            "matches_metal_family",
+			acceleratorType: "projects/whatever/zones/us-central2-b/acceleratorTypes/tpu9x-metal",
+			wantReasons:     nil,
+		},
+		{
+			name:            "matches_vm_family",
+			acceleratorType: "projects/whatever/zones/us-central2-b/acceleratorTypes/tpu9x-vm",
+			wantReasons:     nil,
+		},
+		{
+			name:            "rejects_unrelated_family",
+			acceleratorType: "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+			wantReasons:     []string{"requested TPU accelerator {tpu9x, 2x2x2, 8}, but it's missing from reservation"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rsv := &reservation.Reservation{
+				Name:                        "aggregate",
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation: &reservation.AggregateReservation{
+					AvailableResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  tc.acceleratorType,
+							AcceleratorCount: 8,
+						},
+					},
+					WorkloadType: tpu.WorkloadTypeServing,
+				},
+			}
+
+			got := MatchAggregateReservationShapeWithReasons(provider, rsv, "tpu9x", "2x2x2", 8)
+
+			if diff := cmp.Diff(tc.wantReasons, got); diff != "" {
+				t.Errorf("MatchAggregateReservationShapeWithReasons(acceleratorType=%q, tpu=%q, topology=%q, count=%d) diff (-want +got):\n%s", tc.acceleratorType, "tpu9x", "2x2x2", 8, diff)
+			}
 		})
 	}
 }

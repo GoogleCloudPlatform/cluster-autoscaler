@@ -19,19 +19,6 @@ import (
 )
 
 var (
-	supportedTpuTypes = []string{
-		labels.TpuV3DeviceValue,
-		labels.TpuV3SliceValue,
-		labels.TpuV4LiteDeviceValue,
-		labels.TpuV4PodsliceValue,
-		labels.TpuV5LiteDeviceValue,
-		labels.TpuV5LitePodsliceValue,
-		labels.TpuV5PSliceValue,
-		labels.TpuV6ESliceValue,
-		labels.Tpu7xValue,
-		labels.Tpu7Value,
-		labels.Tpu8iValue,
-	}
 	napSupportedTpuTypes = map[string]struct{}{
 		labels.TpuV3DeviceValue:       {},
 		labels.TpuV3SliceValue:        {},
@@ -103,19 +90,6 @@ var (
 		labels.Tpu7xValue:             4,
 		labels.Tpu7Value:              4,
 		labels.Tpu8iValue:             2,
-	}
-	machineFamilyForTpuType = map[string]MachineFamily{
-		labels.TpuV3DeviceValue:       CT3,
-		labels.TpuV3SliceValue:        CT3P,
-		labels.TpuV4LiteDeviceValue:   CT4L,
-		labels.TpuV4PodsliceValue:     CT4P,
-		labels.TpuV5LiteDeviceValue:   CT5L,
-		labels.TpuV5LitePodsliceValue: CT5LP,
-		labels.TpuV5PSliceValue:       CT5P,
-		labels.TpuV6ESliceValue:       CT6E,
-		labels.Tpu7xValue:             TPU7X,
-		labels.Tpu7Value:              TPU7,
-		labels.Tpu8iValue:             TPU8I,
 	}
 )
 

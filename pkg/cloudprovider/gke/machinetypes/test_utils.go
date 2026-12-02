@@ -14,7 +14,29 @@
 
 package machinetypes
 
-import "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+import (
+	"fmt"
+
+	mcv1 "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/cloud.google.com/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+)
+
+// NewTestMachineConfigProvider returns a MachineConfigProvider serving the given MachineFamily
+// CRDs on top of the hard-coded families.
+func NewTestMachineConfigProvider(crds ...*mcv1.MachineFamily) (*MachineConfigProvider, error) {
+	cpSource := newCpuPlatformsSource()
+	families := make(map[string]MachineFamily, len(crds))
+	for _, crd := range crds {
+		family, gradedErr := ToMachineFamilyObject(crd, cpSource, false)
+		if gradedErr.Err != nil {
+			return nil, fmt.Errorf("converting MachineFamily %q: %v", crd.Name, gradedErr.Err)
+		}
+		families[family.Name()] = family
+	}
+	cache := newMixedMachineConfigurationCache()
+	cache.update(families)
+	return &MachineConfigProvider{cache: cache}, nil
+}
 
 // NewTestMachineFamily returns a new MachineFamily object to use in test code.
 func NewTestMachineFamily(name string, machineTypes []MachineType, platformReqLower, platformReqUpper CpuPlatform, gpuTypes []Gpu, bootDiskTypes []string) MachineFamily {

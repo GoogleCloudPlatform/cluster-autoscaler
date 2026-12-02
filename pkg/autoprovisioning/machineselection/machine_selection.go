@@ -196,8 +196,8 @@ func (s Selector) selectMachineGroup(labelReq podrequirements.LabelRequirements,
 				return nil, "", machinetypes.SelectionTypeNone, NewComputeClassWithoutAcceleratorError(podClass.Name())
 			}
 			// Accelerator compute class should use machineSelection based on GPU and TPU.
-			mf, selectionType := s.defaultFamilyForPod(architectures, specifiedGpu, specifiedTpu, allowE4A)
-			return []machinetypes.MachineFamily{mf}, podClass.Name(), selectionType, nil
+			families, selectionType := s.defaultFamiliesForPod(architectures, specifiedGpu, specifiedTpu, allowE4A)
+			return families, podClass.Name(), selectionType, nil
 		}
 		// Compute classes should only be specified with machine families that
 		// use slice of hardware.
@@ -247,7 +247,7 @@ func (s Selector) selectMachineGroup(labelReq podrequirements.LabelRequirements,
 		return []machinetypes.MachineFamily{reservationMachineFamily}, "", machinetypes.SelectionTypeImplied, nil
 	}
 
-	defaultFamily, selectionType := s.defaultFamilyForPod(architectures, specifiedGpu, specifiedTpu, allowE4A)
+	defaultFamilies, selectionType := s.defaultFamiliesForPod(architectures, specifiedGpu, specifiedTpu, allowE4A)
 
 	isEkEnabledForPod := s.isEkEnabledForPod(customClassSpecified, wantsSpot)
 
@@ -260,11 +260,11 @@ func (s Selector) selectMachineGroup(labelReq podrequirements.LabelRequirements,
 	}
 
 	if isEkEnabledForPod {
-		// Default family is used as fallback when EKs are in backoff.
-		return []machinetypes.MachineFamily{machinetypes.EK, defaultFamily}, "", selectionType, nil
+		// Default families are used as fallback when EKs are in backoff.
+		return append([]machinetypes.MachineFamily{machinetypes.EK}, defaultFamilies...), "", selectionType, nil
 	}
 
-	return []machinetypes.MachineFamily{defaultFamily}, "", selectionType, nil
+	return defaultFamilies, "", selectionType, nil
 }
 
 // selectMinCpuPlatform selects a min_cpu_platform to be used for NAP node groups.
@@ -590,22 +590,24 @@ func (s Selector) DefaultMachineFamilyForConfidentialNodes(confidentialNodeType 
 	return family
 }
 
-// defaultFamilyForPod returns the default machine family to use when the pod doesn't specify any.
-func (s Selector) defaultFamilyForPod(architectures map[gce.SystemArchitecture]bool, specifiedGpu, specifiedTpu string, allowE4A bool) (machinetypes.MachineFamily, machinetypes.SelectionType) {
+// defaultFamiliesForPod returns the default machine families when a pod specifies none.
+func (s Selector) defaultFamiliesForPod(architectures map[gce.SystemArchitecture]bool, specifiedGpu, specifiedTpu string, allowE4A bool) ([]machinetypes.MachineFamily, machinetypes.SelectionType) {
 	if machineFamily, found := s.CloudProvider.MachineConfigProvider().MachineFamilyForGpuType(specifiedGpu); found {
-		return machineFamily, machinetypes.SelectionTypeImplied
+		return []machinetypes.MachineFamily{machineFamily}, machinetypes.SelectionTypeImplied
 	}
-	if machineFamily, found := s.CloudProvider.MachineConfigProvider().MachineFamilyForTpuType(specifiedTpu); found {
-		return machineFamily, machinetypes.SelectionTypeImplied
+	if families := s.CloudProvider.MachineConfigProvider().MachineFamiliesForTPUType(specifiedTpu); len(families) > 0 {
+		return families, machinetypes.SelectionTypeImplied
 	}
 	// ARM machines would default to C4A, except for those allowlisted for E4A that are using autopilot mode. See go/autopilot-arm-container-optimized-pods.
 	// We are not handling x86 arch since we assume the AutoprovisioningDefaultFamily is going to be x86
 	// This logic would need to change we allow setting ARM machines as default
 	if isArmOnly(architectures) {
-		return s.DefaultMachineFamilyForArm(allowE4A)
+		family, selectionType := s.DefaultMachineFamilyForArm(allowE4A)
+		return []machinetypes.MachineFamily{family}, selectionType
 	}
 
-	return s.DefaultMachineFamily()
+	family, selectionType := s.DefaultMachineFamily()
+	return []machinetypes.MachineFamily{family}, selectionType
 }
 
 // clusterWideMinCpuPlatform extracts the cluster-wide min_cpu_platform specified in AutoprovisioningNodePoolDefaults.
