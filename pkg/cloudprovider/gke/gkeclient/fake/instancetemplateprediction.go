@@ -197,8 +197,12 @@ func buildKubeLabels(np *gkeapibeta.NodePool, accelerators []*gcev1.AcceleratorC
 			kubeLabels[gkelabels.GPULabel] = acc.AcceleratorType
 		} else {
 			kubeLabels[gkelabels.TPULabel] = acc.AcceleratorType
-			if np.PlacementPolicy != nil && np.PlacementPolicy.TpuTopology != "" {
-				kubeLabels[gkelabels.TPUTopologyLabel] = np.PlacementPolicy.TpuTopology
+			// GKE labels single-host TPU nodes with the topology of their machine type. Multi-host
+			// nodes already have the slice topology of their placement policy.
+			if _, found := kubeLabels[gkelabels.TPUTopologyLabel]; !found {
+				if topology, ok := defaultMachineConfigProvider.GetSingleHostTopology(config.MachineType); ok {
+					kubeLabels[gkelabels.TPUTopologyLabel] = topology
+				}
 			}
 		}
 		kubeLabels[gkelabels.AcceleratorCountLabel] = strconv.FormatInt(acc.AcceleratorCount, 10)
