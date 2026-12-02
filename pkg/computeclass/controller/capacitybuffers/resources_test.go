@@ -21,7 +21,9 @@ import (
 	ccapiv1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apiserver/pkg/storage/names"
 	cbv1beta1 "k8s.io/autoscaler/cluster-autoscaler/apis/capacitybuffer/autoscaling.x-k8s.io/v1beta1"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 )
@@ -70,6 +72,91 @@ func TestResourceNamingAndBounds(t *testing.T) {
 	}
 	if len(h1) != 6 {
 		t.Fatalf("shortHash unexpectedly violated 6 byte hex encoding length")
+	}
+}
+
+func TestCapacityBufferPrefix(t *testing.T) {
+	testCases := []struct {
+		name          string
+		ccName        string
+		wantTruncated string
+	}{
+		{
+			name:          "short name unchanged",
+			ccName:        "my-ccc",
+			wantTruncated: "my-ccc",
+		},
+		{
+			name:          "short dotted name unchanged",
+			ccName:        "team.app.v1",
+			wantTruncated: "team.app.v1",
+		},
+		{
+			name:          "exactly 30 chars unchanged",
+			ccName:        "a12345678901234567890123456789",
+			wantTruncated: "a12345678901234567890123456789",
+		},
+		{
+			name:          "dot at index 29 is trimmed",
+			ccName:        "bb-ccc-1234567890123456789012.b",
+			wantTruncated: "bb-ccc-1234567890123456789012",
+		},
+		{
+			name:          "multi-dot name with dot at index 29 is trimmed",
+			ccName:        "team-alpha.checkout-service.v.prod",
+			wantTruncated: "team-alpha.checkout-service.v",
+		},
+		{
+			name:          "hyphen at index 29 is trimmed",
+			ccName:        "bb-ccc-1234567890123456789012-b",
+			wantTruncated: "bb-ccc-1234567890123456789012",
+		},
+		{
+			name:          "consecutive hyphens across boundary are trimmed",
+			ccName:        "a" + strings.Repeat("-", 29) + "b",
+			wantTruncated: "a",
+		},
+		{
+			name:          "63-char alternating dotted name with dot at index 29",
+			ccName:        strings.Repeat("a.", 31) + "a",
+			wantTruncated: strings.Repeat("a.", 14) + "a",
+		},
+		{
+			name:          "dot at index 30 keeps all 30 chars",
+			ccName:        "a12345678901234567890123456789.b",
+			wantTruncated: "a12345678901234567890123456789",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if errs := apivalidation.NameIsDNSSubdomain(tc.ccName, false); len(errs) > 0 {
+				t.Fatalf("test fixture ccName %q is not a valid DNS subdomain: %v", tc.ccName, errs)
+			}
+
+			got := capacityBufferPrefix(tc.ccName, activeCapacityStrategy)
+			want := "ccc-buffer-" + tc.wantTruncated + "-" + shortHash(tc.ccName+"-"+activeCapacityStrategy) + "-"
+			if got != want {
+				t.Fatalf("capacityBufferPrefix(%q) = %q, want %q", tc.ccName, got, want)
+			}
+			if len(got) > names.MaxGeneratedNameLength {
+				t.Fatalf("prefix %q length %d exceeds MaxGeneratedNameLength (%d)", got, len(got), names.MaxGeneratedNameLength)
+			}
+			if errs := apivalidation.NameIsDNSSubdomain(got, true); len(errs) > 0 {
+				t.Fatalf("prefix %q failed GenerateName DNS subdomain validation: %v", got, errs)
+			}
+			generated := names.SimpleNameGenerator.GenerateName(got)
+			if errs := apivalidation.NameIsDNSSubdomain(generated, false); len(errs) > 0 {
+				t.Fatalf("generated name %q failed DNS subdomain validation: %v", generated, errs)
+			}
+		})
+	}
+
+	// Names sharing the same trimmed prefix still get distinct hashes from the full ccName.
+	p1 := capacityBufferPrefix("bb-ccc-1234567890123456789012.b", activeCapacityStrategy)
+	p2 := capacityBufferPrefix("bb-ccc-1234567890123456789012.c", activeCapacityStrategy)
+	if p1 == p2 {
+		t.Fatalf("expected distinct prefixes for different ccNames sharing a trimmed prefix, both got %q", p1)
 	}
 }
 
