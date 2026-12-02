@@ -67,6 +67,18 @@ func TestUpdateFeatureEnabled(t *testing.T) {
 			enabled:     false,
 			expected:    0,
 		},
+		{
+			name:        "SalvoScaleUp Enabled",
+			featureName: SalvoScaleUpFeatureName,
+			enabled:     true,
+			expected:    1,
+		},
+		{
+			name:        "SalvoScaleUp Disabled",
+			featureName: SalvoScaleUpFeatureName,
+			enabled:     false,
+			expected:    0,
+		},
 	}
 
 	for _, tc := range testCases {

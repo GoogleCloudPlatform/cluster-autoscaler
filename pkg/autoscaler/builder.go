@@ -1343,6 +1343,7 @@ func recordFeaturesEnablementMetrics(options internalopts.AutoscalingOptions) {
 			options.MaxScaleDownParallelism > optstracking.BaselineMaxScaleDownParallelism ||
 			options.MaxConcurrentNodesTainting > optstracking.BaselineMaxConcurrentNodesTainting,
 	)
+	logAndRecordFeatureMetric(internalmetrics.SalvoScaleUpFeatureName, "SalvoScaleUp", options.SalvoScaleUp)
 }
 
 func logAndRecordFeatureMetric(feature internalmetrics.FeatureName, featureNameForLog string, enabled bool) {

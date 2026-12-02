@@ -42,6 +42,8 @@ const (
 	FilterMigsByClusterNameFeatureName = "filter_migs_by_cluster_name"
 	// HighThroughputScaledownFeatureName is the name of the HighThroughputScaledown feature.
 	HighThroughputScaledownFeatureName = "high_throughput_scaledown"
+	// SalvoScaleUpFeatureName is the name of the SalvoScaleUp feature.
+	SalvoScaleUpFeatureName FeatureName = "salvo_scale_up"
 )
 
 var featureEnabled = k8smetrics.NewGaugeVec(
