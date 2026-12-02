@@ -249,6 +249,66 @@ func TestMultitenantScaleToZeroProcessor(t *testing.T) {
 	}
 }
 
+// Scale-down actuation calls Drainable from background goroutines while Process
+// mutates tenantProcessors and updates podsFilteredOut on the main loop. Run
+// with -race to catch unsynchronized access.
+func TestMultitenantDrainableConcurrentWithProcess(t *testing.T) {
+	autoscalingCtx := &ca_context.AutoscalingContext{ClusterSnapshot: testsnapshot.NewTestSnapshotOrDie(t)}
+	proc := NewMultitenantScaleToZeroPodListProcessor(
+		filter.NewMetricsFilter(),
+		0,
+		systempods.NewMultitenantClassifier([]string{metav1.NamespaceSystem}),
+		experiments.NewMockManager(experiments.MultitenancyScaleToZeroProcessorFlag),
+		"cluster_hash",
+	)
+
+	started := make(chan struct{})
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		close(started)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				proc.Drainable(nil, fooSystemWorkload, nil)
+				proc.Drainable(nil, barSystemWorkload, nil)
+				proc.Drainable(nil, fooSupervisorSystemWorkload, nil)
+			}
+		}
+	}()
+	<-started
+
+	for range 50 {
+		// Inserts foo (podsFilteredOut=true -> SkipDrain), deletes bar (-> UndefinedOutcome),
+		// sets supervisor podsFilteredOut=false (-> UndefinedOutcome).
+		if _, err := proc.Process(t.Context(), autoscalingCtx, []*apiv1.Pod{fooSystemWorkload, fooSupervisorWorkload}, nil); err != nil {
+			t.Errorf("proc.Process(foo) failed: %v", err)
+			break
+		}
+		// Inserts bar (podsFilteredOut=true -> SkipDrain), deletes foo (-> UndefinedOutcome),
+		// sets supervisor podsFilteredOut=true (-> SkipDrain).
+		if _, err := proc.Process(t.Context(), autoscalingCtx, []*apiv1.Pod{barSystemWorkload}, nil); err != nil {
+			t.Errorf("proc.Process(bar) failed: %v", err)
+			break
+		}
+	}
+	close(stop)
+	<-done
+
+	if got := proc.Drainable(nil, barSystemWorkload, nil).Outcome; got != drainability.SkipDrain {
+		t.Errorf("proc.Drainable(barSystemWorkload).Outcome = %v, want %v", got, drainability.SkipDrain)
+	}
+	if got := proc.Drainable(nil, fooSystemWorkload, nil).Outcome; got != drainability.UndefinedOutcome {
+		t.Errorf("proc.Drainable(fooSystemWorkload).Outcome = %v, want %v", got, drainability.UndefinedOutcome)
+	}
+	if got := proc.Drainable(nil, fooSupervisorSystemWorkload, nil).Outcome; got != drainability.SkipDrain {
+		t.Errorf("proc.Drainable(fooSupervisorSystemWorkload).Outcome = %v, want %v", got, drainability.SkipDrain)
+	}
+}
+
 func validateMultitenantSnapshotState(t *testing.T, before []*framework.NodeInfo, snapshot clustersnapshot.ClusterSnapshot, expectTenantsFilteredOut map[string]bool, expectSupervisorFilteredOut bool) {
 	after, err := snapshot.ListNodeInfos()
 	assert.NoError(t, err)

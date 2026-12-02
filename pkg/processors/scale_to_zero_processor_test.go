@@ -477,3 +477,47 @@ func TestScaleToZeroProcessor(t *testing.T) {
 		})
 	}
 }
+
+// Scale-down actuation calls Drainable from background goroutines while Process
+// runs on the main loop. Run with -race to catch unsynchronized access.
+func TestDrainableConcurrentWithProcess(t *testing.T) {
+	autoscalingCtx := &ca_context.AutoscalingContext{ClusterSnapshot: testsnapshot.NewTestSnapshotOrDie(t)}
+	proc := NewScaleToZeroPodListProcessor(filter.NewMetricsFilter(), 5*time.Minute, systempods.NewClassifier([]string{metav1.NamespaceSystem}))
+
+	started := make(chan struct{})
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		close(started)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				proc.Drainable(nil, nil, nil)
+			}
+		}
+	}()
+	<-started
+
+	userPod := buildTestPod(namespaceDefault, "user-pod")
+	for range 50 {
+		// Sets podsFilteredOut=false (-> UndefinedOutcome) while a user pod is present.
+		if _, err := proc.Process(t.Context(), autoscalingCtx, []*apiv1.Pod{userPod}, nil); err != nil {
+			t.Errorf("proc.Process(userPod) failed: %v", err)
+			break
+		}
+		// Sets podsFilteredOut=true (-> SkipDrain) when no user pods are present.
+		if _, err := proc.Process(t.Context(), autoscalingCtx, nil, nil); err != nil {
+			t.Errorf("proc.Process(empty) failed: %v", err)
+			break
+		}
+	}
+	close(stop)
+	<-done
+
+	if got := proc.Drainable(nil, nil, nil).Outcome; got != drainability.SkipDrain {
+		t.Errorf("proc.Drainable().Outcome = %v, want %v", got, drainability.SkipDrain)
+	}
+}
