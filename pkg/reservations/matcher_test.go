@@ -495,6 +495,10 @@ func TestMatchingUnusedReservations(t *testing.T) {
 	aggReservationWithChips := func(workloadType string, chips int64) *reservation.Reservation {
 		rsv := NewAny("aggregate-tpu", defaultZone, WithAggregate(defaultZone, workloadType))
 		rsv.AggregateReservation.AvailableResources[0].AcceleratorCount = chips
+		rsv.AggregateReservation.ReservedResources = []reservation.AcceleratorResource{{
+			AcceleratorType:  rsv.AggregateReservation.AvailableResources[0].AcceleratorType,
+			AcceleratorCount: max(chips, 64),
+		}}
 		return rsv
 	}
 
@@ -1053,12 +1057,135 @@ func TestMatchAggregateReservation(t *testing.T) {
 							AcceleratorCount: 8,
 						},
 					},
+					ReservedResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 8,
+						},
+					},
 					WorkloadType: tpu.WorkloadTypeUnspecified,
 				},
 			},
 
 			wantMatch:          false,
 			wantNoMatchReasons: []string{"requested TPU accelerator {tpu-v4-podslice, 2x2x4, 8}, but it's missing from reservation"},
+		},
+		"FullyConsumedReservation_Match": {
+			tpuType:     labels.TpuV4PodsliceValue,
+			tpuTopology: "2x2x4",
+			tpuCount:    4,
+			reservation: &reservation.Reservation{
+				Name:                        "aggregate",
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation: &reservation.AggregateReservation{
+					AvailableResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 0,
+						},
+					},
+					ReservedResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 64,
+						},
+					},
+					WorkloadType: tpu.WorkloadTypeBatch,
+				},
+			},
+
+			wantMatch: true,
+		},
+		"PartiallyConsumedReservation_LessThanSliceAvailable_Match": {
+			tpuType:     labels.TpuV4PodsliceValue,
+			tpuTopology: "2x2x4",
+			tpuCount:    4,
+			reservation: &reservation.Reservation{
+				Name:                        "aggregate",
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation: &reservation.AggregateReservation{
+					AvailableResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 12,
+						},
+					},
+					ReservedResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 64,
+						},
+					},
+					WorkloadType: tpu.WorkloadTypeBatch,
+				},
+			},
+
+			wantMatch: true,
+		},
+		"UnknownReservedResources_NoneAvailable_SkipsChipCount_Match": {
+			tpuType:     labels.TpuV4PodsliceValue,
+			tpuTopology: "2x2x4",
+			tpuCount:    4,
+			reservation: &reservation.Reservation{
+				Name:                        "aggregate",
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation: &reservation.AggregateReservation{
+					AvailableResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 0,
+						},
+					},
+					WorkloadType: tpu.WorkloadTypeUnspecified,
+				},
+			},
+
+			wantMatch: true,
+		},
+		"UnknownReservedResources_EnoughAvailable_Match": {
+			tpuType:     labels.TpuV4PodsliceValue,
+			tpuTopology: "2x2x4",
+			tpuCount:    4,
+			reservation: &reservation.Reservation{
+				Name:                        "aggregate",
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation: &reservation.AggregateReservation{
+					AvailableResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 16,
+						},
+					},
+					WorkloadType: tpu.WorkloadTypeUnspecified,
+				},
+			},
+
+			wantMatch: true,
+		},
+		"UnknownReservedResources_LessThanSliceAvailable_SkipsChipCount_Match": {
+			tpuType:     labels.TpuV4PodsliceValue,
+			tpuTopology: "2x2x4",
+			tpuCount:    4,
+			reservation: &reservation.Reservation{
+				Name:                        "aggregate",
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation: &reservation.AggregateReservation{
+					AvailableResources: []reservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 8,
+						},
+					},
+					WorkloadType: tpu.WorkloadTypeUnspecified,
+				},
+			},
+
+			wantMatch: true,
 		},
 		"SpecificReservation_NoMatch": {
 			tpuType:     labels.TpuV4PodsliceValue,

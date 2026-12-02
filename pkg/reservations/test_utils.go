@@ -313,22 +313,22 @@ func WithGuestAccelerators(accelerators []reservation.AcceleratorResource) Reser
 	}
 }
 
-// WithAggregate turns the reservation into an aggregate ct6e reservation with 8 available chips.
+// WithAggregate turns the reservation into an aggregate ct6e reservation with 8 reserved and 8 available chips.
 func WithAggregate(zone, workloadType string) ReservationOption {
 	return func(r *reservation.Reservation) {
 		if workloadType == "" {
 			workloadType = tpu.WorkloadTypeUnspecified
 		}
+		ct6e := reservation.AcceleratorResource{
+			AcceleratorType:  fmt.Sprintf("projects/whatever/zones/%s/acceleratorTypes/ct6e", zone),
+			AcceleratorCount: 8,
+		}
 		r.SpecificReservation = nil
 		r.AggregateReservation = &reservation.AggregateReservation{
-			VMFamily:     "VM_FAMILY_CLOUD_TPU_LITE_POD_SLICE_CT6E",
-			WorkloadType: workloadType,
-			AvailableResources: []reservation.AcceleratorResource{
-				{
-					AcceleratorType:  fmt.Sprintf("projects/whatever/zones/%s/acceleratorTypes/ct6e", zone),
-					AcceleratorCount: 8,
-				},
-			},
+			VMFamily:           "VM_FAMILY_CLOUD_TPU_LITE_POD_SLICE_CT6E",
+			WorkloadType:       workloadType,
+			AvailableResources: []reservation.AcceleratorResource{ct6e},
+			ReservedResources:  []reservation.AcceleratorResource{ct6e},
 		}
 	}
 }
@@ -422,8 +422,9 @@ func NewAnyV1(name, zone string, opts ...ReservationOption) *gce_api.Reservation
 
 // toV1 converts a domain reservation to the v1 Reservations API representation for test fixtures.
 //
-// Available resources are returned as reserved resources with nothing in use, so
-// reservation.FromV1(toV1(r)) equals r. Returns nil for nil input.
+// Aggregate reserved resources are taken from ReservedResources (AvailableResources if unset), and
+// the chips that aren't available are returned as in use, so reservation.FromV1(toV1(r)) equals r
+// when ReservedResources is set. Returns nil for nil input.
 func toV1(r *reservation.Reservation) *gce_api.Reservation {
 	if r == nil {
 		return nil
@@ -452,16 +453,31 @@ func toV1(r *reservation.Reservation) *gce_api.Reservation {
 			VmFamily:     r.AggregateReservation.VMFamily,
 			WorkloadType: r.AggregateReservation.WorkloadType,
 		}
+		available := map[string]int64{}
 		for _, a := range r.AggregateReservation.AvailableResources {
-			res.AggregateReservation.ReservedResources = append(res.AggregateReservation.ReservedResources, &gce_api.AllocationAggregateReservationReservedResourceInfo{
-				Accelerator: &gce_api.AllocationAggregateReservationReservedResourceInfoAccelerator{
-					AcceleratorType:  a.AcceleratorType,
-					AcceleratorCount: a.AcceleratorCount,
-				},
-			})
+			available[a.AcceleratorType] += a.AcceleratorCount
+		}
+		reserved := r.AggregateReservation.ReservedResources
+		if len(reserved) == 0 {
+			reserved = r.AggregateReservation.AvailableResources
+		}
+		for _, a := range reserved {
+			res.AggregateReservation.ReservedResources = append(res.AggregateReservation.ReservedResources, acceleratorToV1(a.AcceleratorType, a.AcceleratorCount))
+			if inUse := a.AcceleratorCount - available[a.AcceleratorType]; inUse > 0 {
+				res.AggregateReservation.InUseResources = append(res.AggregateReservation.InUseResources, acceleratorToV1(a.AcceleratorType, inUse))
+			}
 		}
 	}
 	return res
+}
+
+func acceleratorToV1(acceleratorType string, count int64) *gce_api.AllocationAggregateReservationReservedResourceInfo {
+	return &gce_api.AllocationAggregateReservationReservedResourceInfo{
+		Accelerator: &gce_api.AllocationAggregateReservationReservedResourceInfoAccelerator{
+			AcceleratorType:  acceleratorType,
+			AcceleratorCount: count,
+		},
+	}
 }
 
 func instancePropertiesToV1(p *reservation.InstanceProperties) *gce_api.AllocationSpecificSKUAllocationReservedInstanceProperties {

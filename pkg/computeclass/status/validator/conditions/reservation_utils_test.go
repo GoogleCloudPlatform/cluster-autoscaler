@@ -764,6 +764,12 @@ func TestMatchAggregateReservation(t *testing.T) {
 							AcceleratorCount: 4,
 						},
 					},
+					ReservedResources: []gcereservation.AcceleratorResource{
+						{
+							AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+							AcceleratorCount: 4,
+						},
+					},
 					WorkloadType: tpu.WorkloadTypeUnspecified,
 				},
 			},

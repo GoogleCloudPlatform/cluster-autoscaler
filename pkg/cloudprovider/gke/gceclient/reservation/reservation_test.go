@@ -141,6 +141,7 @@ func TestFromV1AggregateReservation(t *testing.T) {
 		reserved      []*gceapi.AllocationAggregateReservationReservedResourceInfo
 		inUse         []*gceapi.AllocationAggregateReservationReservedResourceInfo
 		wantAvailable []AcceleratorResource
+		wantReserved  []AcceleratorResource
 	}{
 		{
 			name:          "no_reserved_resources",
@@ -150,24 +151,28 @@ func TestFromV1AggregateReservation(t *testing.T) {
 			name:          "unused",
 			reserved:      []*gceapi.AllocationAggregateReservationReservedResourceInfo{v1Resource(ct5lp, 16)},
 			wantAvailable: []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 16}},
+			wantReserved:  []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 16}},
 		},
 		{
 			name:          "partially_used",
 			reserved:      []*gceapi.AllocationAggregateReservationReservedResourceInfo{v1Resource(ct5lp, 16)},
 			inUse:         []*gceapi.AllocationAggregateReservationReservedResourceInfo{v1Resource(ct5lp, 4)},
 			wantAvailable: []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 12}},
+			wantReserved:  []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 16}},
 		},
 		{
 			name:          "fully_used",
 			reserved:      []*gceapi.AllocationAggregateReservationReservedResourceInfo{v1Resource(ct5lp, 16)},
 			inUse:         []*gceapi.AllocationAggregateReservationReservedResourceInfo{v1Resource(ct5lp, 16)},
 			wantAvailable: []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 0}},
+			wantReserved:  []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 16}},
 		},
 		{
 			name:          "overused_is_floored_at_zero",
 			reserved:      []*gceapi.AllocationAggregateReservationReservedResourceInfo{v1Resource(ct5lp, 16)},
 			inUse:         []*gceapi.AllocationAggregateReservationReservedResourceInfo{v1Resource(ct5lp, 20)},
 			wantAvailable: []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 0}},
+			wantReserved:  []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 16}},
 		},
 		{
 			// Each entry is a oneof of vCPU, memory or accelerator. Non-accelerator entries have no
@@ -176,6 +181,7 @@ func TestFromV1AggregateReservation(t *testing.T) {
 			reserved:      []*gceapi.AllocationAggregateReservationReservedResourceInfo{nil, {}, v1Resource(ct5lp, 16)},
 			inUse:         []*gceapi.AllocationAggregateReservationReservedResourceInfo{nil, {}, v1Resource(ct5lp, 1)},
 			wantAvailable: []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 15}},
+			wantReserved:  []AcceleratorResource{{AcceleratorType: ct5lp, AcceleratorCount: 16}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,6 +200,7 @@ func TestFromV1AggregateReservation(t *testing.T) {
 					VMFamily:           ct5lpVM,
 					WorkloadType:       "BATCH",
 					AvailableResources: tc.wantAvailable,
+					ReservedResources:  tc.wantReserved,
 				},
 			}
 
