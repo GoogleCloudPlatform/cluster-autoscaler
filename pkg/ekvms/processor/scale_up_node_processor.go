@@ -33,12 +33,14 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	ekvms_customthresholds "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/backoff/customthresholds"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/operationtracker"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size/calculator"
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
+	ekvms_utils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils"
 	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/pkg/controller/daemon"
@@ -106,11 +108,12 @@ type ScaleUpNodeProcessor struct {
 	customThresholdsProvider   ekvms_customthresholds.CustomThresholdsProvider
 	attemptsToScheduleOnUpsize map[podId]int
 	// churnTracker records per-node lookahead history. Optional, may be nil.
-	churnTracker nodeHistoryTracker
+	churnTracker   nodeHistoryTracker
+	optionsTracker *tracking.OptionsTracker
 }
 
 // NewScaleUpNodeProcessor returns a new instance of the ScaleUpNodeProcessor.
-func NewScaleUpNodeProcessor(cloudProvider cloudProvider, resizableVmManager operationtracker.Manager, sizeCalculator calculator.Calculator, metrics scaleUpMetrics, cccRuleBackoff CCCRuleBackoff, cccCrdLister lister.Lister, customThresholdsProvider ekvms_customthresholds.CustomThresholdsProvider, churnTracker nodeHistoryTracker) *ScaleUpNodeProcessor {
+func NewScaleUpNodeProcessor(cloudProvider cloudProvider, resizableVmManager operationtracker.Manager, sizeCalculator calculator.Calculator, metrics scaleUpMetrics, cccRuleBackoff CCCRuleBackoff, cccCrdLister lister.Lister, customThresholdsProvider ekvms_customthresholds.CustomThresholdsProvider, churnTracker nodeHistoryTracker, optionsTracker *tracking.OptionsTracker) *ScaleUpNodeProcessor {
 	return &ScaleUpNodeProcessor{
 		resizableVmManager:         resizableVmManager,
 		simulator:                  scheduling.NewHintingSimulator(),
@@ -124,6 +127,7 @@ func NewScaleUpNodeProcessor(cloudProvider cloudProvider, resizableVmManager ope
 		customThresholdsProvider:   customThresholdsProvider,
 		attemptsToScheduleOnUpsize: make(map[podId]int),
 		churnTracker:               churnTracker,
+		optionsTracker:             optionsTracker,
 	}
 }
 
@@ -164,7 +168,7 @@ func (p *ScaleUpNodeProcessor) process(ctx *ca_context.AutoscalingContext, unsch
 		}
 		if nodeInfo.GetRequested().GetMilliCPU() > nodeInfo.GetAllocatable().GetMilliCPU() ||
 			nodeInfo.GetRequested().GetMemory() > nodeInfo.GetAllocatable().GetMemory() {
-			if hasResizingdPod(nodeInfo) {
+			if hasResizingPod(nodeInfo) {
 				klog.V(4).Infof("Node %q has to-be-resized pod; allowing upsizes", nodeName)
 			} else {
 				klog.V(4).Infof("Node %q has onging pod preemption; treating the node as non-resizable", nodeName)
@@ -252,13 +256,8 @@ func (p *ScaleUpNodeProcessor) process(ctx *ca_context.AutoscalingContext, unsch
 		nodeUpsizeable := size.Subtract(maxSizes[nodeName], requestedResourcesWithoutLAPods)
 		totalUpsizablePerFamily[resizableNode.MachineFamily] = size.Add(totalUpsizablePerFamily[resizableNode.MachineFamily], nodeUpsizeable)
 
-		maxResources := size.Max(desiredSizes[nodeName], requestedResourcesWithoutLAPods)
-		newDesiredSize, err := p.sizeCalculator.RoundUp(nodeInfo.Node(), maxResources)
-		if err != nil {
-			klog.Warningf("Rounding up new desired size for node %q failed: %v", nodeName, err)
-			continue
-		}
-		if !newDesiredSize.IsUpsizeFrom(desiredSizes[nodeName]) {
+		newDesiredSize, ok := p.calculateNewDesiredSize(nodeInfo, resizableNode, size.Max(desiredSizes[nodeName], requestedResourcesWithoutLAPods))
+		if !ok || !newDesiredSize.IsUpsizeFrom(desiredSizes[nodeName]) {
 			continue
 		}
 		err = p.resizableVmManager.Upsize(nodeInfo.Node(), newDesiredSize)
@@ -832,6 +831,10 @@ func (p *ScaleUpNodeProcessor) isForceScaleUpFeatureEnabled() bool {
 	return p.customThresholdsProvider != nil && p.customThresholdsProvider.IsForceScaleUpFeatureEnabled()
 }
 
+func (p *ScaleUpNodeProcessor) isUpsizeBeforeIPPRPreemptionEnabled() bool {
+	return p.optionsTracker != nil && p.optionsTracker.Options().ResizableVmUpsizeBeforeIpprPreemptionEnabled
+}
+
 // TrackUnschedulablePods tracks pods that were unsuccessfully tried to be scheduled on the resizable VM upsizes.
 //
 // - unschedulablePodsBeforeFiltering - pods that are unschedulable before filtering processors.
@@ -853,6 +856,41 @@ func (p *ScaleUpNodeProcessor) TrackUnschedulablePods(unschedulablePodsBeforeFil
 
 // CleanUp is called at CA termination
 func (p *ScaleUpNodeProcessor) CleanUp() {
+}
+
+// calculateNewDesiredSize computes the target VM size for nodeInfo given
+// requested (the max of current DesiredSize and active non-lookahead requests).
+// Returns (size, true) when an upsize check can proceed, or (zero, false) if
+// rounding fails or an oversized deferred resize cannot be unblocked cleanly.
+func (p *ScaleUpNodeProcessor) calculateNewDesiredSize(nodeInfo *framework.NodeInfo, resizableNode operationtracker.ResizableNode, requested size.Allocatable) (size.Allocatable, bool) {
+	nodeName := nodeInfo.Node().Name
+	proposed, err := p.sizeCalculator.RoundUp(nodeInfo.Node(), requested)
+	if err != nil {
+		klog.Warningf("Rounding up new desired size for node %q failed: %v", nodeName, err)
+		return size.Allocatable{}, false
+	}
+	// RoundUp may clamp proposed to physical limits, so check requested as well
+	// to catch deferred resizes that exceed UpsizableMaxSize.
+	if (requested.IsLessOrEqual(resizableNode.UpsizableMaxSize) && proposed.IsLessOrEqual(resizableNode.UpsizableMaxSize)) || !hasResizingPod(nodeInfo) {
+		return proposed, true
+	}
+	if !p.isUpsizeBeforeIPPRPreemptionEnabled() {
+		klog.V(4).Infof("[%s resize] Not upsizing node %q: required size %+v (proposed %+v) exceeds max size %+v and upsizing before IPPR preemption is disabled", resizableNode.MachineFamily, nodeName, requested, proposed, resizableNode.UpsizableMaxSize)
+		return size.Allocatable{}, false
+	}
+	// Requests of pods with deferred in-place resizes aren't bounded by the
+	// balloon pod, so clamp the upsize to ReachableMaxSize when at least one
+	// deferred resize fits there on its own; otherwise Manager.Upsize rejects it.
+	if resizableNode.ReachableMaxSize == (size.Allocatable{}) || !hasFittableDeferredResize(nodeInfo, resizableNode.ReachableMaxSize) {
+		klog.V(4).Infof("[%s resize] Not upsizing node %q: no deferred pod resize fits within reachable max size %v", resizableNode.MachineFamily, nodeName, resizableNode.ReachableMaxSize)
+		return size.Allocatable{}, false
+	}
+	clampedSize, err := p.sizeCalculator.RoundUp(nodeInfo.Node(), size.Min(requested, resizableNode.ReachableMaxSize))
+	if err != nil {
+		klog.Warningf("[%s resize] Clamping deferred resize for node %q failed: %v", resizableNode.MachineFamily, nodeName, err)
+		return size.Allocatable{}, false
+	}
+	return clampedSize, true
 }
 
 func generateMissingDaemonSetPods(ctx *ca_context.AutoscalingContext, resizableSnapshot operationtracker.ResizableNodesSnapshot) ([]*v1.Pod, error) {
@@ -933,10 +971,21 @@ func podDetails(pods []*v1.Pod) []string {
 	return details
 }
 
-// hasResizingdPod returns true if there is in-place resizing pod on the node.
-func hasResizingdPod(nodeInfo *framework.NodeInfo) bool {
+// hasResizingPod returns true if there is an in-place resizing pod on the node.
+func hasResizingPod(nodeInfo *framework.NodeInfo) bool {
 	for _, podInfo := range nodeInfo.Pods() {
 		if podInfo.Pod != nil && resource.IsPodResizeDeferred(podInfo.Pod) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasFittableDeferredResize reports whether the node has at least one pod with
+// a deferred in-place resize whose standalone requests fit within maxSize.
+func hasFittableDeferredResize(nodeInfo *framework.NodeInfo, maxSize size.Allocatable) bool {
+	for _, podInfo := range nodeInfo.Pods() {
+		if podInfo.Pod != nil && resource.IsPodResizeDeferred(podInfo.Pod) && ekvms_utils.PodRequestsAsSize(podInfo.Pod).IsLessOrEqual(maxSize) {
 			return true
 		}
 	}
