@@ -1059,6 +1059,46 @@ func TestValidateReservationsConfig(t *testing.T) {
 			wantMessage:   fmt.Sprintf(ReservationUnusableMessageWithReason, formatReservationName("aggregate", ""), "in zone zone-a: requested TPU accelerator {tpu-v4-podslice, 2x2x4, 4}, but it's missing from reservation"),
 		},
 		{
+			name: "Aggregate reservation, fully consumed, no condition",
+			crd: crd.NewTestCrd(crd.WithLabel("crd-1"),
+				crd.WithName("crd-object-1"),
+				crd.WithRules([]rules.Rule{
+					rules.NewRule(
+						rules.WithReservationsRule(rules.NewReservation().WithReservationName("aggregate").WithReservationAffinity(reservations.SpecificAffinity)),
+						rules.WithTpuRule(labels.TpuV4PodsliceValue, 4, "2x2x4"),
+						rules.WithMachineTypeRule(&existingMachineType),
+					),
+				}),
+			),
+			reservations: []*gcereservation.Reservation{
+				{
+					Name:                        "aggregate",
+					Zone:                        "zone-a",
+					SelfLink:                    fmt.Sprintf("projects/%s/reservations/%s", localReservationProject, "aggregate"),
+					SpecificReservationRequired: true,
+					AggregateReservation: &gcereservation.AggregateReservation{
+						// All slices the reservation was meant for are already provisioned:
+						// fewer chips are available than a single slice needs.
+						AvailableResources: []gcereservation.AcceleratorResource{
+							{
+								AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+								AcceleratorCount: 12,
+							},
+						},
+						ReservedResources: []gcereservation.AcceleratorResource{
+							{
+								AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+								AcceleratorCount: 64,
+							},
+						},
+						WorkloadType: tpu.WorkloadTypeBatch,
+					},
+				},
+			},
+
+			wantCondition: false,
+		},
+		{
 			name: "Aggregate reservation, count mismatch, unusable condition",
 			crd: crd.NewTestCrd(crd.WithLabel("crd-1"),
 				crd.WithName("crd-object-1"),
@@ -1078,6 +1118,12 @@ func TestValidateReservationsConfig(t *testing.T) {
 					SpecificReservationRequired: true,
 					AggregateReservation: &gcereservation.AggregateReservation{
 						AvailableResources: []gcereservation.AcceleratorResource{
+							{
+								AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
+								AcceleratorCount: 8,
+							},
+						},
+						ReservedResources: []gcereservation.AcceleratorResource{
 							{
 								AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/ct4p",
 								AcceleratorCount: 8,

@@ -302,7 +302,22 @@ func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, r
 		return []string{fmt.Sprintf(MalformedTpuTopology, tpuTopology)}
 	}
 
-	for _, resource := range agg.AvailableResources {
+	// Match against the total reserved resources rather than the currently available ones: this
+	// checks whether the reservation can ever host the requested slice, not whether it has free
+	// capacity right now. A reservation fully consumed by the slices it was meant for (e.g. by a
+	// ComputeClass minimum capacity covering the whole reservation) is still compatible.
+	resources := agg.ReservedResources
+	checkChipCount := true
+	if len(resources) == 0 {
+		// Reservations returned only by ListConsumableReservations don't report reserved
+		// resources. Available resources can only prove that a slice fits, never that it
+		// doesn't (the reservation may be partially consumed), so only the machine family
+		// is verified.
+		resources = agg.AvailableResources
+		checkChipCount = false
+	}
+
+	for _, resource := range resources {
 		rsvMachineFamily, ok := tpu.GetTpuMachineFamilyFromUrl(resource.AcceleratorType)
 		if !ok {
 			klog.V(5).Infof("Unable to get TPU machine family for accelerator URL: %s", resource.AcceleratorType)
@@ -315,7 +330,7 @@ func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, r
 			continue
 		}
 
-		if chipsRequired > resource.AcceleratorCount {
+		if checkChipCount && chipsRequired > resource.AcceleratorCount {
 			continue
 		}
 

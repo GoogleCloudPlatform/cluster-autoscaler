@@ -82,6 +82,9 @@ type AggregateReservation struct {
 	WorkloadType string
 	// AvailableResources are the resources that can still be used by new VMs.
 	AvailableResources []AcceleratorResource
+	// ReservedResources are the total resources reserved, regardless of how many are in use.
+	// Empty if unknown (ListConsumableReservations doesn't report them).
+	ReservedResources []AcceleratorResource
 }
 
 // AcceleratorResource is an amount of accelerators of a given type.
@@ -124,6 +127,7 @@ func FromV1(r *gceapi.Reservation) *Reservation {
 			VMFamily:           r.AggregateReservation.VmFamily,
 			WorkloadType:       r.AggregateReservation.WorkloadType,
 			AvailableResources: subtractResources(r.AggregateReservation.ReservedResources, r.AggregateReservation.InUseResources),
+			ReservedResources:  totalResources(r.AggregateReservation.ReservedResources),
 		}
 	}
 	return res
@@ -221,6 +225,19 @@ func subtractResources(reserved, inUse []*gceapi.AllocationAggregateReservationR
 	return []AcceleratorResource{{
 		AcceleratorType:  acceleratorType,
 		AcceleratorCount: max(0, reservedCount-inUseCount),
+	}}
+}
+
+// totalResources returns the total reserved accelerators. Returns nil if no accelerators are
+// reserved.
+func totalResources(reserved []*gceapi.AllocationAggregateReservationReservedResourceInfo) []AcceleratorResource {
+	acceleratorType, reservedCount, found := sumAccelerators(reserved)
+	if !found {
+		return nil
+	}
+	return []AcceleratorResource{{
+		AcceleratorType:  acceleratorType,
+		AcceleratorCount: reservedCount,
 	}}
 }
 
