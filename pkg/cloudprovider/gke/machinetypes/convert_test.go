@@ -16,6 +16,8 @@ package machinetypes
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -1165,9 +1167,13 @@ func TestToMachineFamilyObject_Accelerators(t *testing.T) {
 		Name:      "ct5lp-hightpu-4t",
 		Resources: mcv1.MachineResources{CPUs: 112, Memory: 196608, Accelerator: &mcv1.AcceleratorSpec{Name: tpuAccelerator.Name, FixedCount: 4}},
 	}
+	gpuMachineType := mcv1.MachineType{
+		Name:      "g2-standard-4",
+		Resources: mcv1.MachineResources{CPUs: 4, Memory: 16384, Accelerator: &mcv1.AcceleratorSpec{Name: gpuAccelerator.Name, FixedCount: 1}},
+	}
 	cpuMachineType := mcv1.MachineType{
-		Name:      "ct5lp-cpu-only",
-		Resources: mcv1.MachineResources{CPUs: 112, Memory: 196608},
+		Name:      "g2-cpu-only",
+		Resources: mcv1.MachineResources{CPUs: 4, Memory: 16384},
 	}
 	testCases := []struct {
 		name         string
@@ -1181,46 +1187,69 @@ func TestToMachineFamilyObject_Accelerators(t *testing.T) {
 			machineTypes: []mcv1.MachineType{cpuMachineType},
 		},
 		{
-			name:         "TPU family accelerator and machine type accelerator",
+			name:         "tpu_family",
 			accelerators: []mcv1.Accelerator{tpuAccelerator},
 			machineTypes: []mcv1.MachineType{tpuMachineType},
+		},
+		{
+			name:         "gpu_family",
+			accelerators: []mcv1.Accelerator{gpuAccelerator},
+			machineTypes: []mcv1.MachineType{gpuMachineType},
 			wantErr:      errAcceleratorsNotSupported,
 		},
 		{
-			name:         "family accelerator only",
+			name:         "family_gpu_accelerator_only",
 			accelerators: []mcv1.Accelerator{gpuAccelerator},
 			machineTypes: []mcv1.MachineType{cpuMachineType},
 			wantErr:      errAcceleratorsNotSupported,
 		},
 		{
-			name:         "machine type accelerator only",
+			name:         "tpu_and_gpu_accelerators",
+			accelerators: []mcv1.Accelerator{tpuAccelerator, gpuAccelerator},
 			machineTypes: []mcv1.MachineType{tpuMachineType},
 			wantErr:      errAcceleratorsNotSupported,
 		},
 		{
-			name:         "PropertiesOnly with accelerators",
+			name:         "unset_provider_type",
+			accelerators: []mcv1.Accelerator{{Name: tpuAccelerator.Name}},
+			machineTypes: []mcv1.MachineType{tpuMachineType},
+			wantErr:      errAcceleratorsNotSupported,
+		},
+		{
+			name:         "unspecified_provider_type",
+			accelerators: []mcv1.Accelerator{{Name: tpuAccelerator.Name, ProviderType: ptr.To("unspecified")}},
+			machineTypes: []mcv1.MachineType{tpuMachineType},
+			wantErr:      errAcceleratorsNotSupported,
+		},
+		{
+			name:         "machine_type_accelerator_not_listed",
+			machineTypes: []mcv1.MachineType{tpuMachineType},
+			wantErr:      errAcceleratorsNotSupported,
+		},
+		{
+			name:         "properties_only_with_gpu",
 			usagePolicy:  &mcv1.UsagePolicy{Mode: ptr.To(mcv1.UsagePolicyModePropertiesOnly)},
-			accelerators: []mcv1.Accelerator{tpuAccelerator},
-			machineTypes: []mcv1.MachineType{tpuMachineType},
+			accelerators: []mcv1.Accelerator{gpuAccelerator},
+			machineTypes: []mcv1.MachineType{gpuMachineType},
 			wantErr:      errAcceleratorsNotSupported,
 		},
 		{
-			name:         "WeightsOnly ignores accelerators",
+			name:         "weights_only_ignores_gpu",
 			usagePolicy:  &mcv1.UsagePolicy{Mode: ptr.To(mcv1.UsagePolicyModeWeightsOnly)},
-			accelerators: []mcv1.Accelerator{tpuAccelerator},
-			machineTypes: []mcv1.MachineType{tpuMachineType},
+			accelerators: []mcv1.Accelerator{gpuAccelerator},
+			machineTypes: []mcv1.MachineType{gpuMachineType},
 		},
 		{
-			name:         "Legacy ignores accelerators",
+			name:         "legacy_ignores_gpu",
 			usagePolicy:  &mcv1.UsagePolicy{Mode: ptr.To(mcv1.UsagePolicyModeLegacy)},
-			accelerators: []mcv1.Accelerator{tpuAccelerator},
-			machineTypes: []mcv1.MachineType{tpuMachineType},
+			accelerators: []mcv1.Accelerator{gpuAccelerator},
+			machineTypes: []mcv1.MachineType{gpuMachineType},
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			input := &mcv1.MachineFamily{
-				Name:         "ct5lp",
+				Name:         "test-family",
 				UsagePolicy:  tc.usagePolicy,
 				Accelerators: tc.accelerators,
 				MachineTypes: tc.machineTypes,
@@ -1229,10 +1258,347 @@ func TestToMachineFamilyObject_Accelerators(t *testing.T) {
 			_, gradedErr := ToMachineFamilyObject(input, cpSource, false)
 
 			if !errors.Is(gradedErr.Err, tc.wantErr) {
-				t.Errorf("ToMachineFamilyObject() error = %v, want %v", gradedErr.Err, tc.wantErr)
+				t.Errorf("ToMachineFamilyObject(%q) error = %v, want %v", tc.name, gradedErr.Err, tc.wantErr)
 			}
 		})
 	}
+}
+
+func TestToMachineFamilyObject_TPUValidation(t *testing.T) {
+	tpuAccelerator := mcv1.Accelerator{Name: "tpu7x", ProviderType: ptr.To("tpu")}
+	tpuMachineType := func(name string, spec mcv1.AcceleratorSpec) mcv1.MachineType {
+		return mcv1.MachineType{
+			Name:      name,
+			Resources: mcv1.MachineResources{CPUs: 224, Memory: 1015808, Accelerator: &spec},
+		}
+	}
+	testCases := []struct {
+		name         string
+		accelerators []mcv1.Accelerator
+		machineTypes []mcv1.MachineType
+		wantErr      bool
+	}{
+		{
+			name:         "valid",
+			accelerators: []mcv1.Accelerator{tpuAccelerator},
+			machineTypes: []mcv1.MachineType{
+				tpuMachineType("tpu7x-standard-4t", mcv1.AcceleratorSpec{Name: "tpu7x", FixedCount: 4, TpuConfig: &mcv1.TpuConfig{SingleHostTopology: ptr.To("2x2x1")}}),
+			},
+		},
+		{
+			name:         "valid_without_single_host_topology",
+			accelerators: []mcv1.Accelerator{tpuAccelerator},
+			machineTypes: []mcv1.MachineType{tpuMachineType("tpu7x-standard-4t", mcv1.AcceleratorSpec{Name: "tpu7x", FixedCount: 4})},
+		},
+		{
+			name:         "empty_accelerator_name",
+			accelerators: []mcv1.Accelerator{{ProviderType: ptr.To("tpu")}},
+			wantErr:      true,
+		},
+		{
+			name:         "multiple_tpu_types",
+			accelerators: []mcv1.Accelerator{tpuAccelerator, {Name: "tpu7", ProviderType: ptr.To("tpu")}},
+			wantErr:      true,
+		},
+		{
+			name:         "empty_machine_type_accelerator_name",
+			accelerators: []mcv1.Accelerator{tpuAccelerator},
+			machineTypes: []mcv1.MachineType{tpuMachineType("tpu7x-standard-4t", mcv1.AcceleratorSpec{FixedCount: 4})},
+			wantErr:      true,
+		},
+		{
+			name:         "zero_fixed_count",
+			accelerators: []mcv1.Accelerator{tpuAccelerator},
+			machineTypes: []mcv1.MachineType{tpuMachineType("tpu7x-standard-4t", mcv1.AcceleratorSpec{Name: "tpu7x"})},
+			wantErr:      true,
+		},
+		{
+			name:         "unparsable_single_host_topology",
+			accelerators: []mcv1.Accelerator{tpuAccelerator},
+			machineTypes: []mcv1.MachineType{
+				tpuMachineType("tpu7x-standard-4t", mcv1.AcceleratorSpec{Name: "tpu7x", FixedCount: 4, TpuConfig: &mcv1.TpuConfig{SingleHostTopology: ptr.To("2by2")}}),
+			},
+			wantErr: true,
+		},
+		{
+			name:         "negative_topology_dimensions",
+			accelerators: []mcv1.Accelerator{tpuAccelerator},
+			machineTypes: []mcv1.MachineType{
+				tpuMachineType("tpu7x-standard-4t", mcv1.AcceleratorSpec{Name: "tpu7x", FixedCount: 4, TpuConfig: &mcv1.TpuConfig{SingleHostTopology: ptr.To("-2x-2")}}),
+			},
+			wantErr: true,
+		},
+		{
+			name:         "topology_count_mismatch",
+			accelerators: []mcv1.Accelerator{tpuAccelerator},
+			machineTypes: []mcv1.MachineType{
+				tpuMachineType("tpu7x-standard-4t", mcv1.AcceleratorSpec{Name: "tpu7x", FixedCount: 4, TpuConfig: &mcv1.TpuConfig{SingleHostTopology: ptr.To("2x2x2")}}),
+			},
+			wantErr: true,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &mcv1.MachineFamily{
+				Name:         "tpu7x",
+				Accelerators: tc.accelerators,
+				MachineTypes: tc.machineTypes,
+			}
+
+			_, gradedErr := ToMachineFamilyObject(input, cpSource, false)
+
+			if gotErr := gradedErr.Err != nil; gotErr != tc.wantErr {
+				t.Errorf("ToMachineFamilyObject(%q) error = %v, want error: %t", tc.name, gradedErr.Err, tc.wantErr)
+			}
+			if tc.wantErr && errors.Is(gradedErr.Err, errAcceleratorsNotSupported) {
+				t.Errorf("ToMachineFamilyObject(%q) error = %v, want validation error instead of %v", tc.name, gradedErr.Err, errAcceleratorsNotSupported)
+			}
+		})
+	}
+}
+
+func TestToMachineFamilyObject_TPU(t *testing.T) {
+	input := &mcv1.MachineFamily{
+		Name:                   "ct5lp",
+		AcceleratorSliceConfig: &mcv1.AcceleratorSliceConfig{Supported: ptr.To(true)},
+		// The SoT can list the same TPU twice under different GCE aliases.
+		Accelerators: []mcv1.Accelerator{
+			{Name: "tpu-v5-lite-podslice", ProviderType: ptr.To("tpu"), Configurations: []mcv1.AcceleratorConfig{{Count: 16}}},
+			{Name: "tpu-v5-lite-podslice", ProviderType: ptr.To("tpu")},
+		},
+		MachineTypes: []mcv1.MachineType{
+			{
+				Name: "ct5lp-hightpu-1t",
+				Resources: mcv1.MachineResources{
+					CPUs:        24,
+					Memory:      49152,
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu-v5-lite-podslice", FixedCount: 1, TpuConfig: &mcv1.TpuConfig{SingleHostTopology: ptr.To("1x1")}},
+				},
+			},
+			{
+				Name: "ct5lp-hightpu-8t",
+				Resources: mcv1.MachineResources{
+					CPUs:   224,
+					Memory: 393216,
+					// No single-host topology, like ct3p-hightpu-4t.
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu-v5-lite-podslice", FixedCount: 8},
+				},
+				Properties: &mcv1.MachineProperties{DWSDisabled: ptr.To(true)},
+			},
+		},
+	}
+	want := MachineFamily{
+		name:                  "ct5lp",
+		supportedCpuPlatforms: noPlatformSupported,
+		// maxChipsPerNode comes from the largest fixed count (8t), not from the accelerator configurations.
+		supportedTPU:             &TPU{name: "tpu-v5-lite-podslice", isNAPSupported: true, maxChipsPerNode: 8},
+		supportsAcceleratorSlice: true,
+		autoprovisionedMachineTypes: map[string]MachineType{
+			"ct5lp-hightpu-1t": newTestMachineTypeInfo("ct5lp-hightpu-1t", 24, 49152).withTPU("tpu-v5-lite-podslice", 1, "1x1"),
+			"ct5lp-hightpu-8t": newTestMachineTypeInfo("ct5lp-hightpu-8t", 224, 393216).withTPU("tpu-v5-lite-podslice", 8, "").withDwsDisabled(),
+		},
+	}
+	backfillAndPrecomputeIfRequired(&want, nil)
+
+	got, gradedErr := ToMachineFamilyObject(input, cpSource, false)
+
+	if gradedErr.Err != nil {
+		t.Fatalf("ToMachineFamilyObject() unexpected error = %v", gradedErr.Err)
+	}
+	if diff := cmp.Diff(rawMF(want), rawMF(got), cmp.AllowUnexported(rawMF{}, CpuPlatformRequirements{}, MachineType{}, TPU{}, tpuSpec{}), cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("ToMachineFamilyObject() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestToMachineFamilyObject_TPUMaxChipsPerNodeFromConfigurations(t *testing.T) {
+	input := &mcv1.MachineFamily{
+		Name: "ct5lp",
+		Accelerators: []mcv1.Accelerator{
+			{Name: "tpu-v5-lite-podslice", ProviderType: ptr.To("tpu"), Configurations: []mcv1.AcceleratorConfig{{Count: 4}, {Count: 8}}},
+		},
+	}
+	want := &TPU{name: "tpu-v5-lite-podslice", isNAPSupported: true, maxChipsPerNode: 8}
+
+	got, gradedErr := ToMachineFamilyObject(input, cpSource, false)
+
+	if gradedErr.Err != nil {
+		t.Fatalf("ToMachineFamilyObject() unexpected error = %v", gradedErr.Err)
+	}
+	if diff := cmp.Diff(want, got.supportedTPU, cmp.AllowUnexported(TPU{})); diff != "" {
+		t.Errorf("ToMachineFamilyObject() supportedTPU mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestToMachineFamilyObject_TPUNAPSupport(t *testing.T) {
+	const tpuName = "tpu7x"
+	testCases := []struct {
+		name        string
+		napDisabled []*bool
+		want        bool
+	}{
+		{name: "unset_supported", napDisabled: []*bool{nil}, want: true},
+		{name: "disabled_not_supported", napDisabled: []*bool{ptr.To(true)}, want: false},
+		// A TPU is NAP-supported if any of its entries is not NAPDisabled.
+		{name: "duplicates_unset_and_disabled_supported", napDisabled: []*bool{nil, ptr.To(true)}, want: true},
+		{name: "duplicates_disabled_and_enabled_supported", napDisabled: []*bool{ptr.To(true), ptr.To(false)}, want: true},
+		{name: "duplicates_all_disabled_not_supported", napDisabled: []*bool{ptr.To(true), ptr.To(true)}, want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &mcv1.MachineFamily{Name: tpuName}
+			for _, napDisabled := range tc.napDisabled {
+				input.Accelerators = append(input.Accelerators, mcv1.Accelerator{Name: tpuName, ProviderType: ptr.To("tpu"), NAPDisabled: napDisabled})
+			}
+
+			got, gradedErr := ToMachineFamilyObject(input, cpSource, false)
+			if gradedErr.Err != nil {
+				t.Fatalf("ToMachineFamilyObject(%q) unexpected error = %v", tc.name, gradedErr.Err)
+			}
+
+			if got.supportedTPU == nil || got.supportedTPU.name != tpuName {
+				t.Fatalf("ToMachineFamilyObject(%q).supportedTPU = %+v, want TPU named %q", tc.name, got.supportedTPU, tpuName)
+			}
+			if got.supportedTPU.isNAPSupported != tc.want {
+				t.Errorf("ToMachineFamilyObject(%q).supportedTPU.isNAPSupported = %v, want %v", tc.name, got.supportedTPU.isNAPSupported, tc.want)
+			}
+		})
+	}
+}
+
+func TestToMachineFamilyObject_HardcodedTPUFamilyParity(t *testing.T) {
+	for _, family := range []MachineFamily{CT3, CT3P, CT4L, CT4P, CT5L, CT5LP, CT5P, CT6E, TPU7X, TPU7, TPU8I} {
+		t.Run(family.Name(), func(t *testing.T) {
+			input := toMachineConfigFamily(t, family)
+			want := family
+			if family.dwsDisabled {
+				// Machine types inherit DWSDisabled from DefaultProperties, while the
+				// hard-coded families set it only on the family.
+				want = withMachineTypesNotInDWS(family)
+			}
+
+			// The hard-coded families use real CPU platform names, so convert with the production platforms.
+			got, gradedErr := ToMachineFamilyObject(input, cpuPlatforms, false)
+
+			if gradedErr.Err != nil {
+				t.Fatalf("ToMachineFamilyObject(%q) unexpected error = %v", family.Name(), gradedErr.Err)
+			}
+			// toMachineConfigFamily emits no weights (pricing is out of scope), so pricing fields are ignored.
+			opts := []cmp.Option{
+				cmp.AllowUnexported(rawMF{}, CpuPlatformRequirements{}, MachineType{}, TPU{}, tpuSpec{}),
+				cmpopts.IgnoreFields(rawMF{}, "pricingInfo", "customPricingInfo"),
+				cmpopts.IgnoreFields(MachineType{}, "priceInfo"),
+				cmpopts.EquateEmpty(),
+			}
+			if diff := cmp.Diff(rawMF(want), rawMF(got), opts...); diff != "" {
+				t.Errorf("ToMachineFamilyObject(%q) mismatch with the hard-coded family (-want +got):\n%s", family.Name(), diff)
+			}
+		})
+	}
+}
+
+// withMachineTypesNotInDWS returns a copy of family with every machine type marked as not in DWS.
+func withMachineTypesNotInDWS(family MachineFamily) MachineFamily {
+	family.autoprovisionedMachineTypes = withNotInDWS(family.autoprovisionedMachineTypes)
+	family.otherMachineTypes = withNotInDWS(family.otherMachineTypes)
+	family.precomputeAllMachineTypes()
+	return family
+}
+
+func withNotInDWS(machineTypes map[string]MachineType) map[string]MachineType {
+	result := make(map[string]MachineType, len(machineTypes))
+	for name, mt := range machineTypes {
+		result[name] = mt.withDwsDisabled()
+	}
+	return result
+}
+
+// toMachineConfigFamily builds the MachineConfig CRD representation of a hard-coded TPU family.
+//
+// It supports only the fields used by the hard-coded TPU families, and fails the test for any other.
+func toMachineConfigFamily(t *testing.T, family MachineFamily) *mcv1.MachineFamily {
+	t.Helper()
+	hasConfidentialNodes := family.supportConfidentialNodes || len(family.supportConfidentialNodeTypes) > 0
+	hasOtherUnsupportedFields := family.resizableConfig != nil || family.maxCompactPlacementNodes > 0 || len(family.supportedGpuTypes) > 0
+	if hasConfidentialNodes || hasOtherUnsupportedFields {
+		t.Fatalf("family %q has fields not supported by toMachineConfigFamily", family.Name())
+	}
+	result := &mcv1.MachineFamily{
+		Name: family.Name(),
+		DefaultProperties: mcv1.MachineProperties{
+			SystemArchitecture:           ptr.To(string(family.systemArchitecture)),
+			CPUPlatforms:                 toMachineConfigCPUPlatforms(family.supportedCpuPlatforms),
+			ThreadsPerCore:               family.nonDefaultThreadsPerCore,
+			BootDiskConfig:               &mcv1.BootDiskConfig{Types: slices.Sorted(maps.Keys(family.supportedBootDiskTypes)), DefaultType: family.defaultDiskType},
+			NumaAlignmentUnsupported:     family.numaAlignmentUnsupported,
+			DWSDisabled:                  ptr.To(family.dwsDisabled),
+			SupportsNestedVirtualization: ptr.To(family.supportNestedVirtualization),
+		},
+		AcceleratorSliceConfig: &mcv1.AcceleratorSliceConfig{Supported: ptr.To(family.supportsAcceleratorSlice)},
+	}
+	for name, mode := range family.supportedAttachDiskTypes {
+		config := mcv1.PersistentDiskTypeConfig{Name: name}
+		switch mode {
+		case ConfidentialOnlyMode:
+			config.ConfidentialMode = ptr.To("CONFIDENTIAL_ONLY")
+		case NonConfidentialOnlyMode:
+			config.ConfidentialMode = ptr.To("NON_CONFIDENTIAL_ONLY")
+		}
+		result.DefaultProperties.PersistentDiskTypeConfigs = append(result.DefaultProperties.PersistentDiskTypeConfigs, config)
+	}
+	if family.supportHugepageSize1g {
+		result.PageType = ptr.To("HUGETLBFS_SIZE1G")
+	}
+	if family.supportedTPU != nil {
+		result.Accelerators = append(result.Accelerators, mcv1.Accelerator{Name: family.supportedTPU.name, ProviderType: ptr.To("tpu"), NAPDisabled: ptr.To(!family.supportedTPU.isNAPSupported)})
+	}
+	for _, mt := range family.autoprovisionedMachineTypes {
+		result.MachineTypes = append(result.MachineTypes, toMachineConfigType(t, mt, false))
+	}
+	for _, mt := range family.otherMachineTypes {
+		result.MachineTypes = append(result.MachineTypes, toMachineConfigType(t, mt, true))
+	}
+	return result
+}
+
+// toMachineConfigType builds the MachineConfig CRD representation of a hard-coded TPU machine type.
+func toMachineConfigType(t *testing.T, mt MachineType, napDisabled bool) mcv1.MachineType {
+	t.Helper()
+	hasUnsupportedConfig := mt.gpuOverridden != nil || mt.ephemeralLocalSsdCfg != nil || mt.confidentialNodeCfg != nil || mt.resizableConfig != nil || mt.cpuPlatformRequirements != nil || mt.supportedDisksOverride != nil
+	memoryNotWholeMiB := mt.Memory%bytesPerMiB != 0
+	if hasUnsupportedConfig || memoryNotWholeMiB {
+		t.Fatalf("machine type %q has fields not supported by toMachineConfigType", mt.Name)
+	}
+	result := mcv1.MachineType{
+		Name:      mt.Name,
+		Resources: mcv1.MachineResources{CPUs: mt.CPU, Memory: mt.Memory / bytesPerMiB},
+		Properties: &mcv1.MachineProperties{
+			NAPDisabled:         ptr.To(napDisabled),
+			ExplicitRequestOnly: ptr.To(mt.explicitReqOnly),
+		},
+	}
+	// An explicit false would override DWSDisabled of the family.
+	if mt.notInDWS {
+		result.Properties.DWSDisabled = ptr.To(true)
+	}
+	if mt.threadsPerCore > 0 {
+		result.Properties.ThreadsPerCore = ptr.To(mt.threadsPerCore)
+	}
+	if mt.tpu != nil {
+		result.Resources.Accelerator = &mcv1.AcceleratorSpec{Name: mt.tpu.tpuType, FixedCount: mt.tpu.fixedChipCount}
+		if mt.tpu.singleHostTopology != "" {
+			result.Resources.Accelerator.TpuConfig = &mcv1.TpuConfig{SingleHostTopology: ptr.To(mt.tpu.singleHostTopology)}
+		}
+	}
+	return result
+}
+
+// toMachineConfigCPUPlatforms returns the CPU platforms of the MachineConfig CRD that convert to requirements.
+func toMachineConfigCPUPlatforms(requirements CpuPlatformRequirements) []mcv1.CPUPlatform {
+	if requirements == noPlatformSupported {
+		return nil
+	}
+	return []mcv1.CPUPlatform{{Name: string(requirements.lowerBound)}, {Name: string(requirements.upperBound)}}
 }
 
 func TestToMachineFamilyObject_NAPDisabled(t *testing.T) {

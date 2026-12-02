@@ -611,15 +611,7 @@ func (p *MachineConfigProvider) ChipsPerNode(machineType string) (int64, error) 
 // NumChipsFromTopology returns the number of chips for the given topology.
 // If the topology string is malformed or the number of tpu chips specified by topology is invalid it returns 0 along with an error.
 func (p *MachineConfigProvider) NumChipsFromTopology(topology string) (int64, error) {
-	dimensions, err := parseTopologyString(topology)
-	if err != nil {
-		return 0, err
-	}
-	numChips := 1
-	for _, dim := range dimensions {
-		numChips = numChips * dim
-	}
-	return int64(numChips), nil
+	return numChipsFromTopology(topology)
 }
 
 // Specialized TPU methods.

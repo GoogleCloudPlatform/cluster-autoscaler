@@ -44,3 +44,16 @@ func parseTopologyString(topology string) ([]int, error) {
 	}
 	return dimensionValues, nil
 }
+
+// numChipsFromTopology returns the number of chips in the given TPU topology, e.g. 8 for "2x4".
+func numChipsFromTopology(topology string) (int64, error) {
+	dimensions, err := parseTopologyString(topology)
+	if err != nil {
+		return 0, err
+	}
+	chips := int64(1)
+	for _, dim := range dimensions {
+		chips *= int64(dim)
+	}
+	return chips, nil
+}
