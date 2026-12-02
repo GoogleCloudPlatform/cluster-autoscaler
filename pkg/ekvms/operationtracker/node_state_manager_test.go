@@ -16,6 +16,7 @@ package operationtracker
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -167,9 +168,9 @@ func TestSnapshotCache(t *testing.T) {
 					// Second snapshot call
 					snapshot := nsm.snapshot(tt.forceRefresh)
 
-					// Validate UpsizableMaxSize after snapshot
-					gotMaxSize := snapshot[node.Name].UpsizableMaxSize
-					assert.Equal(t, tt.expectedMaxSize, gotMaxSize)
+					// Validate UpsizableMaxSize and ReachableMaxSize after snapshot
+					assert.Equal(t, tt.expectedMaxSize, snapshot[node.Name].UpsizableMaxSize)
+					assert.Equal(t, tt.expectedMaxSize, snapshot[node.Name].ReachableMaxSize)
 					mockNodeSizeRecommender.AssertExpectations(t)
 				})
 			}
@@ -255,6 +256,7 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 						node.Name: {
 							DesiredSize:       downsizedAllocatable32,
 							UpsizableMaxSize:  fullAllocatable32,
+							ReachableMaxSize:  fullAllocatable32,
 							PhysicalMaxSize:   fullAllocatable32,
 							LastOperationTime: testStartTime,
 							Node:              node,
@@ -283,6 +285,7 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 						node.Name: {
 							DesiredSize:       downsizedAllocatable32,
 							UpsizableMaxSize:  halfAllocatable32,
+							ReachableMaxSize:  halfAllocatable32,
 							PhysicalMaxSize:   fullAllocatable32,
 							LastOperationTime: testStartTime,
 							Node:              node,
@@ -330,6 +333,7 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 						node.Name: {
 							DesiredSize:       downsizedAllocatable32,
 							UpsizableMaxSize:  halfAllocatable32,
+							ReachableMaxSize:  halfAllocatable32,
 							PhysicalMaxSize:   fullAllocatable32,
 							LastOperationTime: testStartTime,
 							Node:              node,
@@ -432,6 +436,7 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 						node.Name: {
 							DesiredSize:       downsizedAllocatable32,
 							UpsizableMaxSize:  halfAllocatable32,
+							ReachableMaxSize:  halfAllocatable32,
 							PhysicalMaxSize:   fullAllocatable32,
 							LastOperationTime: testStartTime,
 							Node:              node,
@@ -521,6 +526,7 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 						node.Name: {
 							DesiredSize:       downsizedAllocatable32,
 							UpsizableMaxSize:  halfAllocatable32,
+							ReachableMaxSize:  halfAllocatable32,
 							PhysicalMaxSize:   fullAllocatable32,
 							LastOperationTime: testStartTime,
 							Node:              node,
@@ -566,6 +572,7 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 						node2.Name: {
 							DesiredSize:       downsizedAllocatable32,
 							UpsizableMaxSize:  halfAllocatable32,
+							ReachableMaxSize:  halfAllocatable32,
 							PhysicalMaxSize:   fullAllocatable32,
 							LastOperationTime: testStartTime,
 							Node:              node2,
@@ -604,6 +611,7 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 						node2.Name: {
 							DesiredSize:       downsizedAllocatable32,
 							UpsizableMaxSize:  halfAllocatable32,
+							ReachableMaxSize:  halfAllocatable32,
 							PhysicalMaxSize:   fullAllocatable32,
 							LastOperationTime: testStartTime,
 							Node:              node2,
@@ -758,10 +766,130 @@ func TestSetGetNode(t *testing.T) {
 			gotNode, exists = nsm.getNode(node.Name)
 			assert.True(t, exists)
 			assert.Equal(t, halfAllocatable32, gotNode.UpsizableMaxSize)
+			assert.Equal(t, halfAllocatable32, gotNode.ReachableMaxSize)
 			assert.Equal(t, fullAllocatable32, gotNode.DesiredSize)
 			assert.Equal(t, fullAllocatable32, gotNode.PhysicalMaxSize)
 			assert.Equal(t, 1, nsm.nodesCount(family))
 			mockNodeSizeRecommender.AssertExpectations(t)
+		})
+	}
+}
+
+type minSizeRoundingCalculator struct {
+	identitySizeCalculator
+	stepMilliCpus int64
+	minMilliCpus  int64
+}
+
+func (c *minSizeRoundingCalculator) RoundDownVmSize(_ *v1.Node, vmSize size.VmSize) (size.VmSize, error) {
+	if vmSize.MilliCpus < c.minMilliCpus {
+		return size.VmSize{}, fmt.Errorf("below minimum CPU %d", c.minMilliCpus)
+	}
+	return size.VmSize{
+		MilliCpus: vmSize.MilliCpus / c.stepMilliCpus * c.stepMilliCpus,
+		KBytes:    vmSize.KBytes,
+	}, nil
+}
+
+func TestMaxRecommendedSizes(t *testing.T) {
+	node := ekvms_test.NewNodeBuilder("node", 32, 128).Build()
+	physicalMax := size.Allocatable{MilliCpus: 32000, KBytes: 128 * size.GiBToKiB}
+
+	tests := []struct {
+		name           string
+		resizingOn     bool
+		recommendation *nodesizerecommender.MaxSizeRecommendation
+		initialNode    ResizableNode
+		wantUpsizable  size.Allocatable
+		wantReachable  size.Allocatable
+	}{
+		{
+			name:           "unaligned recommendation keeps UpsizableMaxSize raw and rounds ReachableMaxSize down",
+			resizingOn:     true,
+			recommendation: &nodesizerecommender.MaxSizeRecommendation{VmSize: size.VmSize{MilliCpus: 15999, KBytes: 64 * size.GiBToKiB}, CreationTime: testStartTime},
+			initialNode:    ResizableNode{Node: node, MachineFamily: "ek", PhysicalMaxSize: physicalMax},
+			wantUpsizable:  size.Allocatable{MilliCpus: 15999, KBytes: 64 * size.GiBToKiB},
+			wantReachable:  size.Allocatable{MilliCpus: 14000, KBytes: 64 * size.GiBToKiB},
+		},
+		{
+			name:           "off-grid DesiredSize does not raise ReachableMaxSize",
+			resizingOn:     true,
+			recommendation: &nodesizerecommender.MaxSizeRecommendation{VmSize: size.VmSize{MilliCpus: 15999, KBytes: 64 * size.GiBToKiB}, CreationTime: testStartTime},
+			initialNode:    ResizableNode{Node: node, MachineFamily: "ek", DesiredSize: size.Allocatable{MilliCpus: 15000, KBytes: 32 * size.GiBToKiB}, PhysicalMaxSize: physicalMax},
+			wantUpsizable:  size.Allocatable{MilliCpus: 15999, KBytes: 64 * size.GiBToKiB},
+			wantReachable:  size.Allocatable{MilliCpus: 14000, KBytes: 64 * size.GiBToKiB},
+		},
+		{
+			name:           "above physical max caps both fields",
+			resizingOn:     true,
+			recommendation: &nodesizerecommender.MaxSizeRecommendation{VmSize: size.VmSize{MilliCpus: 64000, KBytes: 256 * size.GiBToKiB}, CreationTime: testStartTime},
+			initialNode:    ResizableNode{Node: node, MachineFamily: "ek", PhysicalMaxSize: physicalMax},
+			wantUpsizable:  physicalMax,
+			wantReachable:  physicalMax,
+		},
+		{
+			name:           "below minimum recommendation leaves ReachableMaxSize zero",
+			resizingOn:     true,
+			recommendation: &nodesizerecommender.MaxSizeRecommendation{VmSize: size.VmSize{MilliCpus: 1500, KBytes: 64 * size.GiBToKiB}, CreationTime: testStartTime},
+			initialNode:    ResizableNode{Node: node, MachineFamily: "ek", PhysicalMaxSize: physicalMax},
+			wantUpsizable:  size.Allocatable{MilliCpus: 1500, KBytes: 64 * size.GiBToKiB},
+			wantReachable:  size.Allocatable{},
+		},
+		{
+			name:           "non-resizable recommendation zeroes both fields",
+			resizingOn:     true,
+			recommendation: &nodesizerecommender.MaxSizeRecommendation{VmSize: size.VmSize{}, CreationTime: testStartTime},
+			initialNode:    ResizableNode{Node: node, MachineFamily: "ek", UpsizableMaxSize: physicalMax, ReachableMaxSize: physicalMax, PhysicalMaxSize: physicalMax},
+			wantUpsizable:  size.Allocatable{},
+			wantReachable:  size.Allocatable{},
+		},
+		{
+			name:           "missing recommendation clears both fields",
+			resizingOn:     true,
+			recommendation: nil,
+			initialNode:    ResizableNode{Node: node, MachineFamily: "ek", UpsizableMaxSize: physicalMax, ReachableMaxSize: physicalMax, PhysicalMaxSize: physicalMax},
+			wantUpsizable:  size.Allocatable{},
+			wantReachable:  size.Allocatable{},
+		},
+		{
+			name:       "disabled resizing preserves existing cached values",
+			resizingOn: false,
+			initialNode: ResizableNode{
+				Node:             node,
+				MachineFamily:    "ek",
+				UpsizableMaxSize: size.Allocatable{MilliCpus: 15999, KBytes: 64 * size.GiBToKiB},
+				ReachableMaxSize: size.Allocatable{MilliCpus: 14000, KBytes: 64 * size.GiBToKiB},
+				PhysicalMaxSize:  physicalMax,
+			},
+			wantUpsizable: size.Allocatable{MilliCpus: 15999, KBytes: 64 * size.GiBToKiB},
+			wantReachable: size.Allocatable{MilliCpus: 14000, KBytes: 64 * size.GiBToKiB},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &mockNodeSizeRecommender{}
+			if tc.resizingOn {
+				rec.On("MaxSize", node).Return(tc.recommendation)
+			}
+			nsm := NewNodeStateManager(
+				newMockResizingProvider(func(string) bool { return tc.resizingOn }),
+				rec,
+				&mockBackoff{},
+				&minSizeRoundingCalculator{stepMilliCpus: 2000, minMilliCpus: 2000},
+				clock.NewFakeClock(testStartTime),
+			)
+			nsm.setNode(node.Name, tc.initialNode)
+
+			snap := nsm.snapshot(true)
+			assert.Equal(t, tc.wantUpsizable, snap[node.Name].UpsizableMaxSize)
+			assert.Equal(t, tc.wantReachable, snap[node.Name].ReachableMaxSize)
+
+			got, exists := nsm.getNode(node.Name)
+			assert.True(t, exists)
+			assert.Equal(t, tc.wantUpsizable, got.UpsizableMaxSize)
+			assert.Equal(t, tc.wantReachable, got.ReachableMaxSize)
+			rec.AssertExpectations(t)
 		})
 	}
 }
@@ -1086,10 +1214,10 @@ func TestEkNodeMissingRecommendationLogging(t *testing.T) {
 						nodeSizeRecommender.On("MaxSize", node.Node).Return(rec)
 					}
 					nsm.nodeSizeRecommender = nodeSizeRecommender
-					// Call maxRecommendedNodeSize "timePassed" seconds after the startTime and check nodesWithNoRecom.
+					// Call maxRecommendedSizes "timePassed" seconds after the startTime and check nodesWithNoRecom.
 					testClock.Step(tc.timePassed)
 					for _, node := range nsm.nodes {
-						nsm.maxRecommendedNodeSize(node)
+						nsm.maxRecommendedSizes(node)
 					}
 					for _, nodeName := range tc.nodesToDelete {
 						mockBackoff.On("DeleteNode", family, nodeName).Once()
