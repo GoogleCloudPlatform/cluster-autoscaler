@@ -682,6 +682,164 @@ func TestToVmSizeClampsRequestsExceedingMaxAllocatable(t *testing.T) {
 	}
 }
 
+// productionLikeEkLimitProvider returns the EK limits CA uses by default:
+// --ekvms-min-vm-size=cpu=2,memory=4Gi, --ekvms-increment-step=cpu=2,memory=1Mi
+// and a 500Mi memory allocation safety buffer.
+func productionLikeEkLimitProvider() *resizeLimitProvider {
+	provider := NewResizeLimitProvider(&mockCloudProvider{})
+	provider.RegisterConfig(machinetypes.EK.Name(), LimitConfig{
+		MinVmSize:     apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("2"), apiv1.ResourceMemory: resource.MustParse("4Gi")},
+		IncrementStep: apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("2"), apiv1.ResourceMemory: resource.MustParse("1Mi")},
+		SafetyBuffer:  apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("0"), apiv1.ResourceMemory: resource.MustParse("500Mi")},
+	})
+	return provider
+}
+
+func TestRoundDownVmSize(t *testing.T) {
+	sizeCalc := New(nil, &mockCloudProvider{}, false, productionLikeEkLimitProvider())
+	// ek-standard-32: max VM size is 32 vCPU and 128Gi; EK allows 512Mi-8Gi of
+	// memory per vCPU, minimum 2 vCPU and 4Gi, increment step 2 vCPU / 1Mi.
+	node := createEkNode32()
+	vm := func(milliCpus, memGiB int64) size.VmSize {
+		return size.VmSize{MilliCpus: milliCpus, KBytes: memGiB * size.GiBToKiB}
+	}
+
+	tests := []struct {
+		name    string
+		node    *apiv1.Node
+		vmSize  size.VmSize
+		want    size.VmSize
+		wantErr bool
+	}{
+		{
+			name:   "valid VM size is unchanged",
+			vmSize: vm(16000, 64),
+			want:   vm(16000, 64),
+		},
+		{
+			name:   "minimum VM size is unchanged",
+			vmSize: vm(2000, 4),
+			want:   vm(2000, 4),
+		},
+		{
+			name:   "rounds CPU down to increment step",
+			vmSize: vm(15999, 64),
+			want:   vm(14000, 64),
+		},
+		{
+			name:   "rounds memory down to increment step",
+			vmSize: size.VmSize{MilliCpus: 14000, KBytes: 50*size.GiBToKiB + 1000},
+			want:   vm(14000, 50),
+		},
+		{
+			name:   "caps at max VM size",
+			vmSize: size.VmSize{MilliCpus: math.MaxInt64, KBytes: math.MaxInt64},
+			want:   vm(32000, 128),
+		},
+		{
+			name:   "lowers CPU to satisfy minimum memory per CPU",
+			vmSize: vm(32000, 10),
+			want:   vm(20000, 10),
+		},
+		{
+			name:   "lowers memory to satisfy maximum memory per CPU",
+			vmSize: vm(2000, 100),
+			want:   vm(2000, 16),
+		},
+		{
+			name:    "error when CPU is below minimum",
+			vmSize:  vm(1000, 64),
+			wantErr: true,
+		},
+		{
+			name:    "error when memory is below minimum",
+			vmSize:  vm(16000, 3),
+			wantErr: true,
+		},
+		{
+			name:    "error for zero VM size",
+			vmSize:  size.VmSize{},
+			wantErr: true,
+		},
+		{
+			name:    "error for negative VM size",
+			vmSize:  size.VmSize{MilliCpus: -1, KBytes: 64 * size.GiBToKiB},
+			wantErr: true,
+		},
+		{
+			name:    "error on invalid machine type",
+			node:    createEkNodeWithLabelsAndVersion("node-1", "", map[string]string{apiv1.LabelInstanceTypeStable: "invalid-machine-type"}),
+			vmSize:  vm(16000, 64),
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			n := node
+			if tc.node != nil {
+				n = tc.node
+			}
+			got, err := sizeCalc.RoundDownVmSize(n, tc.vmSize)
+			if tc.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestRoundDownVmSizeProperties checks that RoundDownVmSize returns a valid VM
+// size within both limit and maxVmSize, errors iff limit is below the
+// componentwise minimum valid VM size, and dominates every valid VM size that
+// fits within both limit and maxVmSize.
+func TestRoundDownVmSizeProperties(t *testing.T) {
+	sizeCalc := New(nil, &mockCloudProvider{}, false, productionLikeEkLimitProvider())
+	node := createEkNode32()
+	maxVmSize, err := sizeCalc.GetMaxResizableVmSizeByMachineType("ek-standard-32")
+	assert.NoError(t, err)
+	minVmSize, err := sizeCalc.MakeVmSizeValid(node, size.VmSize{})
+	assert.NoError(t, err)
+	fitsWithin := func(a, b size.VmSize) bool {
+		return a.MilliCpus <= b.MilliCpus && a.KBytes <= b.KBytes
+	}
+
+	// Covers fractional and odd vCPUs, unaligned memory, both memory per CPU
+	// limits and sizes above the maximum.
+	for milliCpus := int64(0); milliCpus <= maxVmSize.MilliCpus+3000; milliCpus += 4750 {
+		for kBytes := int64(0); kBytes <= maxVmSize.KBytes+8*size.GiBToKiB; kBytes += 13*size.GiBToKiB + 333 {
+			limit := size.VmSize{MilliCpus: milliCpus, KBytes: kBytes}
+			got, err := sizeCalc.RoundDownVmSize(node, limit)
+			if !fitsWithin(minVmSize, limit) {
+				assert.Error(t, err, "RoundDownVmSize(%v) expected error below minimum %v", limit, minVmSize)
+				continue
+			}
+			if !assert.NoError(t, err, "RoundDownVmSize(%v) unexpected error", limit) {
+				continue
+			}
+			assert.True(t, fitsWithin(got, limit), "RoundDownVmSize(%v) = %v exceeds limit", limit, got)
+			assert.True(t, fitsWithin(got, maxVmSize), "RoundDownVmSize(%v) = %v exceeds maxVmSize %v", limit, got, maxVmSize)
+			valid, err := sizeCalc.MakeVmSizeValid(node, got)
+			assert.NoError(t, err)
+			assert.Equal(t, got, valid, "RoundDownVmSize(%v) = %v is not a valid VM size", limit, got)
+			for _, requested := range []size.VmSize{
+				limit,
+				{MilliCpus: limit.MilliCpus - 999, KBytes: limit.KBytes - 1},
+				{MilliCpus: limit.MilliCpus / 2, KBytes: limit.KBytes},
+				{MilliCpus: limit.MilliCpus, KBytes: limit.KBytes / 3},
+			} {
+				candidate, err := sizeCalc.MakeVmSizeValid(node, requested)
+				if err != nil || !fitsWithin(candidate, limit) || !fitsWithin(candidate, maxVmSize) {
+					continue
+				}
+				assert.True(t, fitsWithin(candidate, got), "valid size %v fits within %v and %v, but not within RoundDownVmSize(%v) = %v", candidate, limit, maxVmSize, limit, got)
+			}
+		}
+	}
+}
+
 func createEkNodeWithHugepages(name string, hugepage1gSize resource.Quantity) *apiv1.Node {
 	node := createEkNode(name, 0, 0)
 	node.Status.Capacity[gke.HugepageSize1gResourceName] = hugepage1gSize

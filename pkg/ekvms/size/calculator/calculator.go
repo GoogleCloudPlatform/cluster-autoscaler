@@ -57,6 +57,9 @@ type Calculator interface {
 	MinAllocatable(*apiv1.Node) (size.Allocatable, error)
 	// RoundUp returns the smallest valid allocatable that is greater or equal than given allocatable in all dimensions.
 	RoundUp(*apiv1.Node, size.Allocatable) (size.Allocatable, error)
+	// RoundDownVmSize returns the largest valid VM size that is less or equal than
+	// given VM size in all dimensions.
+	RoundDownVmSize(*apiv1.Node, size.VmSize) (size.VmSize, error)
 	MakeVmSizeValid(*apiv1.Node, size.VmSize) (size.VmSize, error)
 	GetMaxResizableVmSizeByMachineType(string) (size.VmSize, error)
 }
@@ -119,6 +122,49 @@ func (c *calculator) RoundUp(node *apiv1.Node, allocatable size.Allocatable) (si
 		return size.Allocatable{}, err
 	}
 	return c.ToAllocatable(node, vmSize), nil
+}
+
+// RoundDownVmSize returns the largest valid VM size that is less or equal than
+// limit in all dimensions. It returns an error if no valid VM size fits, e.g.
+// when limit is below the minimum VM size.
+func (c *calculator) RoundDownVmSize(node *apiv1.Node, limit size.VmSize) (size.VmSize, error) {
+	lmts, err := c.limitProvider.GetLimits(node)
+	if err != nil {
+		return size.VmSize{}, err
+	}
+	maxVmSize, err := getMaxVmSize(c.provider, node)
+	if err != nil {
+		return size.VmSize{}, err
+	}
+	capped := size.MinSize(limit, maxVmSize)
+	if capped.MilliCpus < 0 || capped.KBytes < 0 {
+		return size.VmSize{}, fmt.Errorf("no valid size of node %q fits within %v", node.Name, limit)
+	}
+	cpuStep, memStep := lmts.incrementStep.MilliCpus, lmts.incrementStep.KBytes
+	candidate := size.VmSize{
+		MilliCpus: roundDown(capped.MilliCpus, cpuStep),
+		KBytes:    roundDown(capped.KBytes, memStep),
+	}
+	// At most one bound of the CPU-to-memory ratio can be violated initially.
+	// Lowering CPU to satisfy MinKiBPerCPU raises memory per CPU toward
+	// MaxKiBPerCPU, so apply MaxKiBPerCPU afterward; MakeVmSizeValid below
+	// catches any remaining invalid size or ratio.
+	if minKiBPerCPU := lmts.resizableConfig.MinKiBPerCPU(); minKiBPerCPU > 0 {
+		maxAllowedCpu := candidate.KBytes * size.CPUToMilliCPU / minKiBPerCPU
+		candidate.MilliCpus = min(candidate.MilliCpus, roundDown(maxAllowedCpu, cpuStep))
+	}
+	maxAllowedMem := candidate.MilliCpus * lmts.resizableConfig.MaxKiBPerCPU() / size.CPUToMilliCPU
+	candidate.KBytes = min(candidate.KBytes, roundDown(maxAllowedMem, memStep))
+	// The result is valid only if MakeVmSizeValid doesn't need to change it,
+	// e.g. to apply minimums.
+	valid, err := c.MakeVmSizeValid(node, candidate)
+	if err != nil {
+		return size.VmSize{}, err
+	}
+	if valid != candidate {
+		return size.VmSize{}, fmt.Errorf("no valid size of node %q fits within %v", node.Name, limit)
+	}
+	return candidate, nil
 }
 
 // GetMaxResizableVmSizeByMachineType returns the maximum size for the given resizable machine type.
@@ -327,6 +373,11 @@ func binarySearchFirstTrue(low, high int64, f func(int64) bool) (int64, bool) {
 		}
 	}
 	return result, found
+}
+
+// roundDown returns the largest multiple of step that is <= val, for non-negative val.
+func roundDown(val, step int64) int64 {
+	return val / step * step
 }
 
 func getMaxVmSize(provider cloudProvider, node *apiv1.Node) (size.VmSize, error) {

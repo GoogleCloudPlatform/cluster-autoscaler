@@ -62,6 +62,10 @@ func (c *fakeCalculator) RoundUp(_ *apiv1.Node, allocatable size.Allocatable) (s
 	return allocatable, nil
 }
 
+func (c *fakeCalculator) RoundDownVmSize(_ *apiv1.Node, vmSize size.VmSize) (size.VmSize, error) {
+	return vmSize, nil
+}
+
 func (*fakeCalculator) MakeVmSizeValid(_ *apiv1.Node, vmSize size.VmSize) (size.VmSize, error) {
 	return vmSize, nil
 }

@@ -52,6 +52,13 @@ func (rc *roundingUpCalculator) RoundUp(_ *apiv1.Node, allocatable size.Allocata
 	}, nil
 }
 
+func (rc *roundingUpCalculator) RoundDownVmSize(_ *apiv1.Node, vmSize size.VmSize) (size.VmSize, error) {
+	return size.VmSize{
+		MilliCpus: vmSize.MilliCpus / rc.roundingFactor * rc.roundingFactor,
+		KBytes:    vmSize.KBytes,
+	}, nil
+}
+
 func (*roundingUpCalculator) MakeVmSizeValid(_ *apiv1.Node, vmSize size.VmSize) (size.VmSize, error) {
 	return vmSize, nil
 }

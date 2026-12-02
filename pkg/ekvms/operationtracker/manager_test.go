@@ -659,6 +659,10 @@ func (c *identitySizeCalculator) RoundUp(_ *v1.Node, allocatable size.Allocatabl
 	return allocatable, nil
 }
 
+func (c *identitySizeCalculator) RoundDownVmSize(_ *v1.Node, vmSize size.VmSize) (size.VmSize, error) {
+	return vmSize, nil
+}
+
 func (c *identitySizeCalculator) MakeVmSizeValid(_ *v1.Node, vmSize size.VmSize) (size.VmSize, error) {
 	return vmSize, nil
 }

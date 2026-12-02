@@ -41,8 +41,14 @@ const (
 type ResizableNodesSnapshot map[string]ResizableNode
 
 type ResizableNode struct {
-	DesiredSize       size.Allocatable
-	UpsizableMaxSize  size.Allocatable
+	DesiredSize size.Allocatable
+	// UpsizableMaxSize is the unrounded UAS recommendation ceiling capped by PhysicalMaxSize.
+	UpsizableMaxSize size.Allocatable
+	// ReachableMaxSize is the largest valid VM shape within the UAS recommendation,
+	// capped by PhysicalMaxSize (zero if no valid VM size fits).
+	// TODO(b/508192360): Remove UpsizableMaxSize and use ReachableMaxSize once all
+	// non-IPPR callers are migrated.
+	ReachableMaxSize  size.Allocatable
 	PhysicalMaxSize   size.Allocatable
 	LastOperationTime time.Time
 	Node              *v1.Node
@@ -85,7 +91,7 @@ func (n *ResizableNode) IsSafelyUpsizable() bool {
 }
 
 func (n ResizableNode) String() string {
-	return fmt.Sprintf("ResizableNode{Name: %s, DesiredSize: %v, UpsizableMaxSize: %v, PhysicalMaxSize: %v, LastOperationTime: %v}", n.Node.Name, n.DesiredSize, n.UpsizableMaxSize, n.PhysicalMaxSize, n.LastOperationTime)
+	return fmt.Sprintf("ResizableNode{Name: %s, DesiredSize: %v, UpsizableMaxSize: %v, ReachableMaxSize: %v, PhysicalMaxSize: %v, LastOperationTime: %v}", n.Node.Name, n.DesiredSize, n.UpsizableMaxSize, n.ReachableMaxSize, n.PhysicalMaxSize, n.LastOperationTime)
 }
 
 type nodeStateManager interface {
@@ -158,7 +164,7 @@ func (m *nodeStateManagerImpl) isSnapshotFresh() bool {
 
 func (m *nodeStateManagerImpl) updateSnapshot() {
 	for nodeName, node := range m.nodes {
-		node.UpsizableMaxSize = m.maxRecommendedNodeSize(node)
+		node.UpsizableMaxSize, node.ReachableMaxSize = m.maxRecommendedSizes(node)
 		m.nodes[nodeName] = node
 	}
 	m.snapshotLastUpdated = m.clock.Now()
@@ -254,7 +260,7 @@ func (m *nodeStateManagerImpl) getNode(nodeName string) (ResizableNode, bool) {
 	if !exists {
 		return node, false
 	}
-	node.UpsizableMaxSize = m.maxRecommendedNodeSize(node)
+	node.UpsizableMaxSize, node.ReachableMaxSize = m.maxRecommendedSizes(node)
 	return node, true
 }
 
@@ -346,13 +352,12 @@ func (m *nodeStateManagerImpl) resizableFamilyNames() []string {
 	return m.provider.MachineConfigProvider().ResizableFamilyNames()
 }
 
-func (m *nodeStateManagerImpl) maxRecommendedNodeSize(node ResizableNode) size.Allocatable {
-	maxSize := node.UpsizableMaxSize
+func (m *nodeStateManagerImpl) maxRecommendedSizes(node ResizableNode) (upsizable, reachable size.Allocatable) {
 	if m.nodeSizeRecommender == nil {
-		return size.Allocatable{}
+		return size.Allocatable{}, size.Allocatable{}
 	}
 	if !m.isResizingEnabled(node.MachineFamily) {
-		return maxSize
+		return node.UpsizableMaxSize, node.ReachableMaxSize
 	}
 	recommendedMaxVmSize := m.nodeSizeRecommender.MaxSize(node.Node)
 	if recommendedMaxVmSize == nil {
@@ -361,13 +366,22 @@ func (m *nodeStateManagerImpl) maxRecommendedNodeSize(node ResizableNode) size.A
 			m.nodesWithNoRecom[node.Node.Name] = m.clock.Now()
 			klog.Warningf("%s max size recommendation missing for node %q", nsmLogPrefix, node.Node.Name)
 		}
-		return size.Allocatable{}
+		return size.Allocatable{}, size.Allocatable{}
 	}
 	delete(m.nodesWithNoRecom, node.Node.Name)
-	recommendedMaxAllocatable := m.sizeCalculator.ToAllocatable(node.Node, recommendedMaxVmSize.VmSize)
-	maxSize.MilliCpus = min(node.PhysicalMaxSize.MilliCpus, recommendedMaxAllocatable.MilliCpus)
-	maxSize.KBytes = min(node.PhysicalMaxSize.KBytes, recommendedMaxAllocatable.KBytes)
-	return maxSize
+	upsizable = m.capToPhysicalMaxSize(node, recommendedMaxVmSize.VmSize)
+	reachableVmSize, err := m.sizeCalculator.RoundDownVmSize(node.Node, recommendedMaxVmSize.VmSize)
+	if err != nil {
+		if recommendedMaxVmSize.VmSize != (size.VmSize{}) {
+			klog.V(4).Infof("%s max size recommendation %v for node %q has no valid reachable VM size: %v", nsmLogPrefix, recommendedMaxVmSize.VmSize, node.Node.Name, err)
+		}
+		return upsizable, size.Allocatable{}
+	}
+	return upsizable, m.capToPhysicalMaxSize(node, reachableVmSize)
+}
+
+func (m *nodeStateManagerImpl) capToPhysicalMaxSize(node ResizableNode, vmSize size.VmSize) size.Allocatable {
+	return size.Min(node.PhysicalMaxSize, m.sizeCalculator.ToAllocatable(node.Node, vmSize))
 }
 
 func (m *nodeStateManagerImpl) backoff(node *v1.Node, err resize_errors.ResizeError) {

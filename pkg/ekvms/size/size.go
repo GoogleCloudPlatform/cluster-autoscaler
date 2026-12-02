@@ -25,6 +25,8 @@ const (
 	MiBToKiB = 1024
 	// GiBToKiB is the multiplication constant for converting from GiB to KiB
 	GiBToKiB = 1024 * 1024
+	// CPUToMilliCPU is the multiplication constant for converting from CPU to mCPU.
+	CPUToMilliCPU = 1000
 )
 
 // size represents size in CPU and memory dimensions.
