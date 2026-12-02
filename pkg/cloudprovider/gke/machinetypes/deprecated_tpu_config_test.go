@@ -55,7 +55,7 @@ func TestSingleHostTopologyMap(t *testing.T) {
 
 func TestGetMaxTpuCount_supported(t *testing.T) {
 	mcp := NewMachineConfigProvider(nil)
-	for _, tt := range supportedTpuTypes {
+	for tt := range maxTpuCount {
 		_, err := mcp.GetMaxTpuCount(tt)
 		assert.NoError(t, err)
 	}
@@ -118,8 +118,14 @@ func TestGetTpuCountForMachineType_unsupported(t *testing.T) {
 }
 
 func TestRegisteredTPUFamiliesMatchDeprecatedTPUConfig(t *testing.T) {
-	for tpuType, family := range machineFamilyForTpuType {
+	mcp := NewMachineConfigProvider(nil)
+	for tpuType := range maxTpuCount {
 		t.Run(tpuType, func(t *testing.T) {
+			families := mcp.MachineFamiliesForTPUType(tpuType)
+			if len(families) != 1 {
+				t.Fatalf("MachineFamiliesForTPUType(%q) returned %d families, want 1", tpuType, len(families))
+			}
+			family := families[0]
 			_, wantNAPSupported := napSupportedTpuTypes[tpuType]
 			wantTPU := &TPU{name: tpuType, isNAPSupported: wantNAPSupported, maxChipsPerNode: maxTpuCount[tpuType]}
 			if diff := cmp.Diff(wantTPU, family.supportedTPU, cmp.AllowUnexported(TPU{})); diff != "" {

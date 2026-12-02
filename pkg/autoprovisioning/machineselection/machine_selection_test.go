@@ -17,7 +17,9 @@ package machineselection
 import (
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	mcv1 "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/cloud.google.com/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -1769,6 +1771,99 @@ func TestLimitMachineSpec(t *testing.T) {
 			gotSpec, gotErr := selector.limitMachineSpec(tc.spec, tc.architectures)
 			assert.Equal(t, tc.expectedSpec, gotSpec)
 			assert.Equal(t, tc.expectedErr, gotErr)
+		})
+	}
+}
+
+func TestSelect_MultipleFamiliesForSameTPUType(t *testing.T) {
+	mcp, err := machinetypes.NewTestMachineConfigProvider(
+		&mcv1.MachineFamily{
+			Name:         "tpu9x-vm",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu")}},
+			MachineTypes: []mcv1.MachineType{
+				{
+					Name: "tpu9x-vm-4t",
+					Resources: mcv1.MachineResources{
+						CPUs:        224,
+						Memory:      1015808,
+						Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 4},
+					},
+				},
+			},
+		},
+		&mcv1.MachineFamily{
+			Name:         "tpu9x-metal",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu")}},
+			MachineTypes: []mcv1.MachineType{
+				{
+					Name: "tpu9x-metal-8t",
+					Resources: mcv1.MachineResources{
+						CPUs:        448,
+						Memory:      2031616,
+						Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 8},
+					},
+				},
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider(%q, %q) unexpected error = %v", "tpu9x-vm", "tpu9x-metal", err)
+	}
+
+	tests := []struct {
+		name             string
+		podClass         string
+		autopilotEnabled bool
+		ekEnabled        bool
+	}{
+		{
+			name: "default_nap",
+		},
+		{
+			name:      "default_nap_with_ek_enabled",
+			ekEnabled: true,
+		},
+		{
+			name:             "accelerator_compute_class",
+			podClass:         machinetypes.AcceleratorClass.Name(),
+			autopilotEnabled: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+				WithMachineConfigProvider(mcp).
+				WithAutopilotEnabled(tc.autopilotEnabled).
+				WithResizableVmInAutopilotEnabled(machinetypes.EK.Name(), tc.ekEnabled).
+				Build()
+			selector := Selector{CloudProvider: provider}
+			req := map[string]podrequirements.Values{}
+			if tc.podClass != "" {
+				req[gkelabels.ComputeClassLabel] = podrequirements.NewValues(tc.podClass)
+			}
+
+			gotSpec, gotSelectionType, err := selector.Select(
+				podrequirements.NewLabelRequirements(req),
+				"", "tpu9x", "", nil, false, "", tc.autopilotEnabled, false, false,
+			)
+			if err != nil {
+				t.Fatalf("Select(tpu=%q, podClass=%q, autopilot=%v, ek=%v) unexpected error = %v", "tpu9x", tc.podClass, tc.autopilotEnabled, tc.ekEnabled, err)
+			}
+			if gotSelectionType != machinetypes.SelectionTypeImplied {
+				t.Errorf("Select(tpu=%q, podClass=%q, autopilot=%v, ek=%v) selectionType = %v, want %v", "tpu9x", tc.podClass, tc.autopilotEnabled, tc.ekEnabled, gotSelectionType, machinetypes.SelectionTypeImplied)
+			}
+			if gotSpec.ComputeClassName != tc.podClass {
+				t.Errorf("Select(tpu=%q, podClass=%q, autopilot=%v, ek=%v) ComputeClassName = %q, want %q", "tpu9x", tc.podClass, tc.autopilotEnabled, tc.ekEnabled, gotSpec.ComputeClassName, tc.podClass)
+			}
+			var gotFamilies []string
+			for _, f := range gotSpec.Families {
+				gotFamilies = append(gotFamilies, f.Name())
+			}
+			wantFamilies := []string{"tpu9x-metal", "tpu9x-vm"}
+			if diff := cmp.Diff(wantFamilies, gotFamilies); diff != "" {
+				t.Errorf("Select(tpu=%q, podClass=%q, autopilot=%v, ek=%v) families diff (-want +got):\n%s", "tpu9x", tc.podClass, tc.autopilotEnabled, tc.ekEnabled, diff)
+			}
 		})
 	}
 }

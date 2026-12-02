@@ -15,12 +15,17 @@
 package machinetypes
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	mcv1 "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/cloud.google.com/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments/fake"
+	"k8s.io/utils/ptr"
 )
 
 func TestLocalSSDDiskSizes(t *testing.T) {
@@ -522,4 +527,294 @@ func TestIsResizableMachineType_NonResizableShapeInResizableFamily(t *testing.T)
 	nonResizableResult, err := mcp.IsResizableMachineType("ek-nonresizable-2")
 	assert.NoError(t, err)
 	assert.False(t, nonResizableResult)
+}
+
+func TestMachineConfigProvider_MachineFamiliesForTPUType_HardcodedFamilies(t *testing.T) {
+	mcp := NewMachineConfigProvider(nil)
+	tests := []struct {
+		name    string
+		tpuType string
+		want    []string
+	}{
+		{name: labels.TpuV3DeviceValue, tpuType: labels.TpuV3DeviceValue, want: []string{"ct3"}},
+		{name: labels.TpuV3SliceValue, tpuType: labels.TpuV3SliceValue, want: []string{"ct3p"}},
+		{name: labels.TpuV4LiteDeviceValue, tpuType: labels.TpuV4LiteDeviceValue, want: []string{"ct4l"}},
+		{name: labels.TpuV4PodsliceValue, tpuType: labels.TpuV4PodsliceValue, want: []string{"ct4p"}},
+		{name: labels.TpuV5LiteDeviceValue, tpuType: labels.TpuV5LiteDeviceValue, want: []string{"ct5l"}},
+		{name: labels.TpuV5LitePodsliceValue, tpuType: labels.TpuV5LitePodsliceValue, want: []string{"ct5lp"}},
+		{name: labels.TpuV5PSliceValue, tpuType: labels.TpuV5PSliceValue, want: []string{"ct5p"}},
+		{name: labels.TpuV6ESliceValue, tpuType: labels.TpuV6ESliceValue, want: []string{"ct6e"}},
+		{name: labels.Tpu7xValue, tpuType: labels.Tpu7xValue, want: []string{"tpu7x"}},
+		{name: labels.Tpu7Value, tpuType: labels.Tpu7Value, want: []string{"tpu7"}},
+		{name: labels.Tpu8iValue, tpuType: labels.Tpu8iValue, want: []string{"tpu8i"}},
+		{name: "empty", tpuType: "", want: nil},
+		{name: "unknown", tpuType: "unknown-tpu", want: nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := familyNames(mcp.MachineFamiliesForTPUType(tc.tpuType))
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("MachineFamiliesForTPUType(%q) names diff (-want +got):\n%s", tc.tpuType, diff)
+			}
+		})
+	}
+}
+
+func TestMachineConfigProvider_GetAllSupportedTpuTypes_HardcodedFamilies(t *testing.T) {
+	mcp := NewMachineConfigProvider(nil)
+	want := []string{
+		labels.TpuV3DeviceValue,
+		labels.TpuV3SliceValue,
+		labels.TpuV4LiteDeviceValue,
+		labels.TpuV4PodsliceValue,
+		labels.TpuV5LiteDeviceValue,
+		labels.TpuV5LitePodsliceValue,
+		labels.TpuV5PSliceValue,
+		labels.TpuV6ESliceValue,
+		labels.Tpu7Value,
+		labels.Tpu7xValue,
+		labels.Tpu8iValue,
+	}
+
+	got := mcp.GetAllSupportedTpuTypes()
+
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("GetAllSupportedTpuTypes() diff (-want +got):\n%s", diff)
+	}
+}
+
+func TestMachineConfigProvider_TPUMethods_DynamicFamily(t *testing.T) {
+	// tpu9x is not hard-coded in CA, so it can only be served from the MachineConfig CRD.
+	crd := &mcv1.MachineFamily{
+		Name:         "tpu9x",
+		Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu")}},
+		MachineTypes: []mcv1.MachineType{
+			{
+				Name: "tpu9x-standard-1t",
+				Resources: mcv1.MachineResources{
+					CPUs:        56,
+					Memory:      253952,
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 1, TpuConfig: &mcv1.TpuConfig{SingleHostTopology: ptr.To("1x1x1")}},
+				},
+			},
+			{
+				Name: "tpu9x-standard-4t",
+				Resources: mcv1.MachineResources{
+					CPUs:        224,
+					Memory:      1015808,
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 4, TpuConfig: &mcv1.TpuConfig{SingleHostTopology: ptr.To("2x2x1")}},
+				},
+			},
+			{
+				Name: "tpu9x-ultranet-4t",
+				Resources: mcv1.MachineResources{
+					CPUs:        224,
+					Memory:      1015808,
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 4},
+				},
+			},
+		},
+	}
+	mcp, err := NewTestMachineConfigProvider(crd)
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider(%q) unexpected error = %v", crd.Name, err)
+	}
+	if got := mcp.IsTpuSupported("tpu9x"); !got {
+		t.Errorf("IsTpuSupported(%q) = %v, want true", "tpu9x", got)
+	}
+	if got := mcp.IsTpuNapSupported("tpu9x"); !got {
+		t.Errorf("IsTpuNapSupported(%q) = %v, want true", "tpu9x", got)
+	}
+	gotAllSupported := mcp.GetAllSupportedTpuTypes()
+	if !slices.IsSorted(gotAllSupported) {
+		t.Errorf("GetAllSupportedTpuTypes() = %v, want sorted", gotAllSupported)
+	}
+	for _, wantTPU := range []string{labels.TpuV5LitePodsliceValue, "tpu9x"} {
+		if !slices.Contains(gotAllSupported, wantTPU) {
+			t.Errorf("GetAllSupportedTpuTypes() = %v, want %q present", gotAllSupported, wantTPU)
+		}
+	}
+	if diff := cmp.Diff([]string{"tpu9x"}, familyNames(mcp.MachineFamiliesForTPUType("tpu9x"))); diff != "" {
+		t.Errorf("MachineFamiliesForTPUType(%q) names diff (-want +got):\n%s", "tpu9x", diff)
+	}
+	if got, err := mcp.TpuTypeForMachineFamily("tpu9x"); err != nil || got != "tpu9x" {
+		t.Errorf("TpuTypeForMachineFamily(%q) = (%q, %v), want (%q, nil)", "tpu9x", got, err, "tpu9x")
+	}
+	if got, err := mcp.GetMaxTpuCount("tpu9x"); err != nil || got != 4 {
+		t.Errorf("GetMaxTpuCount(%q) = (%d, %v), want (4, nil)", "tpu9x", got, err)
+	}
+	for _, tc := range []struct {
+		machineType     string
+		wantCount       int64
+		wantTopology    string
+		wantHasTopology bool
+	}{
+		{machineType: "tpu9x-standard-1t", wantCount: 1, wantTopology: "1x1x1", wantHasTopology: true},
+		{machineType: "tpu9x-standard-4t", wantCount: 4, wantTopology: "2x2x1", wantHasTopology: true},
+		{machineType: "tpu9x-ultranet-4t", wantCount: 4, wantTopology: "", wantHasTopology: false},
+	} {
+		if got, err := mcp.GetTpuCountForMachineType(tc.machineType); err != nil || got != tc.wantCount {
+			t.Errorf("GetTpuCountForMachineType(%q) = (%d, %v), want (%d, nil)", tc.machineType, got, err, tc.wantCount)
+		}
+		if got, found := mcp.GetSingleHostTopology(tc.machineType); found != tc.wantHasTopology || got != tc.wantTopology {
+			t.Errorf("GetSingleHostTopology(%q) = (%q, %v), want (%q, %v)", tc.machineType, got, found, tc.wantTopology, tc.wantHasTopology)
+		}
+	}
+	for _, tc := range []struct {
+		count int64
+		want  bool
+	}{
+		{count: 1, want: true},
+		{count: 2, want: false},
+		{count: 4, want: true},
+		{count: 8, want: false},
+	} {
+		if got := mcp.IsTPUCountSupported("tpu9x", tc.count); got != tc.want {
+			t.Errorf("IsTPUCountSupported(%q, %d) = %v, want %v", "tpu9x", tc.count, got, tc.want)
+		}
+	}
+}
+
+func TestMachineConfigProvider_IsTpuNapSupported_DynamicFamilyOverridesHardcoded(t *testing.T) {
+	crd := &mcv1.MachineFamily{
+		Name:         "ct5lp",
+		Accelerators: []mcv1.Accelerator{{Name: labels.TpuV5LitePodsliceValue, ProviderType: ptr.To("tpu"), NAPDisabled: ptr.To(true)}},
+	}
+	mcp, err := NewTestMachineConfigProvider(crd)
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider(%q) unexpected error = %v", crd.Name, err)
+	}
+
+	got := mcp.IsTpuNapSupported(labels.TpuV5LitePodsliceValue)
+
+	if got {
+		t.Errorf("IsTpuNapSupported(%q) = true, want false", labels.TpuV5LitePodsliceValue)
+	}
+}
+
+func TestMachineConfigProvider_MultipleFamiliesForSameTPUType(t *testing.T) {
+	// tpu9x-metal sorts before tpu9x-vm, so putting the higher chip count and
+	// NAP support on tpu9x-vm ensures GetMaxTpuCount and IsTpuNapSupported
+	// aggregate across all matching families rather than stopping at the first.
+	vmCRD := &mcv1.MachineFamily{
+		Name:         "tpu9x-vm",
+		Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu")}},
+		MachineTypes: []mcv1.MachineType{
+			{
+				Name: "tpu9x-vm-1t",
+				Resources: mcv1.MachineResources{
+					CPUs:        56,
+					Memory:      253952,
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 1},
+				},
+			},
+			{
+				Name: "tpu9x-vm-8t",
+				Resources: mcv1.MachineResources{
+					CPUs:        448,
+					Memory:      2031616,
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 8},
+				},
+			},
+		},
+	}
+	metalCRD := &mcv1.MachineFamily{
+		Name:         "tpu9x-metal",
+		Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu"), NAPDisabled: ptr.To(true)}},
+		MachineTypes: []mcv1.MachineType{
+			{
+				Name: "tpu9x-metal-4t",
+				Resources: mcv1.MachineResources{
+					CPUs:        224,
+					Memory:      1015808,
+					Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9x", FixedCount: 4},
+				},
+			},
+		},
+	}
+	mcp, err := NewTestMachineConfigProvider(vmCRD, metalCRD)
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider(%q, %q) unexpected error = %v", vmCRD.Name, metalCRD.Name, err)
+	}
+
+	if diff := cmp.Diff([]string{"tpu9x-metal", "tpu9x-vm"}, familyNames(mcp.MachineFamiliesForTPUType("tpu9x"))); diff != "" {
+		t.Errorf("MachineFamiliesForTPUType(%q) names diff (-want +got):\n%s", "tpu9x", diff)
+	}
+	if got, err := mcp.GetMaxTpuCount("tpu9x"); err != nil || got != 8 {
+		t.Errorf("GetMaxTpuCount(%q) = (%d, %v), want (8, nil)", "tpu9x", got, err)
+	}
+	if got := mcp.IsTpuNapSupported("tpu9x"); !got {
+		t.Errorf("IsTpuNapSupported(%q) = %v, want true", "tpu9x", got)
+	}
+	for _, tc := range []struct {
+		machineType string
+		wantCount   int64
+	}{
+		{machineType: "tpu9x-metal-4t", wantCount: 4},
+		{machineType: "tpu9x-vm-1t", wantCount: 1},
+		{machineType: "tpu9x-vm-8t", wantCount: 8},
+	} {
+		if got, err := mcp.GetTpuCountForMachineType(tc.machineType); err != nil || got != tc.wantCount {
+			t.Errorf("GetTpuCountForMachineType(%q) = (%d, %v), want (%d, nil)", tc.machineType, got, err, tc.wantCount)
+		}
+	}
+	for _, tc := range []struct {
+		count int64
+		want  bool
+	}{
+		{count: 1, want: true},
+		{count: 2, want: false},
+		{count: 4, want: true},
+		{count: 8, want: true},
+	} {
+		if got := mcp.IsTPUCountSupported("tpu9x", tc.count); got != tc.want {
+			t.Errorf("IsTPUCountSupported(%q, %d) = %v, want %v", "tpu9x", tc.count, got, tc.want)
+		}
+	}
+
+	gotAll := mcp.GetAllSupportedTpuTypes()
+	if !slices.IsSorted(gotAll) {
+		t.Errorf("GetAllSupportedTpuTypes() = %v, want sorted", gotAll)
+	}
+	count := 0
+	for _, tpuType := range gotAll {
+		if tpuType == "tpu9x" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("GetAllSupportedTpuTypes() contains %q %d times (got %v), want 1", "tpu9x", count, gotAll)
+	}
+}
+
+func TestMachineConfigProvider_IsTpuNapSupported_MultipleFamiliesAllDisabled(t *testing.T) {
+	mcp, err := NewTestMachineConfigProvider(
+		&mcv1.MachineFamily{
+			Name:         "tpu9x-vm",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu"), NAPDisabled: ptr.To(true)}},
+		},
+		&mcv1.MachineFamily{
+			Name:         "tpu9x-metal",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9x", ProviderType: ptr.To("tpu"), NAPDisabled: ptr.To(true)}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider(%q, %q) unexpected error = %v", "tpu9x-vm", "tpu9x-metal", err)
+	}
+
+	if got := mcp.IsTpuNapSupported("tpu9x"); got {
+		t.Errorf("IsTpuNapSupported(%q) = true, want false", "tpu9x")
+	}
+}
+
+func familyNames(families []MachineFamily) []string {
+	if len(families) == 0 {
+		return nil
+	}
+	names := make([]string, len(families))
+	for i, f := range families {
+		names[i] = f.Name()
+	}
+	return names
 }
