@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	ccapiv1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
@@ -111,7 +112,7 @@ func capacityBufferPrefix(ccName, strategy string) string {
 	limit := 30
 	truncated := ccName
 	if len(truncated) > limit {
-		truncated = truncated[:limit]
+		truncated = strings.TrimRight(truncated[:limit], ".-")
 	}
 	return fmt.Sprintf("ccc-buffer-%s-%s-", truncated, shortHash(ccName+"-"+strategy))
 }
