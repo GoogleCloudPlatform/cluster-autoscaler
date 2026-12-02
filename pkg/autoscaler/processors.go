@@ -657,7 +657,7 @@ func (b *Builder) setUpProcessors(
 
 		// Scale Up and Scale Down processors will be added by default but will be executed only if resize is enabled
 		npcCrdBackoff := gke_backoff.GetNpcCrdBackoff(backoff)
-		ekvmsProcessor = ekvms_processor.NewScaleUpNodeProcessor(provider, resizableVmManager, resizeCalculator, internalmetrics.Metrics, npcCrdBackoff, ccLister, resizableVmCustomThresholdsProvider, laChurnTracker)
+		ekvmsProcessor = ekvms_processor.NewScaleUpNodeProcessor(provider, resizableVmManager, resizeCalculator, internalmetrics.Metrics, npcCrdBackoff, ccLister, resizableVmCustomThresholdsProvider, laChurnTracker, optionsTracker)
 
 		downsizeConfigFlags := map[string]string{
 			machinetypes.EK.Name():  options.EkDownsizeConfig,

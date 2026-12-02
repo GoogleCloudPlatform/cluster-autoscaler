@@ -39,6 +39,8 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	cc_processors "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/processors"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
+	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/operationtracker"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size/calculator"
@@ -61,6 +63,15 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
+type clampingCalculator struct {
+	calculator.Calculator
+	maxSize size.Allocatable
+}
+
+func (c *clampingCalculator) RoundUp(_ *v1.Node, allocatable size.Allocatable) (size.Allocatable, error) {
+	return size.Min(allocatable, c.maxSize), nil
+}
+
 type ProcessTestCase struct {
 	desc                              string
 	nodes                             []testNodeWithPodsInfo
@@ -68,7 +79,9 @@ type ProcessTestCase struct {
 	unschedulable                     []*v1.Pod
 	daemonSets                        []*appsv1.DaemonSet
 	useRoundingCalculator             bool
+	sizeCalculator                    calculator.Calculator
 	isResizingEnabled                 bool
+	upsizeBeforeIPPRPreemptionEnabled bool
 	daemonSetListerThrowsError        bool
 	expectedUpsizeAllocatable         size.Allocatable
 	expectedScheduledPods             map[string][]*v1.Pod
@@ -812,6 +825,257 @@ func TestProcess(t *testing.T) {
 				expectedTotalUpsizable: &size.Allocatable{MilliCpus: 28000, KBytes: 64 * giBToKiB},
 			},
 			{
+				// Zero expectedUpsizeAllocatable ensures any Upsize call fails the test.
+				desc: "pod resize above UpsizableMaxSize on node at UpsizableMaxSize doesn't upsize",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 4000, 16*size.GiB, 14000, 56*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 16000, 64*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 4000, 16*size.GiB, 14000, 56*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 16000, 64*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				// Zero expectedUpsizeAllocatable ensures any Upsize call fails the test.
+				desc: "pod resize above UpsizableMaxSize on its own doesn't upsize",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 4000, 16*size.GiB, 20000, 56*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 4000, 16*size.GiB, 20000, 56*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				desc: "pod resize above UpsizableMaxSize on its own doesn't block another fittable deferred resize",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 4000, 16*size.GiB, 20000, 56*size.GiB), resizingPod("pod-2", 2000, 8*size.GiB, 10000, 16*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedUpsizeAllocatable:         size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 4000, 16*size.GiB, 20000, 56*size.GiB), resizingPod("pod-2", 2000, 8*size.GiB, 10000, 16*size.GiB), balloonPod(t, "node", 16000, 64*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				// RoundUp of 16003m is 16010m, above UpsizableMaxSize. The upsize
+				// stays within ReachableMaxSize (16000m) and memory follows requests.
+				desc: "pod resize rounding up above invalid UpsizableMaxSize upsizes to ReachableMaxSize",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 4000, 16*size.GiB, 13003, 28*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 16005, KBytes: 64 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				useRoundingCalculator:             true,
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedUpsizeAllocatable:         size.Allocatable{MilliCpus: 16000, KBytes: 40 * giBToKiB},
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 4000, 16*size.GiB, 13003, 28*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 16000, 88*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				// Zero expectedUpsizeAllocatable ensures any Upsize call fails the test.
+				desc: "pod resize within UpsizableMaxSize but above ReachableMaxSize doesn't upsize",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 4000, 16*size.GiB, 16003, 28*size.GiB), userPod("pod-2", 1000, 4*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 16005, KBytes: 64 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				useRoundingCalculator:             true,
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 4000, 16*size.GiB, 16003, 28*size.GiB), userPod("pod-2", 1000, 4*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				// Zero expectedUpsizeAllocatable ensures any Upsize call fails the test.
+				desc: "pod resize above UpsizableMaxSize doesn't clamp or upsize when option is disabled",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 4000, 16*size.GiB, 14000, 56*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 64 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				unschedulable:         []*v1.Pod{},
+				isResizingEnabled:     true,
+				expectedScheduledPods: map[string][]*v1.Pod{"node": {resizingPod("pod-1", 4000, 16*size.GiB, 14000, 56*size.GiB), userPod("pod-2", 3000, 12*size.GiB), balloonPod(t, "node", 24000, 96*size.GiB)}},
+				expectedUnschedulable: []*v1.Pod{},
+			},
+			{
+				// Zero expectedUpsizeAllocatable ensures any Upsize call fails the test.
+				desc: "pod resize above physical max clamped by RoundUp doesn't upsize when standalone unfit",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 8000, 32*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 2000, 4*size.GiB, 4600, 34*size.GiB), userPod("pod-2", 500, 1*size.GiB), balloonPod(t, "node", 4000, 16*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 4000, KBytes: 16 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 8000, 32*size.GiB),
+					},
+				},
+				sizeCalculator:                    &clampingCalculator{Calculator: calculator_test.New(), maxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB}},
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 2000, 4*size.GiB, 4600, 34*size.GiB), userPod("pod-2", 500, 1*size.GiB), balloonPod(t, "node", 4000, 16*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				// Zero expectedUpsizeAllocatable ensures any Upsize call fails the test.
+				desc: "pod resize above physical max clamped by RoundUp doesn't upsize when option is disabled",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 8000, 32*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 2000, 8*size.GiB, 6000, 20*size.GiB), userPod("pod-2", 3000, 8*size.GiB), balloonPod(t, "node", 4000, 16*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 4000, KBytes: 16 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 8000, 32*size.GiB),
+					},
+				},
+				sizeCalculator:        &clampingCalculator{Calculator: calculator_test.New(), maxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB}},
+				unschedulable:         []*v1.Pod{},
+				isResizingEnabled:     true,
+				expectedScheduledPods: map[string][]*v1.Pod{"node": {resizingPod("pod-1", 2000, 8*size.GiB, 6000, 20*size.GiB), userPod("pod-2", 3000, 8*size.GiB), balloonPod(t, "node", 4000, 16*size.GiB)}},
+				expectedUnschedulable: []*v1.Pod{},
+			},
+			{
+				desc: "pod resize above physical max clamped by RoundUp upsizes to ReachableMaxSize when standalone fit and enabled",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 8000, 32*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 2000, 8*size.GiB, 6000, 20*size.GiB), userPod("pod-2", 3000, 8*size.GiB), balloonPod(t, "node", 4000, 16*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 4000, KBytes: 16 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 8000, 32*size.GiB),
+					},
+				},
+				sizeCalculator:                    &clampingCalculator{Calculator: calculator_test.New(), maxSize: size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB}},
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedUpsizeAllocatable:         size.Allocatable{MilliCpus: 8000, KBytes: 28 * giBToKiB},
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 2000, 8*size.GiB, 6000, 20*size.GiB), userPod("pod-2", 3000, 8*size.GiB), balloonPod(t, "node", 0, 4*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				// Clamping to ReachableMaxSize lowers CPU below DesiredSize, so the
+				// result is not an upsize. Zero expectedUpsizeAllocatable ensures any
+				// Upsize call fails the test.
+				desc: "pod resize doesn't shrink CPU to grow memory when DesiredSize CPU is above ReachableMaxSize",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 2000, 8*size.GiB, 6000, 48*size.GiB), userPod("pod-2", 8000, 8*size.GiB), balloonPod(t, "node", 16000, 96*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 16000, KBytes: 32 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 64 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 8000, KBytes: 64 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 2000, 8*size.GiB, 6000, 48*size.GiB), userPod("pod-2", 8000, 8*size.GiB), balloonPod(t, "node", 16000, 96*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
+				// Clamping to ReachableMaxSize lowers memory below DesiredSize, so the
+				// result is not an upsize. Zero expectedUpsizeAllocatable ensures any
+				// Upsize call fails the test.
+				desc: "pod resize doesn't shrink memory to grow CPU when DesiredSize memory is above ReachableMaxSize",
+				nodes: []testNodeWithPodsInfo{{
+					node: createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					pods: []*v1.Pod{resizingPod("pod-1", 2000, 8*size.GiB, 12000, 16*size.GiB), userPod("pod-2", 1000, 40*size.GiB), balloonPod(t, "node", 28000, 64*size.GiB)},
+				}},
+				resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+					"node": {
+						MachineFamily:    family,
+						DesiredSize:      size.Allocatable{MilliCpus: 4000, KBytes: 64 * giBToKiB},
+						UpsizableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 32 * giBToKiB},
+						ReachableMaxSize: size.Allocatable{MilliCpus: 16000, KBytes: 32 * giBToKiB},
+						Node:             createNodeForFamily(family, "node", 32000, 128*size.GiB),
+					},
+				},
+				unschedulable:                     []*v1.Pod{},
+				isResizingEnabled:                 true,
+				upsizeBeforeIPPRPreemptionEnabled: true,
+				expectedScheduledPods:             map[string][]*v1.Pod{"node": {resizingPod("pod-1", 2000, 8*size.GiB, 12000, 16*size.GiB), userPod("pod-2", 1000, 40*size.GiB), balloonPod(t, "node", 28000, 64*size.GiB)}},
+				expectedUnschedulable:             []*v1.Pod{},
+			},
+			{
 				desc: "Schedule above allocatable and resizing enabled - using desired memory over upsizable memory",
 				nodes: []testNodeWithPodsInfo{{
 					node: createNodeForFamily(family, "node", 2500, 300*size.MiB),
@@ -853,7 +1117,10 @@ func TestProcess(t *testing.T) {
 
 				cp := &gke.GkeCloudProviderMock{}
 				cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-				p := NewScaleUpNodeProcessor(cp, manager, calculator, metrics, nil, cccLister, nil, nil)
+				optsTracker := tracking.StaticOptionsTracker(internalopts.AutoscalingOptions{
+					InternalOptions: internalopts.InternalOptions{ResizableVmUpsizeBeforeIpprPreemptionEnabled: tc.upsizeBeforeIPPRPreemptionEnabled},
+				})
+				p := NewScaleUpNodeProcessor(cp, manager, calculator, metrics, nil, cccLister, nil, nil, optsTracker)
 				unschedulable, err := p.Process(context.TODO(), autoscalingCtx, tc.unschedulable)
 				assert.NoError(t, err)
 
@@ -903,6 +1170,9 @@ func setupManager(tc ProcessTestCase) *ManagerMock {
 }
 
 func setupCalculator(tc ProcessTestCase) calculator.Calculator {
+	if tc.sizeCalculator != nil {
+		return tc.sizeCalculator
+	}
 	if tc.useRoundingCalculator {
 		return calculator_test.NewRoundingCalculator(10)
 	}
@@ -1235,7 +1505,7 @@ func TestScheduleLookaheadPods(t *testing.T) {
 				cccLister := lister.NewMockCrdListerWithLabel([]crd.CRD{}, gkelabels.ComputeClassLabel)
 				cp := &gke.GkeCloudProviderMock{}
 				cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-				p := NewScaleUpNodeProcessor(cp, m, calc, metrics, nil, cccLister, nil, nil)
+				p := NewScaleUpNodeProcessor(cp, m, calc, metrics, nil, cccLister, nil, nil, nil)
 				unschedulable, err := p.ScheduleLookaheadPods(autoscalingCtx, tc.unschedulable)
 				assert.NoError(t, err)
 				nodeInfos, err := snapshot.ListNodeInfos()
@@ -1633,7 +1903,7 @@ func TestSchedulePods(t *testing.T) {
 				cccLister := lister.NewMockCrdListerWithLabel(tc.cccCrds, gkelabels.ComputeClassLabel)
 				cloudProvider := &gke.GkeCloudProviderMock{}
 				cloudProvider.On("IsAutopilotEnabled", mock.Anything).Return(true)
-				p := NewScaleUpNodeProcessor(cloudProvider, m, calculator_test.New(), nil, b, cccLister, nil, nil)
+				p := NewScaleUpNodeProcessor(cloudProvider, m, calculator_test.New(), nil, b, cccLister, nil, nil, nil)
 
 				snapshot := testsnapshot.NewCustomTestSnapshotOrDie(t, store.NewDeltaSnapshotStore())
 				for _, nodeWithPods := range tc.nodes {
@@ -1823,7 +2093,7 @@ func TestPreprocess(t *testing.T) {
 			}
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil)
 			err = p.Preprocess(autoscalingCtx)
 			assert.NoError(t, err)
 			nodeInfos, err := snapshot.ListNodeInfos()
@@ -1891,7 +2161,7 @@ func TestPreprocessRemovesBPResizeTaint(t *testing.T) {
 
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil)
 
 			err := p.Preprocess(ctx)
 			assert.NoError(t, err)
@@ -1935,7 +2205,7 @@ func TestPreprocessInjectsDefaultBalloonPods(t *testing.T) {
 		true)
 	cp := &gke.GkeCloudProviderMock{}
 	cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-	p := NewScaleUpNodeProcessor(cp, m, calculator_test.NewWithProvider(machinetypes.NewMachineConfigProvider(nil)), nil, nil, nil, nil, nil)
+	p := NewScaleUpNodeProcessor(cp, m, calculator_test.NewWithProvider(machinetypes.NewMachineConfigProvider(nil)), nil, nil, nil, nil, nil, nil)
 	err = p.Preprocess(autoscalingCtx)
 	assert.NoError(t, err)
 
@@ -2121,7 +2391,7 @@ func TestTryScheduleCCCPods(t *testing.T) {
 			})
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, nil, nil, b, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, nil, nil, b, nil, nil, nil, nil)
 
 			snapshot := testsnapshot.NewCustomTestSnapshotOrDie(t, store.NewDeltaSnapshotStore())
 			for _, nodeWithPods := range tc.nodes {
@@ -2275,7 +2545,7 @@ func TestTrySchedulePodsOnSpecifiedNodes(t *testing.T) {
 			m.On("IsNodeInProcess", mock.AnythingOfType("string")).Return(false)
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil)
 			nodeFilter := p.createNodeFilterForPodNodeState(tc.resizableNodesSnapshot, tc.nodesStateForSchedule)
 
 			var podsStatuses []scheduling.Status
@@ -2379,7 +2649,7 @@ func TestTrySchedulePods(t *testing.T) {
 			m.On("IsNodeInProcess", mock.AnythingOfType("string")).Return(false)
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, nil, nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, nil, nil, nil, nil, nil, nil, nil)
 			snapshot := testsnapshot.NewCustomTestSnapshotOrDie(t, store.NewDeltaSnapshotStore())
 			for _, nodeWithPods := range tc.nodes {
 				err := snapshot.AddNodeInfo(framework.NewTestNodeInfo(nodeWithPods.node, nodeWithPods.pods...))
@@ -2569,7 +2839,7 @@ func TestOrganizeByCCCByRule(t *testing.T) {
 			}
 
 			cccLister := lister.NewMockCrdListerWithLabel(cccCrds, gkelabels.ComputeClassLabel)
-			p := NewScaleUpNodeProcessor(cloudProvider, nil, nil, nil, nil, cccLister, nil, nil)
+			p := NewScaleUpNodeProcessor(cloudProvider, nil, nil, nil, nil, cccLister, nil, nil, nil)
 
 			resizableNodesSnapshots := p.organizeByCCCByRule(resizableNodesSnapshot)
 			assert.Equal(t, tc.expectedResizableNodesSnapshots, resizableNodesSnapshots)
@@ -2828,7 +3098,7 @@ func TestUpdateChurnTrackerNodeHistory(t *testing.T) {
 			fakeTracker := &fakeChurnTracker{}
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, nil, nil, nil, nil, nil, nil, fakeTracker)
+			p := NewScaleUpNodeProcessor(cp, nil, nil, nil, nil, nil, nil, fakeTracker, nil)
 
 			p.updateChurnTrackerNodeHistory(autoscalingCtx)
 
