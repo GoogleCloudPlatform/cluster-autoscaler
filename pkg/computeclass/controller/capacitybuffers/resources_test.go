@@ -34,25 +34,25 @@ func TestResourceNamingAndBounds(t *testing.T) {
 		t.Fatalf("Expected error for empty ccName")
 	}
 
-	// 253 max char bound check: should gracefully truncate and keep <= 253 chars
-	longName := strings.Repeat("a", 250)
-	truncatedPTName, err := podTemplateName(longName, standbyCapacityStrategy)
+	// Max 63-char label value fits well within the 253-char DNS subdomain limit without truncation.
+	maxLabelName := strings.Repeat("a", 63)
+	standbyMaxPT, err := podTemplateName(maxLabelName, standbyCapacityStrategy)
+	if err != nil || standbyMaxPT != "pt-standby-"+maxLabelName {
+		t.Fatalf("Unexpected standby podTemplateName for 63-char ccName: %q, %v", standbyMaxPT, err)
+	}
+	if errs := apivalidation.NameIsDNSSubdomain(standbyMaxPT, false); len(errs) > 0 {
+		t.Fatalf("podTemplateName %q failed DNS subdomain validation: %v", standbyMaxPT, errs)
+	}
+	activeMaxPT, err := podTemplateName(maxLabelName, activeCapacityStrategy)
+	if err != nil || activeMaxPT != "pt-basic-"+maxLabelName {
+		t.Fatalf("Unexpected active podTemplateName for 63-char ccName: %q, %v", activeMaxPT, err)
+	}
+	customMaxPT, err := podTemplateName(maxLabelName, "custom.io/strategy")
 	if err != nil {
-		t.Fatalf("Unexpected error for long ccName: %v", err)
+		t.Fatalf("Unexpected error for custom strategy: %v", err)
 	}
-	if len(truncatedPTName) > 253 {
-		t.Fatalf("Expected podTemplateName <= 253 chars, got %d (%s)", len(truncatedPTName), truncatedPTName)
-	}
-	truncatedActivePT, err := podTemplateName(longName, activeCapacityStrategy)
-	if err != nil {
-		t.Fatalf("Unexpected error for long active ccName: %v", err)
-	}
-	truncatedCustomPT, err := podTemplateName(longName, "custom.io/strategy")
-	if err != nil {
-		t.Fatalf("Unexpected error for long custom ccName: %v", err)
-	}
-	if truncatedActivePT != truncatedCustomPT {
-		t.Fatalf("Expected active and custom strategies to share the same truncated pt-basic name, got %s vs %s", truncatedActivePT, truncatedCustomPT)
+	if activeMaxPT != customMaxPT {
+		t.Fatalf("Expected active and custom strategies to share the same pt-basic name, got %s vs %s", activeMaxPT, customMaxPT)
 	}
 
 	validBasicName, err := podTemplateName("hello-world", activeCapacityStrategy)

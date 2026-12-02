@@ -87,9 +87,7 @@ func shortHash(s string) string {
 // Sharing this template is safe and race-free under Server-Side Apply because the generated PodTemplate
 // labels and PodSpec only distinguish between standbyCapacityStrategy and non-standby strategies, and do not
 // include the strategy name itself.
-// While workloads match a ComputeClass via a 63-character label, ComputeClass is a cluster-scoped CR whose
-// metadata.name allows up to 253 characters (RFC 1123 DNS subdomain), so names exceeding 253 characters
-// truncate ccName and append a deterministic hash of ccName.
+// CCC names can have at most 63 characters, so prefix + ccName is at most 74 < 253 limit.
 func podTemplateName(ccName, strategy string) (string, error) {
 	if ccName == "" {
 		return "", fmt.Errorf("compute class name cannot be empty")
@@ -98,14 +96,7 @@ func podTemplateName(ccName, strategy string) (string, error) {
 	if strategy == standbyCapacityStrategy {
 		prefix = "pt-standby-"
 	}
-	name := prefix + ccName
-	// TODO(b/567423309): investigate a method for generating names that results in no potential collisions
-	if len(name) > 253 {
-		hash := shortHash(ccName)
-		maxBaseLen := 253 - len(prefix) - len(hash) - 1
-		name = fmt.Sprintf("%s%s-%s", prefix, ccName[:maxBaseLen], hash)
-	}
-	return name, nil
+	return prefix + ccName, nil
 }
 
 func capacityBufferPrefix(ccName, strategy string) string {
