@@ -16,6 +16,7 @@ package processors
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
@@ -40,11 +41,14 @@ type MultitenantScaleToZeroPodListProcessor struct {
 	metricsFilter                     filter.MetricsFilter
 	gracePeriod                       time.Duration
 	systemPodsClassifier              systempods.Classifier
-	tenantProcessors                  map[string]*ScaleToZeroPodListProcessor
 	supervisorProcessor               *ScaleToZeroPodListProcessor
 	experimentsManager                experiments.Manager
 	backupScaleToZeroPodListProcessor *ScaleToZeroPodListProcessor
 	clusterHash                       string
+
+	// mu guards tenantProcessors, which is read concurrently by Drainable during async node deletion.
+	mu               sync.RWMutex
+	tenantProcessors map[string]*ScaleToZeroPodListProcessor
 }
 
 func NewMultitenantScaleToZeroPodListProcessor(metricsFilter filter.MetricsFilter, gracePeriod time.Duration, podsClassifier systempods.Classifier, experimentsManager experiments.Manager, clusterHash string) *MultitenantScaleToZeroPodListProcessor {
@@ -53,6 +57,7 @@ func NewMultitenantScaleToZeroPodListProcessor(metricsFilter filter.MetricsFilte
 		gracePeriod:                       gracePeriod,
 		systemPodsClassifier:              podsClassifier,
 		tenantProcessors:                  make(map[string]*ScaleToZeroPodListProcessor),
+		supervisorProcessor:               newScaleToZeroPodListProcessorWithNodeFilter(metricsFilter, gracePeriod, podsClassifier, multitenancy.IsNonSupervisorNode),
 		experimentsManager:                experimentsManager,
 		backupScaleToZeroPodListProcessor: NewScaleToZeroPodListProcessor(metricsFilter, gracePeriod, podsClassifier),
 		clusterHash:                       clusterHash,
@@ -98,26 +103,26 @@ func (p *MultitenantScaleToZeroPodListProcessor) Process(ctx context.Context, au
 			klog.Errorf("Encountered scale-to-0 error in tenant %s: %v", tenantUID, err)
 		}
 		leftoverUnschedulablePods = append(leftoverUnschedulablePods, tenantLeftoverUnschedulablePods...)
-		multitenancy.ObserveTenantScaleToZero(tenantUID, tenantProcessor.podsFilteredOut)
+		multitenancy.ObserveTenantScaleToZero(tenantUID, tenantProcessor.podsFilteredOut.Load())
 	}
 
-	supervisorProcessor := p.supervisorScaleToZeroProcessor()
-	supervisorLeftoverUnschedulablePods, err := supervisorProcessor.Process(ctx, autoscalingCtx, supervisorUnschedulablePods, supervisorOtherPendingPods)
+	supervisorLeftoverUnschedulablePods, err := p.supervisorProcessor.Process(ctx, autoscalingCtx, supervisorUnschedulablePods, supervisorOtherPendingPods)
 	if err != nil {
 		klog.Errorf("Encountered scale-to-0 error in supervisor: %v", err)
 	}
 	leftoverUnschedulablePods = append(leftoverUnschedulablePods, supervisorLeftoverUnschedulablePods...)
-	multitenancy.ObserveTenantScaleToZero(p.clusterHash, supervisorProcessor.podsFilteredOut)
+	multitenancy.ObserveTenantScaleToZero(p.clusterHash, p.supervisorProcessor.podsFilteredOut.Load())
 
 	// remove any tenant processors that CA didn't see to avoid memory leaks.
 	// it means that the tenant was deleted since a tenant at the very least
 	// would have an unschedulable event-exporter pod (single replica pod)
+	p.mu.Lock()
 	for existingTenant := range p.tenantProcessors {
-		_, tenantExists := tenantToUnschedulablePods[existingTenant]
-		if !tenantExists {
+		if _, tenantExists := tenantToUnschedulablePods[existingTenant]; !tenantExists {
 			delete(p.tenantProcessors, existingTenant)
 		}
 	}
+	p.mu.Unlock()
 	return leftoverUnschedulablePods, nil
 }
 
@@ -129,19 +134,19 @@ func (p *MultitenantScaleToZeroPodListProcessor) Name() string {
 }
 
 // Drainable drains pods when scale to zero is triggered.
+// It may be called concurrently with Process (during async node deletion), so it must remain thread-safe.
 func (p *MultitenantScaleToZeroPodListProcessor) Drainable(ctx *drainability.DrainContext, pod *apiv1.Pod, node *framework.NodeInfo) drainability.Status {
 	if p.isMultitenantScaleToZeroExpDisabled() {
 		return p.backupScaleToZeroPodListProcessor.Drainable(ctx, pod, node)
 	}
 	if multitenancy.IsSupervisorPod(pod) {
-		if p.supervisorProcessor == nil {
-			return drainability.NewUndefinedStatus()
-		}
 		return p.supervisorProcessor.Drainable(ctx, pod, node)
 	}
 
 	tenantUID := pod.Labels[multitenancy.TenantUIDLabel]
+	p.mu.RLock()
 	tenantProcessor, ok := p.tenantProcessors[tenantUID]
+	p.mu.RUnlock()
 	if !ok {
 		return drainability.NewUndefinedStatus()
 	}
@@ -154,8 +159,10 @@ func (p *MultitenantScaleToZeroPodListProcessor) isMultitenantScaleToZeroExpDisa
 
 // tenantScaleToZeroProcessor creates a scale to zero processor for a tenant.
 func (p *MultitenantScaleToZeroPodListProcessor) tenantScaleToZeroProcessor(tenantUID string) *ScaleToZeroPodListProcessor {
-	processor, ok := p.tenantProcessors[tenantUID]
-	if ok {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if processor, ok := p.tenantProcessors[tenantUID]; ok {
 		return processor
 	}
 
@@ -163,22 +170,11 @@ func (p *MultitenantScaleToZeroPodListProcessor) tenantScaleToZeroProcessor(tena
 		return !multitenancy.NodeBelongsToTenant(node, tenantUID)
 	}
 
-	processor = newScaleToZeroPodListProcessorWithNodeFilter(
+	processor := newScaleToZeroPodListProcessorWithNodeFilter(
 		p.metricsFilter, p.gracePeriod, p.systemPodsClassifier, filter,
 	)
 	p.tenantProcessors[tenantUID] = processor
 	return processor
-}
-
-// supervisorScaleToZeroProcessor creates a scale to zero processor for a tenant.
-func (p *MultitenantScaleToZeroPodListProcessor) supervisorScaleToZeroProcessor() *ScaleToZeroPodListProcessor {
-	if p.supervisorProcessor != nil {
-		return p.supervisorProcessor
-	}
-	p.supervisorProcessor = newScaleToZeroPodListProcessorWithNodeFilter(
-		p.metricsFilter, p.gracePeriod, p.systemPodsClassifier, multitenancy.IsNonSupervisorNode,
-	)
-	return p.supervisorProcessor
 }
 
 func tenantsFromNodes(nodeInfos []*framework.NodeInfo) map[string][]*apiv1.Pod {

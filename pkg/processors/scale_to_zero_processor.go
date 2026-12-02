@@ -16,6 +16,7 @@ package processors
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
@@ -47,8 +48,10 @@ type ScaleToZeroPodListProcessor struct {
 	emptySince           time.Time
 	gracePeriod          time.Duration
 	systemPodsClassifier systempods.Classifier
-	podsFilteredOut      bool
 	ignoreNodeFn         filter.IgnoreNodeFilter
+
+	// podsFilteredOut is read concurrently by Drainable during async node deletion.
+	podsFilteredOut atomic.Bool
 }
 
 // NewScaleToZeroPodListProcessor creates a new ScaleToZeroPodListProcessor.
@@ -190,13 +193,13 @@ func (p *ScaleToZeroPodListProcessor) filterOutSystemPods(snapshot clustersnapsh
 		}
 	}
 
-	p.podsFilteredOut = true
+	p.podsFilteredOut.Store(true)
 	return snapshot.Commit()
 }
 
 func (p *ScaleToZeroPodListProcessor) resetStatus() {
 	p.emptySince = time.Time{}
-	p.podsFilteredOut = false
+	p.podsFilteredOut.Store(false)
 }
 
 func (p *ScaleToZeroPodListProcessor) ignoreNode(ni *framework.NodeInfo) bool {
@@ -221,8 +224,9 @@ func (p *ScaleToZeroPodListProcessor) Name() string {
 }
 
 // Drainable drains pods when scale to zero is triggered.
+// It may be called concurrently with Process (during async node deletion), so it must remain thread-safe.
 func (p *ScaleToZeroPodListProcessor) Drainable(_ *drainability.DrainContext, _ *apiv1.Pod, _ *framework.NodeInfo) drainability.Status {
-	if p.podsFilteredOut {
+	if p.podsFilteredOut.Load() {
 		return drainability.Status{
 			Outcome: drainability.SkipDrain,
 		}
