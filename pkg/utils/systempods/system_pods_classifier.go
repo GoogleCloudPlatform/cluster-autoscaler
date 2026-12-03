@@ -16,6 +16,7 @@ package systempods
 
 import (
 	v1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/pod"
 )
 
 type Classifier interface {
@@ -36,4 +37,10 @@ func NewClassifier(namespaces []string) Classifier {
 // Checks if pod is system pod, based on it's namespace.
 func (c classifier) IsSystemPod(pod *v1.Pod) bool {
 	return c[pod.Namespace]
+}
+
+// IsUserWorkload reports whether p is a user workload pod: neither a system pod
+// according to c nor a DaemonSet pod.
+func IsUserWorkload(p *v1.Pod, c Classifier) bool {
+	return !c.IsSystemPod(p) && !pod.IsDaemonSetPod(p)
 }

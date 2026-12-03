@@ -693,7 +693,7 @@ func TestHasSupportedTaints(t *testing.T) {
 	}
 }
 
-func TestSumNonSystemPodRequests(t *testing.T) {
+func TestSumUserPodRequests(t *testing.T) {
 	classifier := systempods.NewClassifier([]string{"kube-system"})
 	tests := []struct {
 		name     string
@@ -758,7 +758,7 @@ func TestSumNonSystemPodRequests(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sumNonSystemPodRequests(tc.nodeInfo, classifier)
+			got := sumUserPodRequests(tc.nodeInfo, classifier)
 			assert.Equal(t, tc.want, got)
 		})
 	}
