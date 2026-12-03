@@ -16,7 +16,6 @@ package podstate
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"time"
 
@@ -66,8 +65,11 @@ type Options struct {
 	EnablePendingPodsMetric       bool
 	EnablePendingPodsPerCccMetric bool
 	ExpendablePodsPriorityCutoff  int
-	AllowedSchedulers             map[string]bool
-	NewPodScaleUpDelay            time.Duration
+	// PodOwnershipFiltering should be set when this CA instance runs with
+	// --autoscaler-names and shares the cluster with other instances.
+	PodOwnershipFiltering bool
+	AllowedSchedulers     map[string]bool
+	NewPodScaleUpDelay    time.Duration
 }
 
 type PodStateObserver struct {
@@ -80,6 +82,12 @@ type PodStateObserver struct {
 	logLimiter                   *logging.LogRateLimiter
 	npcCrdLister                 npc_lister.Lister
 	expendablePodsPriorityCutoff int
+	// podOwnershipFiltering is set when this CA instance shares the cluster
+	// with other instances (--autoscaler-names). A tracked pod can then become
+	// owned by another instance, e.g. when its ComputeClass is created after
+	// the pod or changes owner. Such pods are dropped without being reported,
+	// so that their reaction time isn't charged to this instance.
+	podOwnershipFiltering bool
 	// allowedSchedulers mirrors --allowed-scheduler-names. When non-empty, CA
 	// ignores pods targeting any other scheduler.
 	allowedSchedulers map[string]bool
@@ -113,6 +121,7 @@ func newPodStateObserver(informerFactory informers.SharedInformerFactory, reacti
 
 		npcCrdLister:                 npcCrdLister,
 		expendablePodsPriorityCutoff: opts.ExpendablePodsPriorityCutoff,
+		podOwnershipFiltering:        opts.PodOwnershipFiltering,
 		allowedSchedulers:            opts.AllowedSchedulers,
 		newPodScaleUpDelay:           opts.NewPodScaleUpDelay,
 		unreportedPodStates:          make(map[types.UID]*podStateData),
@@ -188,7 +197,20 @@ func (o *PodStateObserver) Process(ctx context.Context, autoscalingCtx *ca_conte
 func (o *PodStateObserver) ObserveReaction(pods []*v1.Pod, reactionType metrics.ReactionType) {
 	loggingQuota := logging.OverdueReactionsLoggingQuota()
 	now := o.clock.Now()
-	filteredPods := slices.DeleteFunc(slices.Clone(pods), o.shouldIgnorePod)
+	filteredPods := make([]*v1.Pod, 0, len(pods))
+	var unownedPods []*v1.Pod
+	for _, pod := range pods {
+		if o.shouldIgnorePod(pod) {
+			continue
+		}
+		if !o.ownsPod(pod) {
+			unownedPods = append(unownedPods, pod)
+			continue
+		}
+		filteredPods = append(filteredPods, pod)
+	}
+	o.dropUnowned(unownedPods)
+
 	reactionDataToReportReactionTime := o.updateAndGetReactionDataToReport(filteredPods, reactionType)
 	for pod, sd := range reactionDataToReportReactionTime {
 		t := sd.elapsedReactionTime(now)
@@ -283,7 +305,7 @@ func (o *PodStateObserver) track(pod *v1.Pod, unschedulableSince *time.Time) {
 	if o.shouldIgnorePod(pod) {
 		return
 	}
-	if o.npcCrdLister != nil && !o.npcCrdLister.IsPodOwned(pod) {
+	if !o.ownsPod(pod) {
 		return
 	}
 
@@ -297,6 +319,8 @@ func (o *PodStateObserver) track(pod *v1.Pod, unschedulableSince *time.Time) {
 	o.logLimiter.Logf(5, "PodStateObserver.track: %v (UID=%v) unscheduled", pod.Name, pod.UID)
 
 	o.unreportedPodStates[pod.UID] = &podStateData{
+		namespace:          pod.Namespace,
+		name:               pod.Name,
 		systemPod:          o.systemPodsClassifier.IsSystemPod(pod),
 		hasPVC:             HasPVC(pod),
 		hasCSI:             HasCSI(pod),
@@ -392,6 +416,10 @@ func (o *PodStateObserver) observeReactionAndForgetPod(pod *v1.Pod, reactionType
 		// No data - skip.
 		return
 	}
+	if !o.ownsPod(pod) {
+		o.logLimiter.Logf(4, "PodStateObserver: not reporting pod %v (UID=%v) %v, it's owned by another autoscaler instance", pod.Name, pod.UID, reactionType)
+		return
+	}
 	reactionTime := info.elapsedReactionTime(o.clock.Now())
 	var logMessage string
 	var logLevel klog.Level
@@ -437,12 +465,21 @@ func (o *PodStateObserver) updateAndGetReactionDataToReport(pods []*v1.Pod, reac
 		} else {
 			listerPod, err := o.informerFactory.Core().V1().Pods().Lister().Pods(pod.Namespace).Get(pod.Name)
 			if err == nil && listerPod != nil && listerPod.UID == pod.UID && listerPod.Spec.NodeName == "" {
+				// TODO(b/586889370): With ownership filtering, a pod also gets
+				// here when it becomes owned by this instance after creation
+				// (e.g. its ComputeClass is created later or handed over).
+				// Until we start tracking pods on ownership changes, they are
+				// omitted from reaction-time/pending-pod metrics and trigger
+				// the warning below. For the future fix: clamp
+				// unschedulableSince to handover time (e.g. via a ComputeClass
+				// informer) rather than using PodScheduled.LastTransitionTime,
+				// so the new owner isn't charged for pre-handover wait time.
 				// An active, unscheduled pod that still exists in the cluster but is missing
 				// from the tracking maps represents an anomaly (e.g. due to informer lag,
 				// missed OnAdd events, or startup sync timing issues).
 				// We log this warning to catch cases where the observer loses track of active
 				// unscheduled pods, which helps identify metric tracking gaps or race conditions.
-				klog.Warningf("PodStateObserver.updateAndGetReactionDataToReport: pod %v (UID=%v) still exists in cluster but is missing from tracking in reaction %v",
+				o.logLimiter.Warningf(0, "PodStateObserver.updateAndGetReactionDataToReport: pod %v (UID=%v) still exists in cluster but is missing from tracking in reaction %v",
 					pod.Name, pod.UID, reactionType)
 			}
 		}
@@ -470,6 +507,7 @@ func (o *PodStateObserver) processTimedOutPods() map[types.UID]podStateData {
 }
 
 func (o *PodStateObserver) reportTimeoutPods() {
+	o.forgetUnownedPods()
 	loggingQuota := logging.OverdueReactionsLoggingQuota()
 	timeoutPods := o.processTimedOutPods()
 	for uid, info := range timeoutPods {
@@ -477,6 +515,77 @@ func (o *PodStateObserver) reportTimeoutPods() {
 		klogx.V(1).UpTo(loggingQuota).Infof("PodStateObserver: timeout for pod (systemPod=%v, hasPVC=%v, hasCSI=%v, loopsWaited=%d) with UID=%v", info.systemPod, info.hasPVC, info.hasCSI, info.loopsWaited, uid)
 	}
 	klogx.V(1).Over(loggingQuota).Infof("PodStateObserver: There are also %d other pods experiencing timeout for reaction", -loggingQuota.Left())
+}
+
+// ownsPod reports whether this CA instance still owns the pod. Without
+// ownership filtering every pod is owned.
+func (o *PodStateObserver) ownsPod(pod *v1.Pod) bool {
+	return !o.podOwnershipFiltering || o.npcCrdLister == nil || o.npcCrdLister.IsPodOwned(pod)
+}
+
+// dropUnowned removes pods owned by another CA instance from tracking
+// without reporting them.
+func (o *PodStateObserver) dropUnowned(pods []*v1.Pod) {
+	if len(pods) == 0 {
+		return
+	}
+	o.mux.Lock()
+	var count int
+	var example *v1.Pod
+	for _, pod := range pods {
+		if o.isPodAlreadyTrackedNoLock(pod) {
+			delete(o.unreportedPodStates, pod.UID)
+			delete(o.reportedPodStates, pod.UID)
+			example = pod
+			count++
+		}
+	}
+	o.mux.Unlock()
+	if count > 0 {
+		o.logLimiter.Logf(4, "PodStateObserver: stopped tracking %d pods (e.g. %v, UID=%v) owned by another autoscaler instance", count, example.Name, example.UID)
+	}
+}
+
+// forgetUnownedPods stops tracking, without reporting them, the pods another CA
+// instance owns now. Creating or updating a ComputeClass does not trigger a Pod
+// event, so re-checking ownership only in ObserveReaction and
+// observeReactionAndForgetPod is not enough for pods that stay pending: without
+// this periodic sweep they would hit a false timeout on this instance, stay in
+// the pending-pod gauges (including reportedPodStates), and keep a stale
+// unschedulableSince if ownership later returned.
+func (o *PodStateObserver) forgetUnownedPods() {
+	if !o.podOwnershipFiltering || o.npcCrdLister == nil {
+		return
+	}
+
+	type trackedPod struct {
+		uid       types.UID
+		namespace string
+		name      string
+	}
+	// Look the pods up outside the lock: there can be many of them.
+	o.mux.Lock()
+	tracked := make([]trackedPod, 0, len(o.unreportedPodStates)+len(o.reportedPodStates))
+	for _, states := range []map[types.UID]*podStateData{o.unreportedPodStates, o.reportedPodStates} {
+		for uid, data := range states {
+			tracked = append(tracked, trackedPod{uid: uid, namespace: data.namespace, name: data.name})
+		}
+	}
+	o.mux.Unlock()
+
+	podLister := o.informerFactory.Core().V1().Pods().Lister()
+	var unowned []*v1.Pod
+	for _, p := range tracked {
+		pod, err := podLister.Pods(p.namespace).Get(p.name)
+		if err != nil || pod.UID != p.uid {
+			// The pod is gone; onDelete forgets it.
+			continue
+		}
+		if !o.npcCrdLister.IsPodOwned(pod) {
+			unowned = append(unowned, pod)
+		}
+	}
+	o.dropUnowned(unowned)
 }
 
 // Creating podStates snapshot is expected to minimize the time that the lock is held on the mutex.

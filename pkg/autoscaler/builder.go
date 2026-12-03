@@ -1026,6 +1026,7 @@ func (b *Builder) Build(
 			EnablePendingPodsMetric:       autoscalingOptions.PendingPodsMetricEnabled,
 			EnablePendingPodsPerCccMetric: autoscalingOptions.MetricsPerCccEnabled && autoscalingOptions.PendingPodsPerCccMetricEnabled && experimentsManager.DirectLaunchBoolFlag(experiments.ClusterPendingPodsPerCccFlag),
 			ExpendablePodsPriorityCutoff:  autoscalingOptions.ExpendablePodsPriorityCutoff,
+			PodOwnershipFiltering:         len(autoscalingOptions.AutoscalerNames) > 0,
 			AllowedSchedulers:             autoscalingOptions.AllowedSchedulers,
 			NewPodScaleUpDelay:            autoscalingOptions.NewPodScaleUpDelay,
 		},
@@ -1342,6 +1343,7 @@ func recordFeaturesEnablementMetrics(options internalopts.AutoscalingOptions) {
 			options.MaxScaleDownParallelism > optstracking.BaselineMaxScaleDownParallelism ||
 			options.MaxConcurrentNodesTainting > optstracking.BaselineMaxConcurrentNodesTainting,
 	)
+	logAndRecordFeatureMetric(internalmetrics.SalvoScaleUpFeatureName, "SalvoScaleUp", options.SalvoScaleUp)
 }
 
 func logAndRecordFeatureMetric(feature internalmetrics.FeatureName, featureNameForLog string, enabled bool) {

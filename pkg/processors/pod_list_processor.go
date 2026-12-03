@@ -544,7 +544,7 @@ func podsInSnapshot(snapshot clustersnapshot.ClusterSnapshot, pods []*apiv1.Pod)
 	inSnapshot := make(map[types.UID]bool)
 	for _, nodeInfo := range nodeInfos {
 		for _, podInfo := range nodeInfo.Pods() {
-			inSnapshot[podInfo.Pod.UID] = true
+			inSnapshot[podInfo.UID] = true
 		}
 	}
 	var placed []*apiv1.Pod

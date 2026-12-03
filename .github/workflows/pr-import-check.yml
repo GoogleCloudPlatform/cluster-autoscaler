@@ -1,0 +1,121 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Checks that a pull request can be imported for review, and sets the `pr-import-check` commit
+# status that the import requires. It runs on every push and description edit, and fails when:
+#   - the description lacks the tags every change needs: RELEASE_NOTES= and one of
+#     AUTOMATICALLY_TESTED=, MANUALLY_TESTED= or NOT_TESTED= (see pull_request_template.md),
+#     plus CLI_FLAG_DELETE_ACK= when pkg/config/options/cli/flags.go changes;
+#   - a file maintained by the project team changes; or
+#   - a new top-level entry, or a new entry directly under pkg/, is added. The project team
+#     creates those; contributors add files inside existing packages.
+# The status links to this run, which lists the problems.
+#
+# A status, not a check run: a fork can create a check run of any name with its own workflow,
+# but no statuses. pull_request_target runs this file from main, and the pull request code is
+# never checked out or run: only the event and the list of changed files are read.
+name: PR import check
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] PR code is never checked out or run.
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: pr-import-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # List the changed files.
+      statuses: write # Set the pr-import-check status.
+    steps:
+      - name: Check the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: repos/${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: python
+        run: |
+          import fnmatch, json, os, re, subprocess
+
+          env = os.environ
+          # Keep in sync with the import configuration. fnmatch's "*" also matches "/", so
+          # "hack/*" covers everything below hack/.
+          MAINTAINED = [".github/*", "hack/*", "go.mod", "go.sum", "releases.json", "LICENSE*",
+                        "OWNERS", "*/OWNERS", "pkg/cloudprovider/gce/*"]
+          # Tags every change needs, matched like the submit requirements do: at the start of a
+          # line, with a value. They become part of the change description as they are.
+          REQUIRED_TAGS = {
+              r"^RELEASE_NOTES=.+":
+                  "Add RELEASE_NOTES=<the user-facing change> to the description, or RELEASE_NOTES=NONE.",
+              r"^(AUTOMATICALLY_TESTED|MANUALLY_TESTED|NOT_TESTED)=.+":
+                  "Add AUTOMATICALLY_TESTED=, MANUALLY_TESTED= or NOT_TESTED= with a value to the description.",
+          }
+          FLAGS_FILE = "pkg/config/options/cli/flags.go"
+
+          def gh(path):
+              pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", path]))
+              return [item for page in pages for item in page]
+
+          def on_main(directory):
+              return {entry["name"] for entry in gh(f"{env['REPO']}/contents/{directory}?ref={env['BASE_REF']}")}
+
+          problems = []
+
+          # Template hints are HTML comments, so tags inside one do not count.
+          body = re.sub(r"<!--.*?-->", "", (env.get("PR_BODY") or "").replace("\r\n", "\n"), flags=re.S)
+          for pattern, problem in REQUIRED_TAGS.items():
+              if not re.search(pattern, body, re.M):
+                  problems.append(problem)
+
+          top_level, in_pkg = on_main(""), on_main("pkg")
+          files = gh(f"{env['REPO']}/pulls/{env['PR_NUMBER']}/files")
+          if any(f["filename"] == FLAGS_FILE for f in files) and not re.search(r"^CLI_FLAG_DELETE_ACK=", body, re.M):
+              problems.append(f"Changes to {FLAGS_FILE} need CLI_FLAG_DELETE_ACK=n/a, or the maintainers' ack if a flag is removed.")
+          for f in files:
+              # A rename also changes its old path.
+              for path in {f["filename"], f.get("previous_filename") or f["filename"]}:
+                  parts = path.split("/")
+                  if any(fnmatch.fnmatch(path, pattern) for pattern in MAINTAINED):
+                      problems.append(f"{path} is maintained by the project team.")
+                  elif parts[0] not in top_level:
+                      problems.append(f"{parts[0]} would be new at the top level; the project team adds those.")
+                  elif parts[0] == "pkg" and len(parts) > 1 and parts[1] not in in_pkg:
+                      problems.append(f"pkg/{parts[1]} would be new under pkg/; the project team adds those.")
+
+          problems = list(dict.fromkeys(problems))  # Once per path, not once per file.
+          for problem in problems[:20]:
+              print(f"::error::{problem}")
+          if len(problems) > 20:
+              print(f"::error::... and {len(problems) - 20} more.")
+
+          # A status description holds 140 characters, so it shows the first problem only.
+          subprocess.run(["gh", "api", "--method", "POST", "--silent", f"{env['REPO']}/statuses/{env['HEAD_SHA']}",
+                          "-f", "context=pr-import-check",
+                          "-f", f"state={'failure' if problems else 'success'}",
+                          "-f", f"description={(problems[0] if problems else 'Ready for import')[:140]}",
+                          "-f", f"target_url={env['RUN_URL']}"], check=True)
+          if problems:
+              raise SystemExit(1)

@@ -164,7 +164,9 @@ func TestScaleToZeroLateRun(t *testing.T) {
 				podStatusAggregator:       metrics_processors.NewPodStatusAggregator(),
 			}
 
-			processor.Process(context.TODO(), &ca_context.AutoscalingContext{}, []*v1.Pod{})
+			if _, err := processor.Process(context.TODO(), &ca_context.AutoscalingContext{}, []*v1.Pod{}); err != nil {
+				t.Fatalf("processor.Process() unexpected error: %v", err)
+			}
 
 			if !scaleToZero.called {
 				t.Errorf("Expected scaleToZeroProcessor to be called")

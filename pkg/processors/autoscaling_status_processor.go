@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status"
-	crd_status "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status/history"
 	edps "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/extendeddurationpods"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/processors/nodequota"
@@ -36,8 +35,8 @@ type GkeInternalAutoscalingStatusProcessor struct {
 	vizProcessor                    *viz_processors.AutoscalingStatusVisibilityProcessor
 	edpUpgradeNodeTaintingProcessor *edps.UpgradeNodeTaintingProcessor
 	edpMetrics                      *edps.Metrics
-	observabilityProcessor          *crd_status.CrdResourceReportingProcessor
-	configDriftProcessor            *crd_status.ConfigDriftReportingProcessor
+	observabilityProcessor          *status.CrdResourceReportingProcessor
+	configDriftProcessor            *status.ConfigDriftReportingProcessor
 	autoscalingHistoryProcessor     *history.AutoscalingStatusHistoryProcessor
 	capacityBuffersProcessor        *cbprocessors.CapacityBufferAutoscalingStatusProcessor
 }

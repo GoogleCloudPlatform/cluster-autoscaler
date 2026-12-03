@@ -227,7 +227,7 @@ func nodeToPodMap(infos []*framework.NodeInfo) podMap {
 		nodeName := ni.Node().Name
 		result[nodeName] = map[string]*apiv1.Pod{}
 		for _, podInfo := range ni.Pods() {
-			result[nodeName][podInfo.Pod.Name] = podInfo.Pod
+			result[nodeName][podInfo.Name] = podInfo.Pod
 		}
 	}
 	return result

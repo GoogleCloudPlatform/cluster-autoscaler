@@ -32,6 +32,7 @@ import (
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	npc_lister "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics/ccc"
 	podutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/pod"
@@ -1166,6 +1167,7 @@ func TestPodStateObserver(t *testing.T) {
 				podsClassifier := systempods.NewClassifier([]string{metav1.NamespaceSystem})
 				psObserver, err := newPodStateObserver(informerFactory, testMetrics, podsClassifier, &mockNpcCrdLister{unownedCccs: map[string]bool{"unowned-ccc": true}}, periodicCheckFrequency, fakeClock, Options{
 					ExpendablePodsPriorityCutoff: -10,
+					PodOwnershipFiltering:        true,
 					AllowedSchedulers:            tc.allowedSchedulers,
 					NewPodScaleUpDelay:           tc.newPodScaleUpDelay,
 				})
@@ -1832,6 +1834,7 @@ func TestCalculatePendingPodsPerCccLifecycle(t *testing.T) {
 				podsClassifier := systempods.NewClassifier([]string{metav1.NamespaceSystem})
 				observer, err := newPodStateObserver(informerFactory, testMetrics, podsClassifier, &mockNpcCrdLister{fallbackCcc: tc.fallbackCcc, crds: tc.crds, unownedCccs: map[string]bool{"unowned-ccc": true}}, time.Minute, fakeClock, Options{
 					ExpendablePodsPriorityCutoff: -10,
+					PodOwnershipFiltering:        true,
 				})
 				assert.NoError(t, err)
 				stopCh := make(chan struct{})
@@ -1986,4 +1989,292 @@ type mockCrd struct {
 
 func (m mockCrd) Name() string {
 	return m.name
+}
+
+// annotatedCrd is a ComputeClass CRD with ownership annotations.
+type annotatedCrd struct {
+	crd.CRD
+	name        string
+	annotations map[string]string
+}
+
+func (c annotatedCrd) Name() string                   { return c.name }
+func (c annotatedCrd) Label() string                  { return gkelabels.ComputeClassLabel }
+func (c annotatedCrd) Annotations() map[string]string { return c.annotations }
+
+func TestPodStateObserverStopsReportingPodsOwnedByAnotherInstance(t *testing.T) {
+	st := time.Date(2024, 1, 1, 1, 0, 0, 0, time.UTC)
+	solverCc := annotatedCrd{name: "solver-cc", annotations: map[string]string{options.AutoscalerNameAnnotation: options.SolverAutoscalerName}}
+	unschedulablePod := test.BuildTestPod("p1", 100, 1, markPodUnschedulableWithTime(st), withComputeClass(solverCc.name))
+	nominatedPod := test.BuildTestPod("p1", 100, 1, markPodUnschedulableWithTime(st), withComputeClass(solverCc.name), func(p *v1.Pod) { p.Status.NominatedNodeName = "some node" })
+	scheduledPod := test.BuildTestPod("p1", 100, 1, withComputeClass(solverCc.name), func(p *v1.Pod) { p.Spec.NodeName = "some node" })
+	ownedPod := test.BuildTestPod("p2", 100, 1, markPodUnschedulableWithTime(st.Add(2*time.Second)))
+	scaleUp := &status.ScaleUpStatus{PodsTriggeredScaleUp: []*v1.Pod{unschedulablePod}}
+	unhelpable := &status.ScaleUpStatus{PodsRemainUnschedulable: []status.NoScaleUpInfo{{Pod: unschedulablePod}}}
+	unhelpableBoth := &status.ScaleUpStatus{PodsRemainUnschedulable: []status.NoScaleUpInfo{{Pod: unschedulablePod}, {Pod: ownedPod}}}
+	standardNames := []string{options.UnannotatedAutoscalerName, options.StandardAutoscalerName}
+	reaction := func(d time.Duration, reactionType metrics.ReactionType) testReactionMetric {
+		return testReactionMetric{duration: d, reactionType: reactionType, allocationType: podutils.AllocationModeNone.String()}
+	}
+
+	type step struct {
+		t              time.Time
+		et             eventType
+		pod            *v1.Pod
+		scaleUp        *status.ScaleUpStatus
+		createSolverCc bool
+	}
+
+	testCases := []struct {
+		desc            string
+		autoscalerNames []string // nil in a single CA
+		steps           []step
+		wantCalls       []testReactionMetric
+		wantTrackedUIDs []types.UID
+		wantPendingPods int
+	}{
+		{
+			desc:            "owned pod is reported as usual",
+			autoscalerNames: standardNames,
+			steps: []step{
+				// Pod owned because solver CCC is missing
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(20 * time.Second), et: updatePodEvent, pod: scheduledPod},
+			},
+			wantCalls: []testReactionMetric{reaction(20*time.Second, metrics.Scheduled)},
+		},
+		{
+			desc:            "pod scheduled after solver ComputeClass is created is not reported",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(2 * time.Minute), et: updatePodEvent, pod: scheduledPod},
+			},
+		},
+		{
+			desc:            "pod deleted after solver ComputeClass is created is not reported",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(2 * time.Minute), et: deletePodEvent, pod: unschedulablePod},
+			},
+		},
+		{
+			desc:            "pod nominated after solver ComputeClass is created is not reported",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(15 * time.Second), et: updatePodEvent, pod: nominatedPod},
+			},
+		},
+		{
+			desc:            "pod scale-up reaction after solver ComputeClass is created is not reported",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(15 * time.Second), et: scaleUpEvent, scaleUp: scaleUp},
+			},
+		},
+		{
+			desc:            "pod unhelpable reaction after solver ComputeClass is created is not reported",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(15 * time.Second), et: scaleUpEvent, scaleUp: unhelpable},
+			},
+		},
+		{
+			desc:            "reported pod receiving reaction after solver ComputeClass is created is forgotten",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(10 * time.Second), et: scaleUpEvent, scaleUp: scaleUp},
+				{t: st.Add(20 * time.Second), createSolverCc: true},
+				{t: st.Add(25 * time.Second), et: scaleUpEvent, scaleUp: unhelpable},
+			},
+			wantCalls: []testReactionMetric{reaction(10*time.Second, metrics.ScaleUp)},
+		},
+		{
+			desc:            "pod is not reported as timed out after solver ComputeClass is created",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(metrics.MaxReactionTime), et: timeoutEvent},
+			},
+		},
+		{
+			desc:            "unreported pod still owned at the periodic check is kept",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(30 * time.Second), et: timeoutEvent},
+			},
+			wantTrackedUIDs: []types.UID{unschedulablePod.UID},
+			wantPendingPods: 1,
+		},
+		{
+			desc:            "reported pod still owned at the periodic check counts as pending",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(10 * time.Second), et: scaleUpEvent, scaleUp: scaleUp},
+				{t: st.Add(40 * time.Second), et: timeoutEvent},
+			},
+			wantCalls:       []testReactionMetric{reaction(10*time.Second, metrics.ScaleUp)},
+			wantTrackedUIDs: []types.UID{unschedulablePod.UID},
+			wantPendingPods: 1,
+		},
+		{
+			desc:            "reported pod stops counting as pending after solver ComputeClass is created",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(10 * time.Second), et: scaleUpEvent, scaleUp: scaleUp},
+				{t: st.Add(20 * time.Second), createSolverCc: true},
+				{t: st.Add(40 * time.Second), et: timeoutEvent},
+			},
+			wantCalls: []testReactionMetric{reaction(10*time.Second, metrics.ScaleUp)},
+		},
+		{
+			desc:            "reported pod is not reported again when scheduled after solver ComputeClass is created",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(10 * time.Second), et: scaleUpEvent, scaleUp: scaleUp},
+				{t: st.Add(20 * time.Second), createSolverCc: true},
+				{t: st.Add(40 * time.Second), et: timeoutEvent},
+				{t: st.Add(2 * time.Minute), et: updatePodEvent, pod: scheduledPod},
+			},
+			wantCalls: []testReactionMetric{reaction(10*time.Second, metrics.ScaleUp)},
+		},
+		{
+			desc:            "ObserveReaction drops unowned pod while reporting and keeping owned pod",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(2 * time.Second), et: newPodEvent, pod: ownedPod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(15 * time.Second), et: scaleUpEvent, scaleUp: unhelpableBoth},
+			},
+			wantCalls:       []testReactionMetric{reaction(13*time.Second, metrics.Unhelpable)},
+			wantTrackedUIDs: []types.UID{ownedPod.UID},
+			wantPendingPods: 1,
+		},
+		{
+			desc:            "periodic check drops unreported unowned pod while keeping owned pod",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(2 * time.Second), et: newPodEvent, pod: ownedPod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(30 * time.Second), et: timeoutEvent},
+			},
+			wantTrackedUIDs: []types.UID{ownedPod.UID},
+			wantPendingPods: 1,
+		},
+		{
+			desc:            "periodic check drops reported unowned pod while keeping owned pod",
+			autoscalerNames: standardNames,
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(2 * time.Second), et: newPodEvent, pod: ownedPod},
+				{t: st.Add(10 * time.Second), et: scaleUpEvent, scaleUp: unhelpableBoth},
+				{t: st.Add(20 * time.Second), createSolverCc: true},
+				{t: st.Add(40 * time.Second), et: timeoutEvent},
+			},
+			wantCalls: []testReactionMetric{
+				reaction(10*time.Second, metrics.Unhelpable),
+				reaction(8*time.Second, metrics.Unhelpable),
+			},
+			wantTrackedUIDs: []types.UID{ownedPod.UID},
+			wantPendingPods: 1,
+		},
+		{
+			desc: "single CA reports the pod even after solver ComputeClass is created",
+			steps: []step{
+				{t: st, et: newPodEvent, pod: unschedulablePod},
+				{t: st.Add(5 * time.Second), createSolverCc: true},
+				{t: st.Add(30 * time.Second), et: timeoutEvent},
+				{t: st.Add(2 * time.Minute), et: updatePodEvent, pod: scheduledPod},
+			},
+			wantCalls: []testReactionMetric{reaction(2*time.Minute, metrics.Scheduled)},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := fake.NewSimpleClientset()
+				informerFactory := informers.NewSharedInformerFactory(client, 0)
+				fakeClock := clock.NewFakeClock(st)
+				testMetrics := &testReactionTimeMetrics{}
+				// Start with no ComputeClasses, so standard owns the pod until
+				// createSolverCc adds solverCc (e.g. Helm applying CRs after pods).
+				base := npc_lister.NewMockCrdListerWithLabel(nil, gkelabels.ComputeClassLabel)
+				ccLister := npc_lister.NewFilteredCccLister(base, tc.autoscalerNames)
+				podsClassifier := systempods.NewClassifier([]string{metav1.NamespaceSystem})
+				observer, err := newPodStateObserver(informerFactory, testMetrics, podsClassifier, ccLister, time.Minute, fakeClock, Options{
+					ExpendablePodsPriorityCutoff: -10,
+					PodOwnershipFiltering:        len(tc.autoscalerNames) > 0,
+				})
+				assert.NoError(t, err)
+
+				stopCh := make(chan struct{})
+				defer close(stopCh)
+				informerFactory.Start(stopCh)
+				informerFactory.WaitForCacheSync(stopCh)
+
+				for _, s := range tc.steps {
+					fakeClock.SetTime(s.t)
+					switch {
+					case s.createSolverCc:
+						base.SetCrds([]crd.CRD{solverCc})
+					case s.et == newPodEvent:
+						pod := s.pod.DeepCopy()
+						pod.CreationTimestamp.Time = fakeClock.Now()
+						_, err = client.CoreV1().Pods(pod.Namespace).Create(t.Context(), pod, metav1.CreateOptions{})
+						assert.NoError(t, err)
+						synctest.Wait()
+					case s.et == updatePodEvent:
+						_, err = client.CoreV1().Pods(s.pod.Namespace).Update(t.Context(), s.pod.DeepCopy(), metav1.UpdateOptions{})
+						assert.NoError(t, err)
+						synctest.Wait()
+					case s.et == deletePodEvent:
+						err = client.CoreV1().Pods(s.pod.Namespace).Delete(t.Context(), s.pod.Name, metav1.DeleteOptions{})
+						assert.NoError(t, err)
+						synctest.Wait()
+					case s.et == scaleUpEvent:
+						observer.Process(t.Context(), &ca_context.AutoscalingContext{}, s.scaleUp)
+					case s.et == timeoutEvent:
+						observer.reportTimeoutPods()
+					default:
+						t.Fatalf("Unsupported event type %v", s.et)
+					}
+				}
+
+				assert.ElementsMatch(t, tc.wantCalls, testMetrics.calls)
+				observer.mux.Lock()
+				var trackedUIDs []types.UID
+				for uid := range observer.unreportedPodStates {
+					trackedUIDs = append(trackedUIDs, uid)
+				}
+				for uid := range observer.reportedPodStates {
+					trackedUIDs = append(trackedUIDs, uid)
+				}
+				observer.mux.Unlock()
+				assert.ElementsMatch(t, tc.wantTrackedUIDs, trackedUIDs)
+				pending := 0
+				for _, m := range observer.calculatePendingPods() {
+					pending += m.Count
+				}
+				assert.Equal(t, tc.wantPendingPods, pending)
+			})
+		})
+	}
 }

@@ -169,7 +169,7 @@ func (p *DraCrpInternalOverride) getTpuResources(node *apiv1.Node, machineType s
 
 	tpuType, exists := node.Labels[gkelabels.TPULabel]
 	if !exists {
-		return nil, fmt.Errorf("Node %s has no TPU type label %s, while requesting TPU resources via DRA", node.Name, gkelabels.TPULabel)
+		return nil, fmt.Errorf("node %s has no TPU type label %s, while requesting TPU resources via DRA", node.Name, gkelabels.TPULabel)
 	}
 
 	return []customresources.CustomResourceTarget{
@@ -186,13 +186,13 @@ func getGpuResources(node *apiv1.Node, accelerators []*gke_api_beta.AcceleratorC
 	}
 
 	if len(accelerators) > 1 {
-		return nil, fmt.Errorf("Node %s has multiple accelerator types, unable to process DRA resources", node.Name)
+		return nil, fmt.Errorf("node %s has multiple accelerator types, unable to process DRA resources", node.Name)
 	}
 
 	acceleratorCount := accelerators[0].AcceleratorCount
 	acceleratorType, found := node.Labels[gkelabels.GPULabel]
 	if !found {
-		return nil, fmt.Errorf("Node %s has no GPU type label %s, while requesting GPU resources via DRA", node.Name, gkelabels.GPULabel)
+		return nil, fmt.Errorf("node %s has no GPU type label %s, while requesting GPU resources via DRA", node.Name, gkelabels.GPULabel)
 	}
 
 	return []customresources.CustomResourceTarget{
