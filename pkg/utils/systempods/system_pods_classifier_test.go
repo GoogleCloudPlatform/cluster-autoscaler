@@ -47,3 +47,64 @@ func TestSystemPodsClassifier(t *testing.T) {
 		})
 	}
 }
+
+func TestIsUserWorkload(t *testing.T) {
+	singleTenant := NewClassifier([]string{"kube-system"})
+	multitenant := NewMultitenantClassifier([]string{"kube-system"})
+	tests := []struct {
+		name       string
+		classifier Classifier
+		pod        *v1.Pod
+		want       bool
+	}{
+		{
+			name:       "user_pod",
+			classifier: singleTenant,
+			pod:        test.BuildTestPod("p1", 200, 2, test.WithNamespace("default")),
+			want:       true,
+		},
+		{
+			name:       "system_pod",
+			classifier: singleTenant,
+			pod:        test.BuildTestPod("p2", 200, 2, test.WithNamespace("kube-system")),
+			want:       false,
+		},
+		{
+			name:       "user_daemonset_pod",
+			classifier: singleTenant,
+			pod:        test.BuildTestPod("p3", 200, 2, test.WithNamespace("default"), test.WithDSController()),
+			want:       false,
+		},
+		{
+			name:       "system_daemonset_pod",
+			classifier: singleTenant,
+			pod:        test.BuildTestPod("p4", 200, 2, test.WithNamespace("kube-system"), test.WithDSController()),
+			want:       false,
+		},
+		{
+			name:       "tenant_user_pod",
+			classifier: multitenant,
+			pod:        test.BuildTestPod("p5", 200, 2, test.WithNamespace("t1234-abc-workloads")),
+			want:       true,
+		},
+		{
+			name:       "tenant_system_pod",
+			classifier: multitenant,
+			pod:        test.BuildTestPod("p6", 200, 2, test.WithNamespace("t1234-abc-system")),
+			want:       false,
+		},
+		{
+			name:       "tenant_user_daemonset_pod",
+			classifier: multitenant,
+			pod:        test.BuildTestPod("p7", 200, 2, test.WithNamespace("t1234-abc-workloads"), test.WithDSController()),
+			want:       false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsUserWorkload(tc.pod, tc.classifier); got != tc.want {
+				t.Errorf("IsUserWorkload(%s/%s) = %v, want %v", tc.pod.Namespace, tc.pod.Name, got, tc.want)
+			}
+		})
+	}
+}

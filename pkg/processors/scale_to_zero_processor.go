@@ -161,7 +161,7 @@ func (p *ScaleToZeroPodListProcessor) lookaheadPodsPresent(nodeInfos []*framewor
 func (p *ScaleToZeroPodListProcessor) blockingPodsPresent(nodeInfos []*framework.NodeInfo, unschedulable, otherPending []*apiv1.Pod) bool {
 	for _, pods := range [][]*apiv1.Pod{unschedulable, otherPending} {
 		for _, pod := range pods {
-			if p.podBlocksScaleToZero(pod) {
+			if systempods.IsUserWorkload(pod, p.systemPodsClassifier) {
 				return true
 			}
 		}
@@ -171,17 +171,12 @@ func (p *ScaleToZeroPodListProcessor) blockingPodsPresent(nodeInfos []*framework
 			continue
 		}
 		for _, podInfo := range ni.Pods() {
-			if p.podBlocksScaleToZero(podInfo.Pod) {
+			if systempods.IsUserWorkload(podInfo.Pod, p.systemPodsClassifier) {
 				return true
 			}
 		}
 	}
 	return false
-}
-
-func (p *ScaleToZeroPodListProcessor) podBlocksScaleToZero(pod *apiv1.Pod) bool {
-	// DS and system pods do not block.
-	return !pod_util.IsDaemonSetPod(pod) && !p.systemPodsClassifier.IsSystemPod(pod)
 }
 
 // This function only returns error in case of snapshot commit/revert errors.

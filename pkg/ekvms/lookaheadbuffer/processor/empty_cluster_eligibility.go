@@ -97,7 +97,7 @@ func (c *EmptyClusterEligibilityChecker) hasOnlyEmptyEKNodes(nodeInfos []*framew
 		}
 		// Pending user pods don't count: they haven't created nodes yet.
 		for _, podInfo := range ni.Pods() {
-			if isUserPod(podInfo.Pod, c.systemPodsClassifier) {
+			if systempods.IsUserWorkload(podInfo.Pod, c.systemPodsClassifier) {
 				return false
 			}
 		}
