@@ -40,6 +40,15 @@
           "gerrit_commit": "c6baa6bac57c84a5d6d990376260ec59c6fa86d8",
           "github_commit": "ee5b06adfc0a5b052267e44ca11684137cc9893d",
           "release_notes": []
+        },
+        "cluster-autoscaler-v37.261.0": {
+          "date": "2026-12-02T10:06:21Z",
+          "gerrit_commit": "f7ec2165f49634ef1751eb4269417e6a994ff700",
+          "github_commit": "3320edfebc610abc1ccb955b1bcd64207d0e4f98",
+          "release_notes": [
+            "Fixes multi-zone node pools with total size limits repeatedly querying deleted or blocked zonal MIGs.",
+            "Fixes multi-zone node pools with total size limits issuing extra FetchMig requests for a zonal MIG after it becomes blocked mid-loop."
+          ]
         }
       }
     }
