@@ -17,6 +17,7 @@ package gke
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -36,6 +37,8 @@ type NodeGroupFromNode func(ctx context.Context, node *apiv1.Node) (cloudprovide
 // SurgeUpgradeResourceTracker tracks the resources consumed by surge nodes during
 // an upgrade
 type SurgeUpgradeResourceTracker struct {
+	// mu guards allNodesSnapshotByName, surgeNodes and calls to fetcher.
+	mu                     sync.RWMutex
 	processor              customresources.CustomResourcesProcessor
 	allNodeLister          kube_utils.NodeLister
 	fetcher                kube.UpdateInfoFetcher
@@ -55,6 +58,8 @@ func NewSurgeUpgradeResourceTracker(processor customresources.CustomResourcesPro
 
 // SurgeNodesInMIG gets the number of surge nodes in the node group
 func (s *SurgeUpgradeResourceTracker) SurgeNodesInMIG(mig *GkeMig) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	migUpdateInfos, err := s.fetcher.GetUpdateInfosForMig(mig.Id())
 	if err != nil {
 		return 0, fmt.Errorf("error computing upgrade nodes: %v", err)
@@ -69,6 +74,7 @@ func (s *SurgeUpgradeResourceTracker) SurgeNodesInMIG(mig *GkeMig) (int, error) 
 
 // GetSurgeResources gets resources consumed by surge nodes.
 func (s *SurgeUpgradeResourceTracker) GetSurgeResources(n NodeGroupFromNode) (map[string]int64, error) {
+	s.mu.RLock()
 	surgeNodeNames := s.surgeNodes
 	var surgeNodes []*apiv1.Node
 	for _, name := range surgeNodeNames.UnsortedList() {
@@ -76,6 +82,7 @@ func (s *SurgeUpgradeResourceTracker) GetSurgeResources(n NodeGroupFromNode) (ma
 			surgeNodes = append(surgeNodes, node)
 		}
 	}
+	s.mu.RUnlock()
 
 	cores, mem := calculateCoresAndMemForNodes(surgeNodes)
 	customResources, err := calculateCustomResourcesForNodes(s.processor, surgeNodes, n)
@@ -97,6 +104,8 @@ func (s *SurgeUpgradeResourceTracker) GetSurgeResources(n NodeGroupFromNode) (ma
 
 // Refresh snapshots nodes and updateInfo when its called
 func (s *SurgeUpgradeResourceTracker) Refresh() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	allNodes, err := s.allNodeLister.List()
 	if err != nil {
 		return fmt.Errorf("refreshing all nodes failed; %v", err)
@@ -125,6 +134,8 @@ func (s *SurgeUpgradeResourceTracker) Refresh() error {
 }
 
 func (s *SurgeUpgradeResourceTracker) ExcludeFromTracking(node *apiv1.Node) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.surgeNodes.Has(node.Name)
 }
 
