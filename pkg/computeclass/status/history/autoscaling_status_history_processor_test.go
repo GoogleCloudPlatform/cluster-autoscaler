@@ -281,6 +281,79 @@ func TestAutoscalingStatusHistoryProcessor(t *testing.T) {
 			expectedMsgCount:       2, // Two separate CRDs
 			expectNodeGroupRemoved: map[string]bool{"nodepool-crd1": true, "nodepool-crd2": true},
 		},
+		{
+			name: "node pool name containing async is finished",
+			unfinishedScaleUps: map[string][]ScaleUpDelta{
+				"projects/p/zones/z/instanceGroups/gke-c-customer-async-pool-abcd1234-grp": {
+					{
+						crdId:       npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"},
+						ruleIndex:   "0",
+						addedNodes:  2,
+						initialSize: 0,
+						targetSize:  2,
+					},
+				},
+			},
+			nodeGroupsRegistered: map[string]bool{"projects/p/zones/z/instanceGroups/gke-c-customer-async-pool-abcd1234-grp": true},
+			nodeGroupsAtTarget:   map[string]bool{"projects/p/zones/z/instanceGroups/gke-c-customer-async-pool-abcd1234-grp": true},
+			wantUpdates: map[npc_status.CRDId]map[string]crd.ScalingEventsHistory{
+				{CRDName: "default-crd-test", CRDLabel: "test-crd-label"}: {
+					"0": {
+						ProvisionedNodesCount: 2,
+						MeasuredAt:            metav1.NewTime(now),
+						MeasuredSince:         metav1.NewTime(now),
+					},
+				},
+			},
+			expectedMsgCount:       1,
+			expectNodeGroupRemoved: map[string]bool{"projects/p/zones/z/instanceGroups/gke-c-customer-async-pool-abcd1234-grp": true},
+		},
+		{
+			name: "cluster name containing async is finished",
+			unfinishedScaleUps: map[string][]ScaleUpDelta{
+				"projects/p/zones/z/instanceGroups/gke-my-async-cluster-pool-abcd1234-grp": {
+					{
+						crdId:       npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"},
+						ruleIndex:   "0",
+						addedNodes:  3,
+						initialSize: 0,
+						targetSize:  3,
+					},
+				},
+			},
+			nodeGroupsRegistered: map[string]bool{"projects/p/zones/z/instanceGroups/gke-my-async-cluster-pool-abcd1234-grp": true},
+			nodeGroupsAtTarget:   map[string]bool{"projects/p/zones/z/instanceGroups/gke-my-async-cluster-pool-abcd1234-grp": true},
+			wantUpdates: map[npc_status.CRDId]map[string]crd.ScalingEventsHistory{
+				{CRDName: "default-crd-test", CRDLabel: "test-crd-label"}: {
+					"0": {
+						ProvisionedNodesCount: 3,
+						MeasuredAt:            metav1.NewTime(now),
+						MeasuredSince:         metav1.NewTime(now),
+					},
+				},
+			},
+			expectedMsgCount:       1,
+			expectNodeGroupRemoved: map[string]bool{"projects/p/zones/z/instanceGroups/gke-my-async-cluster-pool-abcd1234-grp": true},
+		},
+		{
+			name: "async placeholder node group is skipped",
+			unfinishedScaleUps: map[string][]ScaleUpDelta{
+				"projects/p/zones/z/instanceGroups/gke-c-pool-abcd1234-grp-async-0": {
+					{
+						crdId:       npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"},
+						ruleIndex:   "0",
+						addedNodes:  2,
+						initialSize: 0,
+						targetSize:  2,
+					},
+				},
+			},
+			nodeGroupsRegistered:   map[string]bool{"projects/p/zones/z/instanceGroups/gke-c-pool-abcd1234-grp-async-0": true},
+			nodeGroupsAtTarget:     map[string]bool{"projects/p/zones/z/instanceGroups/gke-c-pool-abcd1234-grp-async-0": true},
+			wantUpdates:            nil,
+			expectedMsgCount:       0,
+			expectNodeGroupRemoved: map[string]bool{"projects/p/zones/z/instanceGroups/gke-c-pool-abcd1234-grp-async-0": false},
+		},
 	}
 
 	for _, tc := range testCases {
