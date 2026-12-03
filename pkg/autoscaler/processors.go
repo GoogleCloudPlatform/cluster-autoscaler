@@ -716,7 +716,7 @@ func (b *Builder) setUpProcessors(
 			OptionsTracker:          optionsTracker,
 		})
 
-		preemptionReconciler := preemption.NewReconciler(kubeClient, informerFactory, provider, optionsTracker)
+		preemptionReconciler := preemption.NewReconciler(kubeClient, informerFactory, provider, optionsTracker, resizableVmManager)
 
 		go resizableVmBackoffManager.Run(context)
 		go resizableVmManager.Run(context)

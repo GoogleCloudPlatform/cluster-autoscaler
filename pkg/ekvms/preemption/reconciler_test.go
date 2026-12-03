@@ -57,10 +57,11 @@ func (f fakeResizingProvider) MachineConfigProvider() *machinetypes.MachineConfi
 }
 
 type testEnv struct {
-	r       *Reconciler
-	client  *fake.Clientset
-	clk     *clock.FakeClock
-	indexer cache.Indexer
+	r               *Reconciler
+	client          *fake.Clientset
+	informerFactory informers.SharedInformerFactory
+	clk             *clock.FakeClock
+	indexer         cache.Indexer
 }
 
 func newTestEnv(t *testing.T, enabled bool, resizingEnabledByFamily map[string]bool, nodes ...*apiv1.Node) *testEnv {
@@ -85,9 +86,9 @@ func newTestEnv(t *testing.T, enabled bool, resizingEnabledByFamily map[string]b
 	})
 	r := NewReconciler(client, informerFactory,
 		fakeResizingProvider{enabledByFamily: resizingEnabledByFamily, mcp: machinetypes.NewMachineConfigProvider(nil)},
-		optsTracker)
+		optsTracker, nil)
 	r.clk = testClock
-	return &testEnv{r: r, client: client, clk: testClock, indexer: indexer}
+	return &testEnv{r: r, client: client, informerFactory: informerFactory, clk: testClock, indexer: indexer}
 }
 
 // syncInformer copies the API server's current node state into the informer
