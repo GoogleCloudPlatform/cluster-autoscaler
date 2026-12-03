@@ -28,6 +28,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -82,6 +83,7 @@ type Reconciler struct {
 	nodeInformerSynced cache.InformerSynced
 	provider           resizingProvider
 	optionsTracker     *tracking.OptionsTracker
+	dynamic            *dynamicEvaluator
 	clk                clock.PassiveClock
 
 	// unsupportedUntil pauses reconciliation after the API server rejects or
@@ -92,22 +94,34 @@ type Reconciler struct {
 
 // NewReconciler creates a Reconciler that manages CA's
 // disableResizePreemption owner entry on nodes.
-func NewReconciler(kubeClient kubernetes.Interface, informerFactory informers.SharedInformerFactory, provider resizingProvider, optionsTracker *tracking.OptionsTracker) *Reconciler {
+func NewReconciler(
+	kubeClient kubernetes.Interface,
+	informerFactory informers.SharedInformerFactory,
+	provider resizingProvider,
+	optionsTracker *tracking.OptionsTracker,
+	resizableNodes resizableNodesProvider,
+) *Reconciler {
 	nodeInformer := informerFactory.Core().V1().Nodes()
+	nodeLister := nodeInformer.Lister()
 	return &Reconciler{
 		kubeClient:         kubeClient,
-		nodeLister:         nodeInformer.Lister(),
+		nodeLister:         nodeLister,
 		nodeInformerSynced: nodeInformer.Informer().HasSynced,
 		provider:           provider,
 		optionsTracker:     optionsTracker,
+		dynamic:            newDynamicEvaluator(nodeLister, informerFactory, provider, resizableNodes),
 		clk:                clock.RealClock{},
 	}
 }
 
-// Run waits for node informer sync and runs reconciliation every
-// reconcileInterval until ctx is canceled.
+// Run waits for informer sync and runs reconciliation every reconcileInterval
+// until ctx is canceled.
 func (r *Reconciler) Run(ctx context.Context) {
-	if !cache.WaitForCacheSync(ctx.Done(), r.nodeInformerSynced) {
+	synced := []cache.InformerSynced{r.nodeInformerSynced}
+	if r.dynamic != nil {
+		synced = append(synced, r.dynamic.podInformerSynced)
+	}
+	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 		return
 	}
 	wait.UntilWithContext(ctx, r.reconcileOnce, reconcileInterval)
@@ -119,16 +133,19 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) {
 		return
 	}
 
-	nodes, err := r.nodesToUpdate()
+	nodes, preemptible, err := r.nodesToUpdate()
 	if err != nil {
-		klog.Warningf("Failed to list nodes for disableResizePreemption reconciliation: %v", err)
+		klog.Warningf("Failed to compute disableResizePreemption updates: %v", err)
 		return
 	}
 
-	r.applyUpdates(ctx, nodes)
+	r.applyUpdates(ctx, nodes, preemptible)
 }
 
-func (r *Reconciler) applyUpdates(ctx context.Context, nodesToUpdate []*apiv1.Node) {
+func (r *Reconciler) applyUpdates(ctx context.Context, nodesToUpdate []*apiv1.Node, preemptible sets.Set[string]) {
+	if len(nodesToUpdate) > maxPatchesPerPass {
+		klog.V(2).Infof("Truncating disableResizePreemption updates to %d of %d nodes", maxPatchesPerPass, len(nodesToUpdate))
+	}
 	limit := min(len(nodesToUpdate), maxPatchesPerPass)
 	for _, node := range nodesToUpdate[:limit] {
 		if ctx.Err() != nil {
@@ -145,24 +162,50 @@ func (r *Reconciler) applyUpdates(ctx context.Context, nodesToUpdate []*apiv1.No
 			klog.Errorf("Failed to patch disableResizePreemption on node %q (addEntry=%v): %v", node.Name, addEntry, err)
 			continue
 		}
+		if preemptible.Has(node.Name) {
+			klog.V(2).Infof("Enabled IPPR preemption on node %q by removing disableResizePreemption", node.Name)
+			continue
+		}
 		klog.V(4).Infof("Patched disableResizePreemption on node %q (addEntry=%v)", node.Name, addEntry)
 	}
 }
 
-func (r *Reconciler) nodesToUpdate() ([]*apiv1.Node, error) {
+func (r *Reconciler) nodesToUpdate() ([]*apiv1.Node, sets.Set[string], error) {
 	nodes, err := r.nodeLister.List(labels.Everything())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	enabled := r.optionsTracker != nil && r.optionsTracker.Options().ResizableVmUpsizeBeforeIpprPreemptionEnabled
-	var updates []*apiv1.Node
-	for _, node := range nodes {
-		if r.needsPolicyUpdate(node, enabled) {
-			updates = append(updates, node)
+	var preemptible sets.Set[string]
+	if enabled && r.dynamic != nil && r.anyResizable(nodes) {
+		preemptible, err = r.dynamic.preemptibleNodes(r.clk.Now())
+		if err != nil {
+			return nil, nil, err
 		}
 	}
-	return updates, nil
+	// Apply preemption removals ahead of additions so deferred resizes are not
+	// starved by maxPatchesPerPass on large clusters.
+	var removals, additions []*apiv1.Node
+	for _, node := range nodes {
+		isPreemptible := preemptible.Has(node.Name)
+		// CA drops its owner entry from nodes that need IPPR preemption.
+		if r.needsPolicyUpdate(node, enabled && !isPreemptible) {
+			if isPreemptible {
+				removals = append(removals, node)
+			} else {
+				additions = append(additions, node)
+			}
+		}
+	}
+	return append(removals, additions...), preemptible, nil
+}
+
+func (r *Reconciler) anyResizable(nodes []*apiv1.Node) bool {
+	return slices.ContainsFunc(nodes, func(node *apiv1.Node) bool {
+		family, err := ekvmsutils.GetMachineFamilyName(node)
+		return err == nil && isFamilyResizable(r.provider, family)
+	})
 }
 
 func (r *Reconciler) needsPolicyUpdate(node *apiv1.Node, enabled bool) bool {
@@ -177,7 +220,7 @@ func (r *Reconciler) needsPolicyUpdate(node *apiv1.Node, enabled bool) bool {
 		if err != nil {
 			return false
 		}
-		wantEntry = r.isFamilyResizable(family)
+		wantEntry = isFamilyResizable(r.provider, family)
 	}
 	return wantEntry != hasCAOwnerEntry(node)
 }
@@ -208,16 +251,16 @@ func (r *Reconciler) patchPolicy(ctx context.Context, node *apiv1.Node, addEntry
 	return nil
 }
 
-func (r *Reconciler) isFamilyResizable(family string) bool {
-	if r.provider == nil {
+func isFamilyResizable(provider resizingProvider, family string) bool {
+	if provider == nil {
 		return false
 	}
-	mcp := r.provider.MachineConfigProvider()
+	mcp := provider.MachineConfigProvider()
 	if mcp == nil {
 		return false
 	}
 	mf, err := mcp.ToMachineFamily(family)
-	return err == nil && mf.IsResizable() && r.provider.ResizingEnabled(family)
+	return err == nil && mf.IsResizable() && provider.ResizingEnabled(family)
 }
 
 func hasCAOwnerEntry(node *apiv1.Node) bool {

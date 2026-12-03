@@ -17,6 +17,7 @@ package ekvms
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -582,6 +583,82 @@ func TestEkvmsDisableResizePreemptionGateCooldown(t *testing.T) {
 		synctest.Wait()
 
 		assert.Equal(t, int32(2), policyPatchAttempts.Load())
+		assert.Equal(t, []string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
+	})
+}
+
+func TestEkvmsDynamicResizePreemption(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer integration_synctest.TearDown(cancel)
+
+		infra := integration.SetupInfrastructure(ctx, t)
+		eval := newResizePreemptionEvaluator()
+
+		// Start the ek-standard-8 VM at 2 vCPU / 8 GiB with UAS max size capped
+		// at 6.025 vCPU / 24 GiB (below physical 8 vCPU / 32 GiB). Since the EK VM
+		// step size is 50m, RoundDownVmSize rounds ReachableMaxSize down to 6 vCPU.
+		initialVmSize := ekvmsize.VmSize{MilliCpus: 2000, KBytes: 8 * ekvmsize.GiBToKiB}
+		maxVmSize := ekvmsize.VmSize{MilliCpus: 6025, KBytes: 24 * ekvmsize.GiBToKiB}
+		infra.Fakes.ResizableVmClient.SetDefaultSize(initialVmSize)
+		infra.Fakes.NodeSizeRecommender.SetDefaultMaxSize(maxVmSize)
+
+		cfg := newResizePreemptionTestConfig(eval)
+		autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
+		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
+		integration_synctest.WaitUntil(t, 45*time.Second, time.Second, func() bool {
+			return slices.Equal([]string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
+		})
+
+		// pod-a has a deferred resize (4.5 vCPU) that fits within the 6 vCPU cap
+		// on its own, while pod-a + pod-b (6.5 vCPU) exceeds the cap.
+		podA := kube_test.BuildTestPod("pod-a", 4500, 8*1024*1024*1024)
+		podA.Namespace = "default"
+		podA.Spec.NodeName = ekNodeName
+		podA.Status.Phase = apiv1.PodRunning
+		podA.Status.Conditions = []apiv1.PodCondition{{
+			Type:   apiv1.PodResizePending,
+			Status: apiv1.ConditionTrue,
+			Reason: apiv1.PodReasonDeferred,
+		}}
+		podB := kube_test.BuildTestPod("pod-b", 2000, 4*1024*1024*1024)
+		podB.Namespace = "default"
+		podB.Spec.NodeName = ekNodeName
+		podB.Status.Phase = apiv1.PodRunning
+		infra.Fakes.K8s.AddPod(podA)
+		infra.Fakes.K8s.AddPod(podB)
+
+		// Advance 2s past the initial reconcile tick before triggering the upsize so
+		// the next 30s tick falls within the 30s post-resize grace period.
+		// CA clamps the deferred-resize upsize to the rounded-down 6 vCPU cap and
+		// keeps disableResizePreemption during the grace period.
+		integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 2*time.Second)
+		time.Sleep(150 * time.Millisecond)
+		synctest.Wait()
+
+		calls := infra.Fakes.ResizableVmClient.ResizeCalls()
+		require.Len(t, calls, 1, "expected CA to upsize node once to its rounded-down max size")
+		assert.Equal(t, int64(6000), calls[0].DesiredCPUMillicores)
+		assert.Equal(t, []string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
+
+		// Advance across the next 30s reconcile tick while still inside the 30s
+		// post-resize grace period and run another autoscaler pass; CA must keep
+		// disableResizePreemption and avoid sending a duplicate resize.
+		integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 28*time.Second)
+		assert.Len(t, infra.Fakes.ResizableVmClient.ResizeCalls(), 1)
+		assert.Equal(t, []string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
+
+		// Advance across another 30s reconcile tick past the grace period so CA
+		// removes its owner entry.
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		assert.Nil(t, preemptionOwners(ctx, t, infra, ekNodeName))
+
+		// Simulate preemption freeing pod-b; remaining pod-a fits within max size,
+		// so CA restores its owner entry on the next pass.
+		require.NoError(t, infra.Fakes.KubeClient.CoreV1().Pods("default").Delete(ctx, podB.Name, metav1.DeleteOptions{}))
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
 		assert.Equal(t, []string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
 	})
 }
