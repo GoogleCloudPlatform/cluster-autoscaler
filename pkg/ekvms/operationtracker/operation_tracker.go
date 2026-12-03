@@ -720,6 +720,10 @@ func (o *operationTracker) reconcileNodeState(op reconcileNodeStateOperation, no
 		klog.Errorf("Failed to update VM state in cache for node %q: %v", node.Name, err)
 	}
 	if resizableVmState.Status == ekvmtypes.ResizeStatusAtIntent {
+		if resizableVmState.Size != targetSize {
+			klog.Infof("Resizable node %q is at intent with size %v (target %v), updating desired size", node.Name, resizableVmState.Size, targetSize)
+			o.nodeStateManager.setNodeSize(node, o.sizeCalculator.ToAllocatable(node, resizableVmState.Size))
+		}
 		return reconcileNodeStateSuccess
 	}
 	if resizableVmState.Status == ekvmtypes.ResizeStatusInProgress {
