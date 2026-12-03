@@ -652,3 +652,71 @@ func TestAutoscalingStatusHistoryProcessor_SkipsNodeGroupsNotTrackedYet(t *testi
 		})
 	}
 }
+
+func TestAutoscalingStatusHistoryProcessor_KeepsConditionUntilRuleScaleUpsFinish(t *testing.T) {
+	crdId := npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"}
+	inProgress := metav1.Condition{Type: ConditionTypeNodeProvisioningInProgress, Status: metav1.ConditionTrue, Reason: ConditionReasonPodPending}
+	delta := func(targetSize int) ScaleUpDelta {
+		return ScaleUpDelta{crdId: crdId, ruleIndex: "0", addedNodes: targetSize, initialSize: 0, targetSize: targetSize}
+	}
+	nodeGroups := []cloudprovider.NodeGroup{
+		&mockNodeGroupForTargetSize{id: "zone-a", targetSize: 2},
+		&mockNodeGroupForTargetSize{id: "zone-b", targetSize: 1},
+	}
+	autoscalingCtx := &ca_context.AutoscalingContext{CloudProvider: &mockCloudProviderForTargetSize{nodeGroups: nodeGroups}}
+
+	// applyUpdate applies the single queued update to a status with the in-progress
+	// condition and returns the resulting history and conditions.
+	applyUpdate := func(tb testing.TB, updatesCh <-chan npc_status.UpdateMessage) (crd.ScalingEventsHistory, []metav1.Condition) {
+		tb.Helper()
+		require.Len(tb, updatesCh, 1)
+		msg := <-updatesCh
+		var history crd.ScalingEventsHistory
+		conditions := []metav1.Condition{inProgress}
+		mockStatus := new(crd.MockCRDStatus)
+		mockStatus.On("GetRuleScalingHistory", "0").Return((*crd.ScalingEventsHistory)(nil))
+		mockStatus.On("UpdateRuleScalingHistory", "0", mock.Anything).Run(func(args mock.Arguments) {
+			history = args.Get(1).(crd.ScalingEventsHistory)
+		}).Return(nil)
+		mockStatus.On("GetRuleConditions", "0").Return(conditions).Maybe()
+		mockStatus.On("UpdateRuleConditions", "0", mock.Anything).Run(func(args mock.Arguments) {
+			conditions = args.Get(1).([]metav1.Condition)
+		}).Return(nil).Maybe()
+		msg.Mutate(mockStatus)
+		return history, conditions
+	}
+
+	t.Run("one of two zones finished", func(t *testing.T) {
+		sharedData := NewScaleUpData()
+		sharedData.registerScaleUp("zone-a", delta(2))
+		sharedData.registerScaleUp("zone-b", delta(1))
+		updatesCh := make(chan npc_status.UpdateMessage, 10)
+		processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
+		csr := &MockClusterStateRegistry{nodeGroupsAtTarget: map[string]bool{"zone-a": true}}
+
+		require.NoError(t, processor.process(t.Context(), autoscalingCtx, csr, time.Now()))
+		history, conditions := applyUpdate(t, updatesCh)
+		assert.Equal(t, 2, history.ProvisionedNodesCount)
+		assert.Equal(t, []metav1.Condition{inProgress}, conditions)
+
+		// The other zone finishes as well.
+		csr.nodeGroupsAtTarget["zone-b"] = true
+		require.NoError(t, processor.process(t.Context(), autoscalingCtx, csr, time.Now()))
+		history, conditions = applyUpdate(t, updatesCh)
+		assert.Equal(t, 1, history.ProvisionedNodesCount)
+		assert.Empty(t, conditions)
+	})
+
+	t.Run("new scale-up registered before the update is applied", func(t *testing.T) {
+		sharedData := NewScaleUpData()
+		sharedData.registerScaleUp("zone-a", delta(2))
+		updatesCh := make(chan npc_status.UpdateMessage, 10)
+		processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
+		csr := &MockClusterStateRegistry{nodeGroupsAtTarget: map[string]bool{"zone-a": true}}
+
+		require.NoError(t, processor.process(t.Context(), autoscalingCtx, csr, time.Now()))
+		sharedData.registerScaleUp("zone-b", delta(1))
+		_, conditions := applyUpdate(t, updatesCh)
+		assert.Equal(t, []metav1.Condition{inProgress}, conditions)
+	})
+}
