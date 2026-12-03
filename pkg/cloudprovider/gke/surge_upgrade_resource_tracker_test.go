@@ -345,3 +345,19 @@ func TestSurgeResourceTracker_ExcludeFromTracking(t *testing.T) {
 		})
 	}
 }
+
+func TestSurgeResourceTracker_RefreshConcurrentWithSurgeNodesInMIG(t *testing.T) {
+	lister := v1alpha1mock.NewMockUpdateInfoLister(gomock.NewController(t))
+	lister.EXPECT().List(labels.Everything()).Return([]*v1alpha1.UpdateInfo{n1n2UpdateInfo(migInQuestionId)}, nil).Times(2)
+	tracker := NewSurgeUpgradeResourceTracker(nil, kube.NewTestNodeLister([]*apiv1.Node{n1, n2}), kubernetes.NewUpdateInfoFetcher(lister, clock.NewFakeClock(testStartTime)))
+	assert.NoError(t, tracker.Refresh())
+
+	// Nothing orders this Refresh against SurgeNodesInMIG below, so under -race any
+	// unsynchronized access between them is reported regardless of the interleaving.
+	refreshErr := make(chan error)
+	go func() { refreshErr <- tracker.Refresh() }()
+	_, err := tracker.SurgeNodesInMIG(createTestMigWithNodes("mig-in-question", nil))
+
+	assert.NoError(t, err)
+	assert.NoError(t, <-refreshErr)
+}
