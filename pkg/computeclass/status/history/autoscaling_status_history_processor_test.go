@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	npc_status "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
@@ -594,6 +595,59 @@ func TestAutoscalingStatusHistoryProcessor_Conditions(t *testing.T) {
 				mockStatus.AssertExpectations(t)
 			case <-time.After(100 * time.Millisecond):
 				t.Errorf("Timed out waiting for update message")
+			}
+		})
+	}
+}
+
+func TestAutoscalingStatusHistoryProcessor_SkipsNodeGroupsNotTrackedYet(t *testing.T) {
+	crdId := npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"}
+	buildMig := func(upcoming bool) cloudprovider.NodeGroup {
+		manager := &gke.GkeManagerMock{MockIsUpcoming: true}
+		manager.On("IsUpcoming", mock.Anything).Return(upcoming)
+		return gke.NewTestGkeMigBuilder().SetId("nodepool-1").SetGkeManager(manager).Build()
+	}
+
+	testCases := []struct {
+		name         string
+		nodeGroups   []cloudprovider.NodeGroup
+		wantFinished bool
+	}{
+		{
+			name:         "running node group at target size",
+			nodeGroups:   []cloudprovider.NodeGroup{buildMig(false)},
+			wantFinished: true,
+		},
+		{
+			name:       "node group of an upcoming node pool",
+			nodeGroups: []cloudprovider.NodeGroup{buildMig(true)},
+		},
+		{
+			name: "node group not exposed by the cloud provider yet",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sharedData := NewScaleUpData()
+			sharedData.registerScaleUp("nodepool-1", ScaleUpDelta{crdId: crdId, ruleIndex: "0", addedNodes: 3, initialSize: 0, targetSize: 3})
+			updatesCh := make(chan npc_status.UpdateMessage, 10)
+			processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
+			// ClusterStateRegistry reports untracked node groups as being at target size.
+			mockCsr := &MockClusterStateRegistry{
+				nodeGroupsRegistered: map[string]bool{"nodepool-1": true},
+				nodeGroupsAtTarget:   map[string]bool{"nodepool-1": true},
+			}
+			autoscalingCtx := &ca_context.AutoscalingContext{CloudProvider: &mockCloudProviderForTargetSize{nodeGroups: tc.nodeGroups}}
+
+			require.NoError(t, processor.process(t.Context(), autoscalingCtx, mockCsr, time.Now()))
+
+			_, unfinished := sharedData.getUnfinishedNodeGroups()["nodepool-1"]
+			assert.Equal(t, tc.wantFinished, !unfinished)
+			if tc.wantFinished {
+				assert.Len(t, updatesCh, 1)
+			} else {
+				assert.Empty(t, updatesCh)
 			}
 		})
 	}
