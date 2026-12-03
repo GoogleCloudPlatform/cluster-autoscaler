@@ -74,7 +74,7 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 		return nil
 	}
 
-	p.sharedData.periodicCleanup()
+	expired := p.sharedData.periodicCleanup()
 
 	for nodeGroupId, failures := range csr.GetScaleUpFailures() {
 		if len(failures) > 0 {
@@ -89,12 +89,31 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 		if _, ok := deltas[crdId]; !ok {
 			deltas[crdId] = make(map[string]*crd.ScalingEventsHistory)
 		}
-		if _, ok := deltas[crdId][ruleIdx]; !ok {
+		if deltas[crdId][ruleIdx] == nil {
 			deltas[crdId][ruleIdx] = &crd.ScalingEventsHistory{
 				MeasuredSince: metav1.NewTime(now),
 			}
 		}
 		return deltas[crdId][ruleIdx]
+	}
+
+	// Scale-ups that are dropped unresolved (e.g. their node group got deleted)
+	// don't change the scaling history, but the in-progress condition of their
+	// rule still needs clearing.
+	clearCondition := func(scaleUpInfo *eventInfo) {
+		for _, delta := range scaleUpInfo.deltas {
+			if _, ok := deltas[delta.crdId]; !ok {
+				deltas[delta.crdId] = make(map[string]*crd.ScalingEventsHistory)
+			}
+			if _, ok := deltas[delta.crdId][delta.ruleIndex]; !ok {
+				deltas[delta.crdId][delta.ruleIndex] = nil
+			}
+		}
+	}
+	for nodeGroupId, scaleUpInfo := range expired {
+		if !gke.IsAsyncMigId(nodeGroupId) {
+			clearCondition(scaleUpInfo)
+		}
 	}
 
 	nodeGroups := make(map[string]cloudprovider.NodeGroup)
@@ -113,9 +132,17 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 		// Node groups of a node pool that is still being created asynchronously are
 		// hidden behind upcoming placeholders, so ClusterStateRegistry doesn't track
 		// them yet and can't tell whether they reached their target size.
-		if ng, found := nodeGroups[nodeGroupId]; !found || isUpcoming(ng) {
+		ng, found := nodeGroups[nodeGroupId]
+		if !found && scaleUpInfo.seen {
+			// The node group was deleted before the scale-up finished.
+			p.sharedData.finishScaleUp(nodeGroupId)
+			clearCondition(scaleUpInfo)
 			continue
 		}
+		if !found || isUpcoming(ng) {
+			continue
+		}
+		p.sharedData.markSeen(nodeGroupId)
 
 		// Check if the node group has reached its target size. We only report metrics once the scaling operation is finished.
 		isAtTarget := csr.IsNodeGroupAtTargetSize(nodeGroupId)
@@ -166,20 +193,24 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 
 			npc_status.TrySendRuleUpdate(p.updatesCh, npc_status.UpdateMessage{
 				Id: crdId,
+				// Only clearing the condition must not start tracking the CRD.
+				OnlyIfTracked: d == nil,
 				Mutate: func(s crd.CRDStatus) {
-					current := s.GetRuleScalingHistory(rIdx)
-					updated := *d // Start with delta copy
+					if d != nil {
+						current := s.GetRuleScalingHistory(rIdx)
+						updated := *d // Start with delta copy
 
-					if current != nil {
-						updated.ProvisionedNodesCount += current.ProvisionedNodesCount
-						updated.ConsolidatedNodesCount += current.ConsolidatedNodesCount
-						updated.MigratedNodesCount += current.MigratedNodesCount
-						// Keep earliest MeasuredSince
-						if !current.MeasuredSince.IsZero() && (updated.MeasuredSince.IsZero() || current.MeasuredSince.Before(&updated.MeasuredSince)) {
-							updated.MeasuredSince = current.MeasuredSince
+						if current != nil {
+							updated.ProvisionedNodesCount += current.ProvisionedNodesCount
+							updated.ConsolidatedNodesCount += current.ConsolidatedNodesCount
+							updated.MigratedNodesCount += current.MigratedNodesCount
+							// Keep earliest MeasuredSince
+							if !current.MeasuredSince.IsZero() && (updated.MeasuredSince.IsZero() || current.MeasuredSince.Before(&updated.MeasuredSince)) {
+								updated.MeasuredSince = current.MeasuredSince
+							}
 						}
+						s.UpdateRuleScalingHistory(rIdx, updated)
 					}
-					s.UpdateRuleScalingHistory(rIdx, updated)
 
 					// Scale-ups of other node groups (e.g. in other zones) for the rule may
 					// still be in progress. This is evaluated when the update is applied, as
@@ -195,7 +226,9 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 							overwritten = append(overwritten, existing)
 						}
 					}
-					s.UpdateRuleConditions(rIdx, overwritten)
+					if len(overwritten) != len(existingConditions) {
+						s.UpdateRuleConditions(rIdx, overwritten)
+					}
 				},
 			}, rIdx)
 		}

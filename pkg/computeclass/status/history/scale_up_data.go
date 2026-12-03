@@ -27,8 +27,12 @@ import (
 )
 
 const (
-	// eventExpirationTimeout is the maximum time a scale-up event is kept in memory.
+	// eventExpirationTimeout is the minimum time a scale-up event is kept in memory.
 	eventExpirationTimeout = 15 * time.Minute
+	// eventExpirationMargin is how long a scale-up event is kept in memory after the
+	// node group's max node provision time, by which ClusterStateRegistry resolves the
+	// scale-up as either finished or failed.
+	eventExpirationMargin = 5 * time.Minute
 )
 
 type nodeGroupConfig struct {
@@ -112,7 +116,12 @@ type ScaleUpDelta struct {
 type eventInfo struct {
 	deltas         []ScaleUpDelta
 	expirationTime time.Time
-	failed         bool
+	// unseenExpirationTime is when the scale-up expires if its node group never
+	// shows up, e.g. because its node pool got deleted while being created.
+	unseenExpirationTime time.Time
+	// seen is set once the cloud provider exposes the node group as existing.
+	seen   bool
+	failed bool
 }
 
 // scaleUpData holds the states of ongoing scale up operations.
@@ -129,19 +138,39 @@ func NewScaleUpData() *scaleUpData {
 	}
 }
 
-// registerScaleUp adds a new scale-up delta for the given node group.
-func (sd *scaleUpData) registerScaleUp(nodeGroupId string, delta ScaleUpDelta) {
+// registerScaleUp adds a new scale-up delta for the given node group, which is kept
+// in memory for at least the given timeout, or at most eventExpirationTimeout if
+// the node group never shows up.
+func (sd *scaleUpData) registerScaleUp(nodeGroupId string, delta ScaleUpDelta, timeout time.Duration) {
 	sd.lock.Lock()
 	defer sd.lock.Unlock()
 
+	now := time.Now()
+	expirationTime := now.Add(timeout)
+	unseenExpirationTime := now.Add(min(timeout, eventExpirationTimeout))
 	if info, found := sd.unfinishedScaleUps[nodeGroupId]; found {
 		info.deltas = append(info.deltas, delta)
-		info.expirationTime = time.Now().Add(eventExpirationTimeout)
+		if expirationTime.After(info.expirationTime) {
+			info.expirationTime = expirationTime
+		}
+		if unseenExpirationTime.After(info.unseenExpirationTime) {
+			info.unseenExpirationTime = unseenExpirationTime
+		}
 	} else {
 		sd.unfinishedScaleUps[nodeGroupId] = &eventInfo{
-			deltas:         []ScaleUpDelta{delta},
-			expirationTime: time.Now().Add(eventExpirationTimeout),
+			deltas:               []ScaleUpDelta{delta},
+			expirationTime:       expirationTime,
+			unseenExpirationTime: unseenExpirationTime,
 		}
+	}
+}
+
+// markSeen records that the cloud provider exposes the node group as existing.
+func (sd *scaleUpData) markSeen(nodeGroupId string) {
+	sd.lock.Lock()
+	defer sd.lock.Unlock()
+	if info, found := sd.unfinishedScaleUps[nodeGroupId]; found {
+		info.seen = true
 	}
 }
 
@@ -154,9 +183,11 @@ func (sd *scaleUpData) getUnfinishedNodeGroups() map[string]*eventInfo {
 	for k, v := range sd.unfinishedScaleUps {
 		// Provide a copy of eventInfo to avoid data races
 		copyInfo := &eventInfo{
-			deltas:         make([]ScaleUpDelta, len(v.deltas)),
-			expirationTime: v.expirationTime,
-			failed:         v.failed,
+			deltas:               make([]ScaleUpDelta, len(v.deltas)),
+			expirationTime:       v.expirationTime,
+			unseenExpirationTime: v.unseenExpirationTime,
+			seen:                 v.seen,
+			failed:               v.failed,
 		}
 		copy(copyInfo.deltas, v.deltas)
 		result[k] = copyInfo
@@ -198,15 +229,23 @@ func (sd *scaleUpData) finishScaleUp(nodeGroupId string) {
 	delete(sd.unfinishedScaleUps, nodeGroupId)
 }
 
-// periodicCleanup removes stale scaleups from records to avoid memory leaks.
-func (sd *scaleUpData) periodicCleanup() {
+// periodicCleanup removes stale scaleups from records to avoid memory leaks and
+// returns the removed ones.
+func (sd *scaleUpData) periodicCleanup() map[string]*eventInfo {
 	sd.lock.Lock()
 	defer sd.lock.Unlock()
 
 	now := time.Now()
+	expired := make(map[string]*eventInfo)
 	for id, event := range sd.unfinishedScaleUps {
-		if now.After(event.expirationTime) {
+		expirationTime := event.expirationTime
+		if !event.seen {
+			expirationTime = event.unseenExpirationTime
+		}
+		if now.After(expirationTime) {
+			expired[id] = event
 			delete(sd.unfinishedScaleUps, id)
 		}
 	}
+	return expired
 }
