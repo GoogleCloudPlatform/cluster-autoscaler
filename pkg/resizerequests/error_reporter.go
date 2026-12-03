@@ -114,7 +114,7 @@ func (r *ErrorReporter) Refresh(ctx context.Context) {
 		// The old error reporting path is meant to be deprecated, it will be unused when `CapacityCheckWaitTimeSecondsMultiHostTpu::EnabledMinCAVersion` flag is enabled.
 		if !useNewErrorReporting && mig.IsMultiHostTpuMig() && scaleUpInProgress {
 			r.reportResizeRequestsErrors(mig)
-			return
+			continue
 		}
 
 		// Refreshing only when there's active scale up can result in some of the Resize Request not getting cleaned up,
@@ -124,7 +124,7 @@ func (r *ErrorReporter) Refresh(ctx context.Context) {
 		needToHandleResizeRequestScaleUps := scaleUpInProgress || !r.migHadEmptyResizeRequestsList[mig.GceRef()]
 		if useNewErrorReporting && needToHandleResizeRequestScaleUps {
 			r.handleFailedResizeRequestScaleUps(mig)
-			return
+			continue
 		}
 	}
 }
