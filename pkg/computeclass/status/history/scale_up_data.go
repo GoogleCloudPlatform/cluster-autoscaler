@@ -164,6 +164,24 @@ func (sd *scaleUpData) getUnfinishedNodeGroups() map[string]*eventInfo {
 	return result
 }
 
+// hasUnfinishedScaleUps returns whether a scale-up of any node group is still in
+// progress for the given ComputeClass rule.
+func (sd *scaleUpData) hasUnfinishedScaleUps(crdId npc_status.CRDId, ruleIndex string) bool {
+	sd.lock.Lock()
+	defer sd.lock.Unlock()
+	for nodeGroupId, info := range sd.unfinishedScaleUps {
+		if gke.IsAsyncMigId(nodeGroupId) {
+			continue
+		}
+		for _, delta := range info.deltas {
+			if delta.crdId == crdId && delta.ruleIndex == ruleIndex {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // markScaleUpFailed marks the node group scaleup as failed in memory to delay dispatching until target size reached.
 func (sd *scaleUpData) markScaleUpFailed(nodeGroupId string) {
 	sd.lock.Lock()

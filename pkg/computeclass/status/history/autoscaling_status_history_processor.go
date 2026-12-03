@@ -181,6 +181,12 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 					}
 					s.UpdateRuleScalingHistory(rIdx, updated)
 
+					// Scale-ups of other node groups (e.g. in other zones) for the rule may
+					// still be in progress. This is evaluated when the update is applied, as
+					// a new scale-up may have been registered in the meantime.
+					if p.sharedData.hasUnfinishedScaleUps(crdId, rIdx) {
+						return
+					}
 					existingConditions := s.GetRuleConditions(rIdx)
 					// we want to overwrite the NodeProvisioningInProgress condition if it exists to the newest one.
 					var overwritten []metav1.Condition
