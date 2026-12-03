@@ -1,0 +1,93 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Lets maintainers allow testing of a pull request with the `ok-to-test` label.
+#
+# Pull requests are imported for review and testing only when their HEAD commit has a
+# successful `ok-to-test` commit status:
+#   - Label added: the status is set on the current HEAD commit, if the CLA check passed.
+#   - New push:    the label is removed. The new commit has no status, so it is not imported
+#                  until a maintainer looks at it and adds the label again.
+# Only users with triage access or above can add labels. The label allows testing only; it
+# does not mean that the change is accepted.
+#
+# A status, not a check run: a fork can create a check run of any name with its own workflow,
+# but no statuses. pull_request_target runs this file from main, and the pull request code is
+# never checked out or run.
+name: ok-to-test
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] PR code is never checked out or run.
+    types: [labeled, synchronize]
+    branches:
+      - main
+
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  LABEL_URL: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+
+jobs:
+  allow-testing:
+    if: github.event.action == 'labeled' && github.event.label.name == 'ok-to-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      checks: read # Read the CLA check.
+      pull-requests: write # Remove the label if the CLA check has not passed.
+      statuses: write # Set the ok-to-test status.
+    steps:
+      - name: Set the ok-to-test status
+        env:
+          COMMIT_URL: repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha }}
+          STATUS_URL: repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          # Only the CLA app's check counts: a fork's workflow job can also be named cla/google.
+          cla="$(gh api "${COMMIT_URL}/check-runs?check_name=cla/google" \
+            --jq '[.check_runs[] | select(.app.slug == "google-cla" and .conclusion == "success")] | length')"
+          if [ "${cla}" = "0" ]; then
+            state=failure
+            description="The CLA check has not passed. Add the ok-to-test label again once it passes."
+          else
+            state=success
+            description="Testing allowed by @${SENDER}. New commits must be allowed again."
+          fi
+          gh api --method POST "${STATUS_URL}" --silent \
+            -f context=ok-to-test -f state="${state}" -f description="${description}"
+          if [ "${state}" = failure ]; then
+            # Without the label, adding it again runs this job again.
+            gh api --method DELETE "${LABEL_URL}/ok-to-test" --silent || true
+            echo "::error::${description}"
+            exit 1
+          fi
+
+  reset-on-push:
+    if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ok-to-test')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # Remove the label.
+    steps:
+      - name: Remove the ok-to-test label
+        run: |
+          # 404 if it is already gone, e.g. after an earlier push or by hand; checked below.
+          gh api --method DELETE "${LABEL_URL}/ok-to-test" --silent || true
+          # Not piped into grep, so that an API error fails the step.
+          labels="$(gh api "${LABEL_URL}" --jq '.[].name')"
+          if grep -qx ok-to-test <<< "${labels}"; then
+            echo "::error::Could not remove the ok-to-test label."
+            exit 1
+          fi
