@@ -1026,10 +1026,10 @@ var (
 		[]string{"nodeCpu", "nodeMemoryGiB", "sqrtUserPodsCount"},
 	)
 
-	lookaheadChurnEventsTotal = k8smetrics.NewCounterVec(
+	lookaheadChurnEvents = k8smetrics.NewCounterVec(
 		&k8smetrics.CounterOpts{
 			Namespace: caNamespace,
-			Name:      "lookahead_churn_events_total",
+			Name:      "lookahead_churn_events",
 			Help:      "Number of lookahead churn events per machine family.",
 		},
 		[]string{"machine_family"},
@@ -1400,7 +1400,7 @@ var allMetrics = []k8smetrics.Registerable{
 	resizableVmTotalNodesLookaheadSpaceCPU,
 	resizableVmTotalNodesLookaheadSpaceMemory,
 	nodesWithLookaheadPodsShape,
-	lookaheadChurnEventsTotal,
+	lookaheadChurnEvents,
 	lookaheadChurnBreakerLaunchStatus,
 	lookaheadBackedOffWorkloadSeparations,
 	capacityBuffersPodsMetric,
@@ -2100,7 +2100,7 @@ func (m *prometheusMetrics) UpdateLookaheadPodsCount(laPodsCount map[size.Alloca
 
 // RegisterLookaheadChurnEvent increments the lookahead churn events counter of the machine family.
 func (*prometheusMetrics) RegisterLookaheadChurnEvent(machineFamily string) {
-	lookaheadChurnEventsTotal.WithLabelValues(machineFamily).Inc()
+	lookaheadChurnEvents.WithLabelValues(machineFamily).Inc()
 }
 
 // UpdateLookaheadChurnBreakerLaunchStatus sets the lookahead churn circuit breaker launch status with the given
