@@ -88,7 +88,7 @@ func (p *ScaleUpStatusHistoryProcessor) Process(ctx context.Context, autoscaling
 		return
 	}
 
-	deltasByRule := p.collectDeltas(scaleUpStatus)
+	deltasByRule := p.collectDeltas(ctx, autoscalingCtx, scaleUpStatus)
 
 	if p.updatesCh == nil {
 		return
@@ -101,7 +101,7 @@ func (p *ScaleUpStatusHistoryProcessor) Process(ctx context.Context, autoscaling
 	p.emitConditions(deltasByRule, reason, p.now())
 }
 
-func (p *ScaleUpStatusHistoryProcessor) collectDeltas(scaleUpStatus *status.ScaleUpStatus) map[npc_status.CRDId]map[string][]ScaleUpDelta {
+func (p *ScaleUpStatusHistoryProcessor) collectDeltas(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, scaleUpStatus *status.ScaleUpStatus) map[npc_status.CRDId]map[string][]ScaleUpDelta {
 	deltasByRule := make(map[npc_status.CRDId]map[string][]ScaleUpDelta)
 
 	for _, scaleUpInfo := range scaleUpStatus.ScaleUpInfos {
@@ -155,7 +155,7 @@ func (p *ScaleUpStatusHistoryProcessor) collectDeltas(scaleUpStatus *status.Scal
 			zone:          zone,
 			isMinCapacity: isMinCapacity,
 		}
-		p.sharedData.registerScaleUp(nodeGroup.Id(), delta)
+		p.sharedData.registerScaleUp(nodeGroup.Id(), delta, scaleUpTrackingTimeout(ctx, autoscalingCtx, nodeGroup))
 
 		if _, ok := deltasByRule[crdId]; !ok {
 			deltasByRule[crdId] = make(map[string][]ScaleUpDelta)
@@ -216,6 +216,20 @@ func (p *ScaleUpStatusHistoryProcessor) emitConditions(deltasByRule map[npc_stat
 			}, rIdx)
 		}
 	}
+}
+
+// scaleUpTrackingTimeout returns how long a scale-up of the node group is tracked.
+// It has to outlive the node group's max node provision time (e.g. hours for TPUs
+// or flex-start), by which ClusterStateRegistry resolves the scale-up.
+func scaleUpTrackingTimeout(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, nodeGroup cloudprovider.NodeGroup) time.Duration {
+	if autoscalingCtx == nil {
+		return eventExpirationTimeout
+	}
+	maxNodeProvisionTime := autoscalingCtx.NodeGroupDefaults.MaxNodeProvisionTime
+	if opts, err := nodeGroup.GetOptions(ctx, autoscalingCtx.NodeGroupDefaults); err == nil && opts != nil { // if NO error
+		maxNodeProvisionTime = opts.MaxNodeProvisionTime
+	}
+	return max(eventExpirationTimeout, maxNodeProvisionTime+eventExpirationMargin)
 }
 
 func (p *ScaleUpStatusHistoryProcessor) CleanUp() {

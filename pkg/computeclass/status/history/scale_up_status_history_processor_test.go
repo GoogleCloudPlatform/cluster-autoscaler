@@ -42,6 +42,10 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
+	"k8s.io/utils/ptr"
+	testprovider "sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider/test"
+	"sigs.k8s.io/cluster-autoscaler/pkg/config"
+	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	capacitybuffer "sigs.k8s.io/cluster-autoscaler/pkg/processors/capacitybuffer"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/nodegroupset"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/status"
@@ -361,7 +365,7 @@ func TestScaleUpStatusHistoryProcessor(t *testing.T) {
 						}
 					}
 					for _, delta := range deltas {
-						sharedData.registerScaleUp(actualKey, delta)
+						sharedData.registerScaleUp(actualKey, delta, eventExpirationTimeout)
 					}
 				}
 			}
@@ -1029,6 +1033,43 @@ func TestScaleUpStatusHistoryProcessor_ProcessMinCapacity(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+func TestScaleUpTrackingTimeout(t *testing.T) {
+	defaults := config.NodeGroupAutoscalingOptions{MaxNodeProvisionTime: 15 * time.Minute}
+	autoscalingCtx := &ca_context.AutoscalingContext{AutoscalingOptions: config.AutoscalingOptions{NodeGroupDefaults: defaults}}
+	provider := testprovider.NewTestCloudProviderBuilder().Build()
+
+	testCases := []struct {
+		name                 string
+		maxNodeProvisionTime *time.Duration
+		want                 time.Duration
+	}{
+		{
+			name: "default max node provision time",
+			want: 15*time.Minute + eventExpirationMargin,
+		},
+		{
+			name:                 "long max node provision time, e.g. TPU",
+			maxNodeProvisionTime: ptr.To(10 * time.Hour),
+			want:                 10*time.Hour + eventExpirationMargin,
+		},
+		{
+			name:                 "short max node provision time",
+			maxNodeProvisionTime: ptr.To(time.Minute),
+			want:                 eventExpirationTimeout,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts *config.NodeGroupAutoscalingOptions
+			if tc.maxNodeProvisionTime != nil {
+				opts = &config.NodeGroupAutoscalingOptions{MaxNodeProvisionTime: *tc.maxNodeProvisionTime}
+			}
+			nodeGroup := provider.BuildNodeGroup("ng", 0, 10, 0, true, false, "n1-standard-1", opts)
+			assert.Equal(t, tc.want, scaleUpTrackingTimeout(t.Context(), autoscalingCtx, nodeGroup))
 		})
 	}
 }

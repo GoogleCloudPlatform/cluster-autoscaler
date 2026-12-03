@@ -363,7 +363,7 @@ func TestAutoscalingStatusHistoryProcessor(t *testing.T) {
 			if tc.unfinishedScaleUps != nil {
 				for nodeGroupId, deltas := range tc.unfinishedScaleUps {
 					for _, delta := range deltas {
-						sharedData.registerScaleUp(nodeGroupId, delta)
+						sharedData.registerScaleUp(nodeGroupId, delta, eventExpirationTimeout)
 					}
 				}
 			}
@@ -545,9 +545,7 @@ func TestAutoscalingStatusHistoryProcessor_Conditions(t *testing.T) {
 			},
 		},
 		{
-			name:               "no existing conditions",
-			existingConditions: nil,
-			expectedConditions: nil,
+			name: "no existing conditions are left untouched",
 		},
 	}
 
@@ -561,7 +559,7 @@ func TestAutoscalingStatusHistoryProcessor_Conditions(t *testing.T) {
 				addedNodes:  2,
 				initialSize: 0,
 				targetSize:  2,
-			})
+			}, eventExpirationTimeout)
 
 			updatesCh := make(chan npc_status.UpdateMessage, 10)
 			processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
@@ -586,13 +584,17 @@ func TestAutoscalingStatusHistoryProcessor_Conditions(t *testing.T) {
 				// Provide existing conditions
 				mockStatus.On("GetRuleConditions", "0").Return(tc.existingConditions)
 
+				var updatedConditions []metav1.Condition
 				mockStatus.On("UpdateRuleConditions", "0", mock.Anything).Run(func(args mock.Arguments) {
-					updatedConditions := args.Get(1).([]metav1.Condition)
-					assert.Equal(t, tc.expectedConditions, updatedConditions)
-				})
+					updatedConditions = args.Get(1).([]metav1.Condition)
+				}).Maybe()
 
 				msg.Mutate(mockStatus)
 				mockStatus.AssertExpectations(t)
+				if tc.existingConditions == nil {
+					mockStatus.AssertNotCalled(t, "UpdateRuleConditions", mock.Anything, mock.Anything)
+				}
+				assert.Equal(t, tc.expectedConditions, updatedConditions)
 			case <-time.After(100 * time.Millisecond):
 				t.Errorf("Timed out waiting for update message")
 			}
@@ -630,7 +632,7 @@ func TestAutoscalingStatusHistoryProcessor_SkipsNodeGroupsNotTrackedYet(t *testi
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			sharedData := NewScaleUpData()
-			sharedData.registerScaleUp("nodepool-1", ScaleUpDelta{crdId: crdId, ruleIndex: "0", addedNodes: 3, initialSize: 0, targetSize: 3})
+			sharedData.registerScaleUp("nodepool-1", ScaleUpDelta{crdId: crdId, ruleIndex: "0", addedNodes: 3, initialSize: 0, targetSize: 3}, eventExpirationTimeout)
 			updatesCh := make(chan npc_status.UpdateMessage, 10)
 			processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
 			// ClusterStateRegistry reports untracked node groups as being at target size.
@@ -688,8 +690,8 @@ func TestAutoscalingStatusHistoryProcessor_KeepsConditionUntilRuleScaleUpsFinish
 
 	t.Run("one of two zones finished", func(t *testing.T) {
 		sharedData := NewScaleUpData()
-		sharedData.registerScaleUp("zone-a", delta(2))
-		sharedData.registerScaleUp("zone-b", delta(1))
+		sharedData.registerScaleUp("zone-a", delta(2), eventExpirationTimeout)
+		sharedData.registerScaleUp("zone-b", delta(1), eventExpirationTimeout)
 		updatesCh := make(chan npc_status.UpdateMessage, 10)
 		processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
 		csr := &MockClusterStateRegistry{nodeGroupsAtTarget: map[string]bool{"zone-a": true}}
@@ -709,14 +711,113 @@ func TestAutoscalingStatusHistoryProcessor_KeepsConditionUntilRuleScaleUpsFinish
 
 	t.Run("new scale-up registered before the update is applied", func(t *testing.T) {
 		sharedData := NewScaleUpData()
-		sharedData.registerScaleUp("zone-a", delta(2))
+		sharedData.registerScaleUp("zone-a", delta(2), eventExpirationTimeout)
 		updatesCh := make(chan npc_status.UpdateMessage, 10)
 		processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
 		csr := &MockClusterStateRegistry{nodeGroupsAtTarget: map[string]bool{"zone-a": true}}
 
 		require.NoError(t, processor.process(t.Context(), autoscalingCtx, csr, time.Now()))
-		sharedData.registerScaleUp("zone-b", delta(1))
+		sharedData.registerScaleUp("zone-b", delta(1), eventExpirationTimeout)
 		_, conditions := applyUpdate(t, updatesCh)
 		assert.Equal(t, []metav1.Condition{inProgress}, conditions)
 	})
+}
+
+func TestAutoscalingStatusHistoryProcessor_ClearsConditionOfExpiredScaleUps(t *testing.T) {
+	crdId := npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"}
+	inProgress := metav1.Condition{Type: ConditionTypeNodeProvisioningInProgress, Status: metav1.ConditionTrue, Reason: ConditionReasonPodPending}
+	delta := ScaleUpDelta{crdId: crdId, ruleIndex: "0", addedNodes: 1, targetSize: 1}
+
+	testCases := []struct {
+		name           string
+		otherScaleUp   bool
+		wantConditions []metav1.Condition
+	}{
+		{
+			name: "no other scale-up for the rule",
+		},
+		{
+			name:           "other scale-up for the rule in progress",
+			otherScaleUp:   true,
+			wantConditions: []metav1.Condition{inProgress},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sharedData := NewScaleUpData()
+			sharedData.registerScaleUp("expired", delta, -time.Second)
+			if tc.otherScaleUp {
+				sharedData.registerScaleUp("other", delta, eventExpirationTimeout)
+			}
+			updatesCh := make(chan npc_status.UpdateMessage, 10)
+			processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
+			autoscalingCtx := &ca_context.AutoscalingContext{CloudProvider: &mockCloudProviderForTargetSize{}}
+
+			require.NoError(t, processor.process(t.Context(), autoscalingCtx, &MockClusterStateRegistry{}, time.Now()))
+
+			require.Len(t, updatesCh, 1)
+			msg := <-updatesCh
+			assert.True(t, msg.OnlyIfTracked, "clearing the condition must not start tracking the CRD")
+			conditions := []metav1.Condition{inProgress}
+			mockStatus := new(crd.MockCRDStatus)
+			mockStatus.On("GetRuleConditions", "0").Return(conditions).Maybe()
+			mockStatus.On("UpdateRuleConditions", "0", mock.Anything).Run(func(args mock.Arguments) {
+				conditions = args.Get(1).([]metav1.Condition)
+			}).Return(nil).Maybe()
+			msg.Mutate(mockStatus)
+			// The scaling history isn't touched.
+			mockStatus.AssertNotCalled(t, "UpdateRuleScalingHistory", mock.Anything, mock.Anything)
+			assert.Equal(t, tc.wantConditions, conditions)
+			assert.NotContains(t, sharedData.getUnfinishedNodeGroups(), "expired")
+		})
+	}
+}
+
+func TestAutoscalingStatusHistoryProcessor_ClearsConditionOfDeletedNodeGroups(t *testing.T) {
+	crdId := npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"}
+	sharedData := NewScaleUpData()
+	sharedData.registerScaleUp("nodepool-1", ScaleUpDelta{crdId: crdId, ruleIndex: "0", addedNodes: 1, targetSize: 1}, 10*time.Hour)
+	updatesCh := make(chan npc_status.UpdateMessage, 10)
+	processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
+	// The scale-up hasn't reached its target size.
+	mockCsr := &MockClusterStateRegistry{nodeGroupsRegistered: map[string]bool{"nodepool-1": true}}
+
+	// The node group shows up.
+	nodeGroups := []cloudprovider.NodeGroup{&mockNodeGroupForTargetSize{id: "nodepool-1"}}
+	autoscalingCtx := &ca_context.AutoscalingContext{CloudProvider: &mockCloudProviderForTargetSize{nodeGroups: nodeGroups}}
+	require.NoError(t, processor.process(t.Context(), autoscalingCtx, mockCsr, time.Now()))
+	require.Empty(t, updatesCh)
+
+	// The node group gets deleted.
+	autoscalingCtx = &ca_context.AutoscalingContext{CloudProvider: &mockCloudProviderForTargetSize{}}
+	require.NoError(t, processor.process(t.Context(), autoscalingCtx, mockCsr, time.Now()))
+
+	assert.NotContains(t, sharedData.getUnfinishedNodeGroups(), "nodepool-1")
+	require.Len(t, updatesCh, 1)
+	msg := <-updatesCh
+	assert.True(t, msg.OnlyIfTracked)
+	conditions := []metav1.Condition{{Type: ConditionTypeNodeProvisioningInProgress, Status: metav1.ConditionTrue, Reason: ConditionReasonPodPending}}
+	mockStatus := new(crd.MockCRDStatus)
+	mockStatus.On("GetRuleConditions", "0").Return(conditions)
+	mockStatus.On("UpdateRuleConditions", "0", mock.Anything).Run(func(args mock.Arguments) {
+		conditions = args.Get(1).([]metav1.Condition)
+	}).Return(nil)
+	msg.Mutate(mockStatus)
+	mockStatus.AssertNotCalled(t, "UpdateRuleScalingHistory", mock.Anything, mock.Anything)
+	assert.Empty(t, conditions)
+}
+
+func TestAutoscalingStatusHistoryProcessor_KeepsScaleUpsOfNodeGroupsNotShownYet(t *testing.T) {
+	crdId := npc_status.CRDId{CRDName: "default-crd-test", CRDLabel: "test-crd-label"}
+	sharedData := NewScaleUpData()
+	sharedData.registerScaleUp("nodepool-1", ScaleUpDelta{crdId: crdId, ruleIndex: "0", addedNodes: 1, targetSize: 1}, 10*time.Hour)
+	updatesCh := make(chan npc_status.UpdateMessage, 10)
+	processor := NewAutoscalingStatusHistoryProcessor(sharedData, updatesCh, nil, nil)
+	mockCsr := &MockClusterStateRegistry{nodeGroupsRegistered: map[string]bool{"nodepool-1": true}}
+	autoscalingCtx := &ca_context.AutoscalingContext{CloudProvider: &mockCloudProviderForTargetSize{}}
+
+	require.NoError(t, processor.process(t.Context(), autoscalingCtx, mockCsr, time.Now()))
+
+	assert.Contains(t, sharedData.getUnfinishedNodeGroups(), "nodepool-1")
+	assert.Empty(t, updatesCh)
 }
