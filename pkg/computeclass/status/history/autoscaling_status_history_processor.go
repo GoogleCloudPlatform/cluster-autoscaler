@@ -16,7 +16,6 @@ package history
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,6 +24,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/clusterstate/scaleupfailures"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	npc_processors "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/processors"
@@ -99,9 +99,9 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 	// Iterate through all unfinished scale-up operations to check if they have completed.
 	unfinished := p.sharedData.getUnfinishedNodeGroups()
 	for nodeGroupId, scaleUpInfo := range unfinished {
-		// As per HTNAP Async Node Groups requirements, skip `-async` suffixed node groups to prevent double counting.
+		// As per HTNAP Async Node Groups requirements, skip `-async-<N>` suffixed node groups to prevent double counting.
 		// These are part of a larger logical scale-up event.
-		if strings.Contains(nodeGroupId, "-async") {
+		if gke.IsAsyncMigId(nodeGroupId) {
 			continue
 		}
 
