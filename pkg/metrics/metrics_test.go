@@ -590,3 +590,22 @@ func TestObservePodLoopsWaited(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, uint64(1), scheduledCount)
 }
+
+func TestRegisterLookaheadChurnEvent(t *testing.T) {
+	registerOnce.Do(RegisterAll)
+	ResetAllForTest()
+
+	assert.Equal(t, "cluster_autoscaler_lookahead_churn_events", lookaheadChurnEvents.FQName())
+
+	Metrics.RegisterLookaheadChurnEvent("ek")
+	Metrics.RegisterLookaheadChurnEvent("ek")
+	Metrics.RegisterLookaheadChurnEvent("e4a")
+
+	ekCount, err := testutil.GetCounterMetricValue(lookaheadChurnEvents.WithLabelValues("ek"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(2), ekCount)
+
+	e4aCount, err := testutil.GetCounterMetricValue(lookaheadChurnEvents.WithLabelValues("e4a"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(1), e4aCount)
+}
