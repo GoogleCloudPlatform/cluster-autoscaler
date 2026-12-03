@@ -1802,6 +1802,7 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 			node.SetLabels(map[string]string{v1.LabelInstanceTypeStable: supportedMachineType})
 
 			vmCurrentSize := size.VmSize{MilliCpus: nodeMilliCpu, KBytes: nodeMem/size.KiB - 100*miBToKiB}
+			vmLargerSize := size.VmSize{MilliCpus: nodeMilliCpu, KBytes: nodeMem / size.KiB}
 
 			testCases := []struct {
 				desc               string
@@ -1810,6 +1811,7 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 				wantFinalOpInQueue []operation
 				wantIsUnhealthy    bool
 				wantMetricStatus   reconcileNodeStateStatus
+				wantDesiredSize    size.VmSize
 			}{
 				{
 					desc:               "node already is at intent",
@@ -1821,6 +1823,19 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 					wantFinalOpInQueue: nil,
 					wantIsUnhealthy:    false,
 					wantMetricStatus:   reconcileNodeStateSuccess,
+					wantDesiredSize:    vmCurrentSize,
+				},
+				{
+					desc:               "node is at intent with size different than target",
+					resizeReturnValues: []error{}, // Empty array means no resize occurs.
+					resizableVmState: ekvmtypes.ResizableVmState{
+						Size:   vmLargerSize,
+						Status: ekvmtypes.ResizeStatusAtIntent,
+					},
+					wantFinalOpInQueue: nil,
+					wantIsUnhealthy:    false,
+					wantMetricStatus:   reconcileNodeStateSuccess,
+					wantDesiredSize:    vmLargerSize,
 				},
 				{
 					desc:               "node already is in progress",
@@ -1840,6 +1855,7 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 					},
 					wantIsUnhealthy:  true,
 					wantMetricStatus: reconcileNodeStateInProgress,
+					wantDesiredSize:  vmCurrentSize,
 				},
 				{
 					desc:               "node is in error state - error during resize",
@@ -1859,6 +1875,7 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 					},
 					wantIsUnhealthy:  true,
 					wantMetricStatus: reconcileNodeStateFailure,
+					wantDesiredSize:  vmCurrentSize,
 				},
 				{
 					desc:               "node is in error state - resize is successful",
@@ -1870,6 +1887,7 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 					wantFinalOpInQueue: nil,
 					wantIsUnhealthy:    false,
 					wantMetricStatus:   reconcileNodeStateSuccess,
+					wantDesiredSize:    vmCurrentSize,
 				},
 			}
 
@@ -1894,7 +1912,7 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 					metrics.On("RegisterResizableVmReconcileNodeStateEvents", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 					testClock := clock.NewFakeClock(testStartTime)
 					nsm := NewNodeStateManager(newMockResizingProvider(func(string) bool { return true }), nil, nil, sizeCalc, testClock)
-					nsm.setNode(node.Name, ResizableNode{Node: node, MachineFamily: family})
+					nsm.setNode(node.Name, ResizableNode{Node: node, MachineFamily: family, DesiredSize: sizeCalc.ToAllocatable(node, vmCurrentSize)})
 					op := newOperationTracker(fakeClient, informers.NewSharedInformerFactory(fake.NewSimpleClientset(), 0), cloudProvider, nsm, metrics, sizeCalc, 1, false, fixerInterval, testClock, nil)
 
 					// Manually cache node size, this would normally be done during
@@ -1917,6 +1935,9 @@ func TestReconcileNodeStateOperation(t *testing.T) {
 					cloudProvider.AssertNumberOfCalls(t, "ResizeVm", len(tc.resizeReturnValues))
 					assert.Equal(t, tc.wantFinalOpInQueue, op.opQueue.operationsPerNode[node.Name])
 					assert.Equal(t, tc.wantIsUnhealthy, op.nodeStateManager.isUnhealthy(node.Name))
+					resizableNode, exists := nsm.getNode(node.Name)
+					assert.True(t, exists)
+					assert.Equal(t, sizeCalc.ToAllocatable(node, tc.wantDesiredSize), resizableNode.DesiredSize)
 				})
 			}
 		})
