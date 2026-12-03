@@ -3296,6 +3296,31 @@ func TestNodePoolFiltering(t *testing.T) {
 			}`,
 			expectNodePool: true,
 		},
+		"Filter out node pool without config": {
+			apiClusterResponse: `{
+			  "autopilot": {
+				"enabled": true
+			  },
+			  "autoscaling": {
+				"enabled": true
+			  },
+			  "createTime": "2017-10-24T12:20:00+00:00",
+			  "nodePools": [
+				{
+				  "initialNodeCount": 4,
+				  "name": "default-pool",
+				  "autoscaling": {
+					"enabled": true,
+					"minNodeCount": 1,
+					"maxNodeCount": 8,
+					"autoprovisioned": false
+				  },
+				  "status": "RUNNING"
+				}
+			  ]
+			}`,
+			expectNodePool: false,
+		},
 	} {
 		t.Run(tn, func(t *testing.T) {
 			server := test_util.NewHttpServerMock()

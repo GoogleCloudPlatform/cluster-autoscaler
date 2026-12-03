@@ -157,6 +157,10 @@ func (m *autoscalingGkeClientV1beta1) GetCluster() (Cluster, error) {
 			// We allow node pools with unspecified status.
 			klog.Warningf("Node-pool %s has unspecified status", pool.Name)
 		}
+		if pool.Config == nil {
+			klog.Errorf("Node pool %q has no config, skipping (it won't be autoscaled until the next refresh)", pool.Name)
+			continue
+		}
 		bgi, err := getBlueGreenInfoV1Beta1(pool)
 		if err != nil {
 			// This probably means that there's an ongoing B/G update, but there's something wrong with how we consume
