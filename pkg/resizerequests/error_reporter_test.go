@@ -750,6 +750,84 @@ func TestHandleFailedResizeRequestScaleUps(t *testing.T) {
 	}
 }
 
+func TestRefreshProcessesAllReportableMigs(t *testing.T) {
+	now := time.Date(2024, 12, 4, 13, 14, 15, 0, time.UTC)
+
+	tests := map[string]struct {
+		spec                   gkeclient.NodePoolSpec
+		enabledExperimentFlags []string
+	}{
+		"OldPathMultiHostTpuMigs": {
+			spec: gkeclient.NodePoolSpec{TpuType: "tpu-type", TpuMultiHost: true},
+		},
+		"NewPathFlexStartMigs": {
+			spec:                   gkeclient.NodePoolSpec{FlexStart: true},
+			enabledExperimentFlags: []string{experiments.FlexStartNonQueuedEnabledFlag},
+		},
+	}
+	for tn, tc := range tests {
+		t.Run(tn, func(t *testing.T) {
+			gkeManagerMock := &gke.GkeManagerMock{}
+			gkeManagerMock.On("ScaleDownUnreadyTimeOverride", mock.Anything).Return(time.Duration(0), false).Maybe()
+			gkeManagerMock.On("CapacityCheckWaitTimeSeconds", mock.Anything).Return(15*time.Minute, nil).Maybe()
+			gkeManagerMock.On("ResetFailedResizeRequestsCreation", mock.Anything).Return(map[error]int{}).Maybe()
+			gkeManagerMock.On("AdvanceResizeRequestCleanUp", mock.Anything).Return(nil)
+
+			// Both MIGs have a scale up in progress and a failed Resize Request, so both need handling on the same Refresh.
+			var migs []*gke.GkeMig
+			// Template node infos are required by ClusterStateRegistry to back off a node group.
+			templates := map[string]*framework.NodeInfo{}
+			for i, name := range []string{"mig-a", "mig-b"} {
+				spec := tc.spec
+				mig := gke.NewTestGkeMigBuilder().
+					SetGceRef(gce.GceRef{Name: name, Project: "test-proj", Zone: "us-east1-c"}).
+					SetGkeManager(gkeManagerMock).
+					SetExist(true).
+					SetSpec(&spec).Build()
+				failedRR := newTestRR(i+1, 0, rrclient.ResizeRequestStateFailed, now.Add(-3*time.Minute), testRROptions{errors: resourcePoolError})
+				gkeManagerMock.On("ResizeRequests", mig).Return([]rrclient.ResizeRequestStatus{failedRR}, nil)
+				migs = append(migs, mig)
+				templates[mig.Id()] = framework.NewTestNodeInfo(&apiv1.Node{})
+			}
+
+			fakeClient := &fake.Clientset{}
+			recorder := kube_record.NewFakeRecorder(10)
+			fakeLogRecorder, _ := utils.NewStatusMapRecorder(fakeClient, "kube-system", recorder, true, "my-cool-configmap")
+			nodeGroupConfigProcessor := nodegroupconfig.NewDefaultNodeGroupConfigProcessor(config.NodeGroupAutoscalingOptions{MaxNodeProvisionTime: 15 * time.Minute})
+			provider := &gke.GkeCloudProviderMock{}
+			provider.On("GetGkeMigs").Return(migs)
+			observersList := nodegroupchange.NewNodeGroupChangeObserversList()
+			csr := clusterstate.NewNotifiedClusterStateRegistry(
+				provider,
+				fakeLogRecorder,
+				backoff.NewIdBasedExponentialBackoff(5*time.Minute, 10*time.Minute, 15*time.Minute),
+				nodeGroupConfigProcessor,
+				&templateNodeInfoRegistry{templates: templates},
+				clusterstate.WithAsyncNodeGroupStateChecker(asyncnodegroups.NewDefaultAsyncNodeGroupStateChecker()),
+				clusterstate.WithScaleStateNotifier(observersList),
+			)
+			autoscalingCtx := &ca_context.AutoscalingContext{
+				ClusterStateRegistry:   csr,
+				AutoscalingKubeClients: ca_context.AutoscalingKubeClients{Recorder: recorder, LogRecorder: fakeLogRecorder},
+			}
+
+			errorReporter := NewErrorReporter(experiments.NewMockManager(tc.enabledExperimentFlags...))
+			errorReporter.Init(autoscalingCtx, provider, observersList)
+			errorReporter.now = func() time.Time { return now }
+			for _, mig := range migs {
+				csr.RegisterScaleUp(t.Context(), mig, 1, now.Add(-time.Minute))
+			}
+
+			errorReporter.Refresh(t.Context())
+
+			for _, mig := range migs {
+				backoffStatus := csr.BackoffStatusForNodeGroup(t.Context(), mig, now)
+				assert.True(t, backoffStatus.IsBackedOff, "MIG %q is not backed off, want every reportable MIG to be processed on Refresh", mig.GceRef().Name)
+			}
+		})
+	}
+}
+
 func atomicScaleUpFailedTestEvent(count int, reason, message string) string {
 	return fmt.Sprintf("Warning ScaleUpFailed Failed adding %d nodes to group https://www.googleapis.com/compute/v1/projects/test-proj/zones/us-east1-c/instanceGroups/dws-mig via  scale up due to %q: %s", count, reason, message)
 }
