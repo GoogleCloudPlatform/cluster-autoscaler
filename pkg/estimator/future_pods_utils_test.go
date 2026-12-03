@@ -219,6 +219,32 @@ func TestFuturePods(t *testing.T) {
 			},
 			wantFuturePods: 0,
 		},
+		"6 GPU left, 253 pods -> trim future pods to max supported": {
+			emptyPodsCount: 252,
+			allocatable: testResources{
+				MilliCPU:         100,
+				Memory:           1000,
+				EphemeralStorage: 1000,
+				GpuCount:         8,
+			},
+			mainPodRequests: testResources{
+				GpuCount: 2,
+			},
+			wantFuturePods: maxSupportedPodsPerNode - 252 - 1,
+		},
+		"6 GPU left, pods over max supported -> 0 future pods": {
+			emptyPodsCount: 260,
+			allocatable: testResources{
+				MilliCPU:         100,
+				Memory:           1000,
+				EphemeralStorage: 1000,
+				GpuCount:         8,
+			},
+			mainPodRequests: testResources{
+				GpuCount: 2,
+			},
+			wantFuturePods: 0,
+		},
 		"empty approximate resources": {
 			approximateResource: gkeprice.Resource{},
 			allocatable: testResources{

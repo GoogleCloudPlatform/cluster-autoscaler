@@ -117,7 +117,7 @@ func getFuturePods(nodeInfo framework.NodeInfo, approximateResource gkeprice.Res
 func getFutureGPUPods(currentPodsCount int, allocatable, requests schedulerframework.Resource) int {
 	remainingGPUs := int(allocatable.GetScalarResources()[gpu.ResourceNvidiaGPU] - requests.GetScalarResources()[gpu.ResourceNvidiaGPU])
 	if remainingGPUs+currentPodsCount > maxSupportedPodsPerNode {
-		return max(0, maxSupportedPodsPerNode-remainingGPUs)
+		return max(0, maxSupportedPodsPerNode-currentPodsCount)
 	}
 	return remainingGPUs
 }
