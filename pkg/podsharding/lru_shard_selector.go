@@ -17,7 +17,15 @@ package podsharding
 import (
 	"cmp"
 	"slices"
+
+	"k8s.io/klog/v2"
 )
+
+// maxLruEntries is a safety cap on the size of LruPodShardSelector.lruMap, not a tuned cache size.
+// When it is exceeded, the whole LRU history is reset.
+// The value is already dangerously high: clusters are not expected to see anywhere near this many distinct
+// shard signatures within a single process lifetime, so reaching it means that something is going wrong.
+const maxLruEntries = 100000
 
 // ShardProcessor is notified by LruPodShardSelector about the order in which shards are going to be processed.
 type ShardProcessor interface {
@@ -49,6 +57,13 @@ func NewLruPodShardSelector(shardProcessor ShardProcessor) PodShardSelector {
 func (selector *LruPodShardSelector) SelectPodShard(shards []*PodShard) *PodShard {
 	if len(shards) == 0 {
 		return nil
+	}
+
+	// The map keeps entries for shards which are no longer present, so it would otherwise grow for the whole
+	// process lifetime. Forgetting the history only affects the order in which the current shards are picked.
+	if len(selector.lruMap) > maxLruEntries {
+		klog.Warningf("LruPodShardSelector: number of tracked shard signatures (%d) exceeded %d, resetting shard selection history", len(selector.lruMap), maxLruEntries)
+		clear(selector.lruMap)
 	}
 
 	var selectedShard *PodShard

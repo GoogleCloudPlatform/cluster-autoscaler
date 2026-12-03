@@ -15,6 +15,7 @@
 package podsharding
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -156,6 +157,35 @@ func TestLruShardSelector_ProcessIncomingShards(t *testing.T) {
 			for i, call := range processor.calls {
 				assert.Equal(t, selected[i], call[0], "selected shard must be first in incoming shards of round %d", i)
 			}
+		})
+	}
+}
+
+func TestLruShardSelectorBoundedMapSize(t *testing.T) {
+	tests := map[string]struct {
+		// number of loops, each offering a single shard with a signature not seen before
+		distinctShards int
+		wantMapSize    int
+	}{
+		"AtCapKeepsHistory": {
+			distinctShards: maxLruEntries,
+			wantMapSize:    maxLruEntries,
+		},
+		"AboveCapResetsHistory": {
+			// the reset happens at the start of the first loop after the cap is exceeded
+			distinctShards: maxLruEntries + 2,
+			wantMapSize:    1,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			selector := NewLruPodShardSelector(nil).(*LruPodShardSelector)
+			for i := 0; i < tc.distinctShards; i++ {
+				shards := generatePodShards(strconv.Itoa(i))
+				assert.Same(t, shards[0], selector.SelectPodShard(shards))
+			}
+			assert.Len(t, selector.lruMap, tc.wantMapSize)
 		})
 	}
 }
