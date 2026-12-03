@@ -17,6 +17,7 @@ package fake
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,6 +46,7 @@ type Client struct {
 	maxNodePoolCount      int
 	disableOperationDelay bool
 	createNodePoolDelay   time.Duration
+	getClusterDelay       time.Duration
 
 	k8s *fakek8s.Kubernetes
 }
@@ -197,6 +199,15 @@ func (f *Client) GetCluster(clusterPath string) (*gkeapibeta.Cluster, error) {
 	}
 
 	clusterCopy := *f.cluster
+	clusterCopy.NodePools = slices.Clone(f.cluster.NodePools)
+	if delay := f.getClusterDelay; delay > 0 {
+		// Respond with the cluster as it was when the call started, without
+		// holding the lock while waiting.
+		f.getClusterDelay = 0
+		f.Unlock()
+		time.Sleep(delay)
+		f.Lock()
+	}
 	return &clusterCopy, nil
 }
 
@@ -456,6 +467,14 @@ func (f *Client) DisableOperationDelay(disable bool) {
 	f.Lock()
 	defer f.Unlock()
 	f.disableOperationDelay = disable
+}
+
+// SetGetClusterDelay delays the response of the next GetCluster call. The
+// response reflects the cluster as it was when the call started.
+func (f *Client) SetGetClusterDelay(delay time.Duration) {
+	f.Lock()
+	defer f.Unlock()
+	f.getClusterDelay = delay
 }
 
 // SetCreateNodePoolDelay sets the delay for CreateNodePool operations.

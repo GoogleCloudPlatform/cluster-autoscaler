@@ -31,6 +31,7 @@ import (
 
 	gcev1 "google.golang.org/api/compute/v1"
 	"google.golang.org/api/googleapi"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gceinternal "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
@@ -87,6 +88,9 @@ type GceClient struct {
 	// zoneErrors simulates a failing zonal endpoint:
 	// every zone/MIG-scoped call for the zone, read or write, returns the configured error.
 	zoneErrors map[string]error // Key: zoneName
+	// pausedNodeRegistration holds nodes of running instances in zones where node
+	// registration is paused. They are added to Kubernetes once registration resumes.
+	pausedNodeRegistration map[string][]pendingNode // Key: zoneName
 
 	// --- Call tracking
 	fetchMigCalls         map[gceinternal.GceRef]int
@@ -119,6 +123,7 @@ func NewGceClient(t testing.TB, k8s *fakek8s.Kubernetes) *GceClient {
 		fetchMachineTypeHandler:    make(map[string]func() error),
 		onDemandCapacity:           make(map[CapacityKey]int64),
 		zoneErrors:                 make(map[string]error),
+		pausedNodeRegistration:     make(map[string][]pendingNode),
 		fetchMigCalls:              make(map[gceinternal.GceRef]int),
 		fetchMigTemplateCalls:      make(map[gceinternal.GceRef]int),
 		fetchAllMigsCalls:          make(map[string]int),
@@ -632,6 +637,7 @@ func (g *GceClient) removeInstances(numToRemove int64, currentInstances map[stri
 		}
 		delete(currentInstances, instanceName)
 		g.releaseCapacityLocked(instance.Igm.Zone, instance.Igm.Name, instanceName)
+		g.dropPendingNodeLocked(instance.Igm.Zone, instanceName)
 		g.k8s.DeleteNode(instanceName)
 		removedCount++
 	}
@@ -1092,6 +1098,7 @@ func (g *GceClient) DeleteInstances(ctx context.Context, migRef gceinternal.GceR
 				}
 			}
 		}
+		g.dropPendingNodeLocked(instRef.Zone, instRef.Name)
 		g.k8s.DeleteNode(nodeName)
 	}
 
@@ -1346,17 +1353,72 @@ func (g *GceClient) createInstancesInternal(ref gceinternal.GceRef, mig *gcev1.I
 		}
 		node.Spec.ProviderID = providerId
 		node.Name = instanceName
-		g.k8s.AddNode(node)
-
-		slices, err := predictResourceSlices(g.mcp, g.dracp, mt, node)
-		if err != nil {
+		if pending, paused := g.pausedNodeRegistration[ref.Zone]; paused {
+			g.pausedNodeRegistration[ref.Zone] = append(pending, pendingNode{node: node, machineType: mt})
+			continue
+		}
+		if err := g.registerLocked(node, mt); err != nil {
 			return err
 		}
-		for _, slice := range slices {
-			_, err = g.k8s.Client.ResourceV1().ResourceSlices().Create(context.Background(), slice, metav1.CreateOptions{})
-			if err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+// pendingNode is a node of a running instance that hasn't registered in Kubernetes yet.
+type pendingNode struct {
+	node        *corev1.Node
+	machineType *gcev1.MachineType
+}
+
+func (g *GceClient) registerLocked(node *corev1.Node, mt *gcev1.MachineType) error {
+	g.k8s.AddNode(node)
+	resourceSlices, err := predictResourceSlices(g.mcp, g.dracp, mt, node)
+	if err != nil {
+		return err
+	}
+	for _, slice := range resourceSlices {
+		if _, err := g.k8s.Client.ResourceV1().ResourceSlices().Create(context.Background(), slice, metav1.CreateOptions{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *GceClient) dropPendingNodeLocked(zone, name string) {
+	pending, paused := g.pausedNodeRegistration[zone]
+	if !paused {
+		return
+	}
+	kept := pending[:0]
+	for _, p := range pending {
+		if p.node.Name != name {
+			kept = append(kept, p)
+		}
+	}
+	g.pausedNodeRegistration[zone] = kept
+}
+
+// PauseNodeRegistration simulates VMs that are running but haven't registered in
+// Kubernetes yet: instances created in the zone from now on don't get their
+// nodes added until ResumeNodeRegistration is called for the zone.
+func (g *GceClient) PauseNodeRegistration(zone string) {
+	g.Lock()
+	defer g.Unlock()
+	if _, paused := g.pausedNodeRegistration[zone]; !paused {
+		g.pausedNodeRegistration[zone] = nil
+	}
+}
+
+// ResumeNodeRegistration registers the nodes held back by PauseNodeRegistration
+// in the zone and stops holding back new ones.
+func (g *GceClient) ResumeNodeRegistration(zone string) error {
+	g.Lock()
+	defer g.Unlock()
+	pending := g.pausedNodeRegistration[zone]
+	delete(g.pausedNodeRegistration, zone)
+	for _, p := range pending {
+		if err := g.registerLocked(p.node, p.machineType); err != nil {
+			return err
 		}
 	}
 	return nil

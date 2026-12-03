@@ -20,6 +20,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/clusterstate"
 	"sigs.k8s.io/cluster-autoscaler/pkg/clusterstate/scaleupfailures"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
@@ -96,12 +97,23 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 		return deltas[crdId][ruleIdx]
 	}
 
+	nodeGroups := make(map[string]cloudprovider.NodeGroup)
+	for _, ng := range autoscalingCtx.CloudProvider.NodeGroups(ctx) {
+		nodeGroups[ng.Id()] = ng
+	}
+
 	// Iterate through all unfinished scale-up operations to check if they have completed.
 	unfinished := p.sharedData.getUnfinishedNodeGroups()
 	for nodeGroupId, scaleUpInfo := range unfinished {
 		// As per HTNAP Async Node Groups requirements, skip `-async-<N>` suffixed node groups to prevent double counting.
 		// These are part of a larger logical scale-up event.
 		if gke.IsAsyncMigId(nodeGroupId) {
+			continue
+		}
+		// Node groups of a node pool that is still being created asynchronously are
+		// hidden behind upcoming placeholders, so ClusterStateRegistry doesn't track
+		// them yet and can't tell whether they reached their target size.
+		if ng, found := nodeGroups[nodeGroupId]; !found || isUpcoming(ng) {
 			continue
 		}
 
@@ -116,7 +128,7 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 				// Determine the actual size reached. If the scale-up was marked as failed, we fetch the current
 				// size from the registry. Otherwise, we assume success and use the expected target size.
 				if isFailed {
-					currentSize = getNodeGroupTargetSize(autoscalingCtx, nodeGroupId)
+					currentSize = getTargetSize(ctx, nodeGroups[nodeGroupId])
 				} else {
 					currentSize = delta.targetSize
 				}
@@ -186,18 +198,18 @@ func (p *AutoscalingStatusHistoryProcessor) process(ctx context.Context, autosca
 	return nil
 }
 
-func getNodeGroupTargetSize(autoscalingCtx *ca_context.AutoscalingContext, nodeGroupId string) int {
-	for _, ng := range autoscalingCtx.CloudProvider.NodeGroups(context.TODO()) {
-		if ng.Id() == nodeGroupId {
-			targetSize, err := ng.TargetSize(context.TODO())
-			if err != nil {
-				klog.Warningf("Failed to get TargetSize for node group %s: %v", nodeGroupId, err)
-				return 0
-			}
-			return targetSize
-		}
+func getTargetSize(ctx context.Context, ng cloudprovider.NodeGroup) int {
+	targetSize, err := ng.TargetSize(ctx)
+	if err != nil {
+		klog.Warningf("Failed to get TargetSize for node group %s: %v", ng.Id(), err)
+		return 0
 	}
-	return 0
+	return targetSize
+}
+
+func isUpcoming(ng cloudprovider.NodeGroup) bool {
+	mig, ok := ng.(*gke.GkeMig)
+	return ok && mig.IsUpcoming()
 }
 
 // CleanUp implements status.AutoscalingStatusProcessor.
