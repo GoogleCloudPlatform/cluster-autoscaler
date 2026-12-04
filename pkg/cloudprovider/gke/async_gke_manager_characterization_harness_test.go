@@ -156,7 +156,7 @@ func (h *asyncMgrTestHarness) refreshAndAssertIdle() {
 }
 
 // fakeExtendedGkeManager is a mutex-synchronized fake extendedGkeManager that
-// records concurrency, operation attempts, and refresh calls without relying on
+// records concurrency, attempt timestamps, and refresh calls without relying on
 // testify/mock expectations. Unimplemented interface methods panic via the nil
 // embedded extendedGkeManager if called unexpectedly.
 type fakeExtendedGkeManager struct {
@@ -281,6 +281,12 @@ func (f *fakeExtendedGkeManager) createAttempts(poolName string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.createAttemptTimes[poolName])
+}
+
+func (f *fakeExtendedGkeManager) createAttemptTimestamps(poolName string) []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.createAttemptTimes[poolName])
 }
 
 func (f *fakeExtendedGkeManager) deleteAttempts(poolName string) int {
@@ -430,6 +436,7 @@ func (f *fakeExtendedGkeManager) GetDeploymentType(_ gce.GceRef, _ *gkeclient.No
 // interfaces.AsyncNodeGroupInitializer with deterministic per-call gating.
 type fakeNodeGroupInitializer struct {
 	ctx     context.Context
+	called  chan struct{}
 	release chan struct{}
 
 	mu          sync.Mutex
@@ -441,8 +448,20 @@ type fakeNodeGroupInitializer struct {
 func newFakeNodeGroupInitializer(ctx context.Context) *fakeNodeGroupInitializer {
 	return &fakeNodeGroupInitializer{
 		ctx:         ctx,
+		called:      make(chan struct{}, 16),
 		release:     make(chan struct{}, 16),
 		targetSizes: make(map[string]int64),
+	}
+}
+
+func (i *fakeNodeGroupInitializer) awaitCalls(t *testing.T, count int) {
+	t.Helper()
+	for range count {
+		select {
+		case <-i.called:
+		case <-i.ctx.Done():
+			t.Fatalf("context cancelled while waiting for %d InitializeNodeGroup call(s)", count)
+		}
 	}
 }
 
@@ -483,6 +502,7 @@ func (i *fakeNodeGroupInitializer) InitializeNodeGroup(result interfaces.AsyncCr
 	i.results = append(i.results, result)
 	shouldBlock := i.blocking
 	i.mu.Unlock()
+	i.called <- struct{}{}
 
 	if shouldBlock {
 		select {
