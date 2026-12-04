@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -30,7 +31,33 @@ const (
 	Unspecified Status = "STATUS_UNSPECIFIED"
 	Enabled     Status = "STATUS_ENABLED"
 	Disabled    Status = "STATUS_DISABLED"
+
+	// DefaultActivityThresholdMilliCPU is the default minimum CPU request increase (in milliCPU)
+	// required to treat a workload separation as active via Signal 2.
+	DefaultActivityThresholdMilliCPU = 2000
+	// DefaultCPUBaselineSmoothingMinutes is the default smoothing window length for lowering the
+	// Signal 2 CPU baseline after a scale-down.
+	DefaultCPUBaselineSmoothingMinutes = 15
 )
+
+// ActivityAwareConfig configures activity-aware decay of the lookahead buffer.
+// See go/gke-ek-lookahead-activity-awareness.
+// TODO(b/595956512): Add HeartbeatIntervalMinutes and decay stage spacing validation once
+// ConfigMap state persistence is implemented.
+type ActivityAwareConfig struct {
+	Enabled                     bool `json:"enabled"`
+	ActivityThresholdMilliCPU   int  `json:"activityThresholdMilliCpu,omitempty"`
+	CPUBaselineSmoothingMinutes int  `json:"cpuBaselineSmoothingMinutes,omitempty"`
+	// DecayStages defines the inactivity decay progression (Stage 1..N; Stage 0 is implicitly 100%).
+	// InactivityHours must be strictly increasing, and multipliers must be strictly decreasing in [0.0, 1.0).
+	DecayStages []DecayStage `json:"decayStages,omitempty"`
+}
+
+// DecayStage defines an inactivity threshold and the corresponding lookahead capacity multiplier.
+type DecayStage struct {
+	InactivityHours int     `json:"inactivityHours"`
+	Multiplier      float64 `json:"multiplier"`
+}
 
 type TieredStrategy struct {
 	Tiers                 []Tier `json:"tiers"`
@@ -48,9 +75,10 @@ type Tier struct {
 }
 
 type LookaheadPodStrategy struct {
-	Status         Status          `json:"status,omitempty"`
-	MinCaVersion   string          `json:"minCaVersion,omitempty"`
-	TieredStrategy *TieredStrategy `json:"tieredStrategy"`
+	Status              Status               `json:"status,omitempty"`
+	MinCaVersion        string               `json:"minCaVersion,omitempty"`
+	TieredStrategy      *TieredStrategy      `json:"tieredStrategy"`
+	ActivityAwareConfig *ActivityAwareConfig `json:"activityAwareConfig,omitempty"`
 }
 
 // ParsePodStrategy reads YAML configuration from a string
@@ -79,11 +107,24 @@ func ParsePodStrategy(s string) (LookaheadPodStrategy, error) {
 		lps.Status = Unspecified
 	}
 
+	if lps.HasActivityAwareConfig() {
+		lps.ActivityAwareConfig.applyDefaults()
+	}
+
 	if err := lps.validate(); err != nil {
 		return lps, fmt.Errorf("LookaheadPodStrategy is not valid: %v", err)
 	}
 
 	return lps, nil
+}
+
+func (c *ActivityAwareConfig) applyDefaults() {
+	if c.ActivityThresholdMilliCPU == 0 {
+		c.ActivityThresholdMilliCPU = DefaultActivityThresholdMilliCPU
+	}
+	if c.CPUBaselineSmoothingMinutes == 0 {
+		c.CPUBaselineSmoothingMinutes = DefaultCPUBaselineSmoothingMinutes
+	}
 }
 
 func (lps *LookaheadPodStrategy) validate() error {
@@ -102,8 +143,51 @@ func (lps *LookaheadPodStrategy) validate() error {
 	if lps.TieredStrategy.NewClusterTier == nil && lps.TieredStrategy.NewClusterMaxAgeHours != 0 {
 		return errors.New("newClusterMaxAgeHours cannot be set without newClusterTier")
 	}
+	// Activity-aware lookahead does not require newClusterTier or newClusterMaxAgeHours: when
+	// omitted, Signal 3 (new-cluster grace period) is simply inactive.
+	if lps.HasActivityAwareConfig() {
+		if err := lps.ActivityAwareConfig.validate(); err != nil {
+			return fmt.Errorf("invalid activityAwareConfig: %v", err)
+		}
+	}
 
 	return nil
+}
+
+func (c *ActivityAwareConfig) validate() error {
+	if c.ActivityThresholdMilliCPU <= 0 {
+		return errors.New("activityThresholdMilliCpu must be positive")
+	}
+	if c.CPUBaselineSmoothingMinutes <= 0 {
+		return errors.New("cpuBaselineSmoothingMinutes must be positive")
+	}
+	if len(c.DecayStages) == 0 {
+		return errors.New("decayStages must not be empty when activityAwareConfig is enabled")
+	}
+	for i, stage := range c.DecayStages {
+		if stage.InactivityHours <= 0 {
+			return fmt.Errorf("decayStages[%d].inactivityHours must be positive, got %d", i, stage.InactivityHours)
+		}
+		if math.IsNaN(stage.Multiplier) || stage.Multiplier < 0.0 || stage.Multiplier >= 1.0 {
+			return fmt.Errorf("decayStages[%d].multiplier must be in [0.0, 1.0), got %v", i, stage.Multiplier)
+		}
+		if i > 0 {
+			prev := c.DecayStages[i-1]
+			if stage.InactivityHours <= prev.InactivityHours {
+				return fmt.Errorf("decayStages[%d].inactivityHours (%d) must be strictly greater than previous stage (%d)", i, stage.InactivityHours, prev.InactivityHours)
+			}
+			if stage.Multiplier >= prev.Multiplier {
+				return fmt.Errorf("decayStages[%d].multiplier (%v) must be strictly less than previous stage (%v)", i, stage.Multiplier, prev.Multiplier)
+			}
+		}
+	}
+	return nil
+}
+
+// HasActivityAwareConfig returns true if LPS is enabled and has an enabled activity-aware
+// configuration. Safe to call on nil LPS.
+func (lps *LookaheadPodStrategy) HasActivityAwareConfig() bool {
+	return lps != nil && lps.Status == Enabled && lps.ActivityAwareConfig != nil && lps.ActivityAwareConfig.Enabled
 }
 
 // HasTieredStrategy returns if LPS uses a tiered strategy. Safe to call on nil LPS.

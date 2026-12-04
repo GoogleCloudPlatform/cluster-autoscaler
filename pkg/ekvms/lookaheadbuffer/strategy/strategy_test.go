@@ -389,6 +389,506 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseActivityAwareConfig(t *testing.T) {
+	baseTier := Tier{
+		NumLookaheadPods:     3,
+		LookaheadPodMilliCPU: 6000,
+		LookaheadPodMemKib:   20 * size.GiB / size.KiB,
+		MinTargetNodesCPU:    0,
+	}
+	newClusterTier := Tier{
+		NumLookaheadPods:     3,
+		LookaheadPodMilliCPU: 6000,
+		LookaheadPodMemKib:   20 * size.GiB / size.KiB,
+		MinTargetNodesCPU:    1,
+	}
+
+	for _, tc := range []struct {
+		desc    string
+		jsonStr string
+		wantLps LookaheadPodStrategy
+		wantErr bool
+	}{
+		{
+			desc: "valid full V3 config",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "minCaVersion": "v1.2.3",
+  "activityAwareConfig": {
+    "enabled": true,
+    "activityThresholdMilliCpu": 3000,
+    "cpuBaselineSmoothingMinutes": 30,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.67},
+      {"inactivityHours": 72, "multiplier": 0.33},
+      {"inactivityHours": 144, "multiplier": 0.0}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {
+      "minTargetNodesCpu": 1,
+      "numLookaheadPods": 3,
+      "lookaheadPodMilliCpu": 6000,
+      "lookaheadPodMemKib": 20971520
+    },
+    "tiers": [
+      {
+        "minTargetNodesCpu": 0,
+        "numLookaheadPods": 3,
+        "lookaheadPodMilliCpu": 6000,
+        "lookaheadPodMemKib": 20971520
+      }
+    ]
+  }
+}
+`,
+			wantLps: LookaheadPodStrategy{
+				Status:       Enabled,
+				MinCaVersion: "v1.2.3",
+				ActivityAwareConfig: &ActivityAwareConfig{
+					Enabled:                     true,
+					ActivityThresholdMilliCPU:   3000,
+					CPUBaselineSmoothingMinutes: 30,
+					DecayStages: []DecayStage{
+						{InactivityHours: 24, Multiplier: 0.67},
+						{InactivityHours: 72, Multiplier: 0.33},
+						{InactivityHours: 144, Multiplier: 0.0},
+					},
+				},
+				TieredStrategy: &TieredStrategy{
+					NewClusterMaxAgeHours: 24,
+					NewClusterTier:        &newClusterTier,
+					Tiers:                 []Tier{baseTier},
+				},
+			},
+		},
+		{
+			desc: "valid V3 config applies defaults for omitted fields",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 1, "multiplier": 0.75},
+      {"inactivityHours": 2, "multiplier": 0.5},
+      {"inactivityHours": 3, "multiplier": 0.25},
+      {"inactivityHours": 4, "multiplier": 0.0}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {
+      "minTargetNodesCpu": 1,
+      "numLookaheadPods": 3,
+      "lookaheadPodMilliCpu": 6000,
+      "lookaheadPodMemKib": 20971520
+    },
+    "tiers": [
+      {
+        "minTargetNodesCpu": 0,
+        "numLookaheadPods": 3,
+        "lookaheadPodMilliCpu": 6000,
+        "lookaheadPodMemKib": 20971520
+      }
+    ]
+  }
+}
+`,
+			wantLps: LookaheadPodStrategy{
+				Status: Enabled,
+				ActivityAwareConfig: &ActivityAwareConfig{
+					Enabled:                     true,
+					ActivityThresholdMilliCPU:   DefaultActivityThresholdMilliCPU,
+					CPUBaselineSmoothingMinutes: DefaultCPUBaselineSmoothingMinutes,
+					DecayStages: []DecayStage{
+						{InactivityHours: 1, Multiplier: 0.75},
+						{InactivityHours: 2, Multiplier: 0.5},
+						{InactivityHours: 3, Multiplier: 0.25},
+						{InactivityHours: 4, Multiplier: 0.0},
+					},
+				},
+				TieredStrategy: &TieredStrategy{
+					NewClusterMaxAgeHours: 24,
+					NewClusterTier:        &newClusterTier,
+					Tiers:                 []Tier{baseTier},
+				},
+			},
+		},
+		{
+			desc: "valid V3 config with activityAwareConfig disabled skips stage validation",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": false
+  },
+  "tieredStrategy": {
+    "tiers": [
+      {
+        "minTargetNodesCpu": 0,
+        "numLookaheadPods": 3,
+        "lookaheadPodMilliCpu": 6000,
+        "lookaheadPodMemKib": 20971520
+      }
+    ]
+  }
+}
+`,
+			wantLps: LookaheadPodStrategy{
+				Status: Enabled,
+				ActivityAwareConfig: &ActivityAwareConfig{
+					Enabled: false,
+				},
+				TieredStrategy: &TieredStrategy{
+					Tiers: []Tier{baseTier},
+				},
+			},
+		},
+		{
+			desc: "disabled strategy with enabled activityAwareConfig skips defaults and validation",
+			jsonStr: `
+{
+  "status": "STATUS_DISABLED",
+  "activityAwareConfig": {
+    "enabled": true
+  }
+}
+`,
+			wantLps: LookaheadPodStrategy{
+				Status: Disabled,
+				ActivityAwareConfig: &ActivityAwareConfig{
+					Enabled: true,
+				},
+			},
+		},
+		{
+			desc: "invalid when activityAwareConfig disabled with newClusterMaxAgeHours and no newClusterTier",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": false
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid when enabled with newClusterMaxAgeHours and no newClusterTier",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.0}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "tiers": [
+      {
+        "minTargetNodesCpu": 0,
+        "numLookaheadPods": 3,
+        "lookaheadPodMilliCpu": 6000,
+        "lookaheadPodMemKib": 20971520
+      }
+    ]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "valid when enabled without newClusterTier or newClusterMaxAgeHours",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.0}
+    ]
+  },
+  "tieredStrategy": {
+    "tiers": [
+      {
+        "minTargetNodesCpu": 0,
+        "numLookaheadPods": 3,
+        "lookaheadPodMilliCpu": 6000,
+        "lookaheadPodMemKib": 20971520
+      }
+    ]
+  }
+}
+`,
+			wantLps: LookaheadPodStrategy{
+				Status: Enabled,
+				ActivityAwareConfig: &ActivityAwareConfig{
+					Enabled:                     true,
+					ActivityThresholdMilliCPU:   DefaultActivityThresholdMilliCPU,
+					CPUBaselineSmoothingMinutes: DefaultCPUBaselineSmoothingMinutes,
+					DecayStages: []DecayStage{
+						{InactivityHours: 24, Multiplier: 0.0},
+					},
+				},
+				TieredStrategy: &TieredStrategy{
+					Tiers: []Tier{baseTier},
+				},
+			},
+		},
+		{
+			desc: "invalid when enabled with negative newClusterMaxAgeHours",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.0}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": -1,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid when enabled with empty decayStages",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": []
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid negative activityThresholdMilliCpu",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "activityThresholdMilliCpu": -100,
+    "decayStages": [{"inactivityHours": 24, "multiplier": 0.5}]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid negative cpuBaselineSmoothingMinutes",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "cpuBaselineSmoothingMinutes": -5,
+    "decayStages": [{"inactivityHours": 24, "multiplier": 0.5}]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid zero inactivityHours",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [{"inactivityHours": 0, "multiplier": 0.5}]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid equal inactivityHours across stages",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.67},
+      {"inactivityHours": 24, "multiplier": 0.33}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid decreasing inactivityHours across stages",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 48, "multiplier": 0.67},
+      {"inactivityHours": 24, "multiplier": 0.33}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid multiplier below 0",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [{"inactivityHours": 24, "multiplier": -0.1}]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid multiplier equal to 1",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [{"inactivityHours": 24, "multiplier": 1.0}]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid multiplier above 1",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [{"inactivityHours": 24, "multiplier": 1.1}]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid equal multiplier across stages",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.67},
+      {"inactivityHours": 72, "multiplier": 0.67}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid increasing multiplier across stages",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.33},
+      {"inactivityHours": 72, "multiplier": 0.67}
+    ]
+  },
+  "tieredStrategy": {
+    "newClusterMaxAgeHours": 24,
+    "newClusterTier": {"minTargetNodesCpu": 1, "numLookaheadPods": 1},
+    "tiers": [{"minTargetNodesCpu": 0, "numLookaheadPods": 1}]
+  }
+}
+`,
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			lps, err := ParsePodStrategy(tc.jsonStr)
+			if tc.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantLps, lps)
+		})
+	}
+}
+
 func TestSelectTier(t *testing.T) {
 	for _, tc := range []struct {
 		desc            string
@@ -614,6 +1114,49 @@ func TestHasTieredStrategy(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			got := tc.lps.HasTieredStrategy()
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestHasActivityAwareConfig(t *testing.T) {
+	for _, tc := range []struct {
+		desc string
+		lps  *LookaheadPodStrategy
+		want bool
+	}{
+		{
+			desc: "nil strategy",
+			lps:  nil,
+			want: false,
+		},
+		{
+			desc: "nil activity aware config",
+			lps:  &LookaheadPodStrategy{Status: Enabled},
+			want: false,
+		},
+		{
+			desc: "disabled activity aware config",
+			lps:  &LookaheadPodStrategy{Status: Enabled, ActivityAwareConfig: &ActivityAwareConfig{Enabled: false}},
+			want: false,
+		},
+		{
+			desc: "disabled strategy with enabled activity aware config",
+			lps:  &LookaheadPodStrategy{Status: Disabled, ActivityAwareConfig: &ActivityAwareConfig{Enabled: true}},
+			want: false,
+		},
+		{
+			desc: "unspecified strategy with enabled activity aware config",
+			lps:  &LookaheadPodStrategy{Status: Unspecified, ActivityAwareConfig: &ActivityAwareConfig{Enabled: true}},
+			want: false,
+		},
+		{
+			desc: "enabled strategy with enabled activity aware config",
+			lps:  &LookaheadPodStrategy{Status: Enabled, ActivityAwareConfig: &ActivityAwareConfig{Enabled: true}},
+			want: true,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.lps.HasActivityAwareConfig())
 		})
 	}
 }
