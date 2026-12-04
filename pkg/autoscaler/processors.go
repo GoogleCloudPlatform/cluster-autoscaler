@@ -808,17 +808,18 @@ func (b *Builder) setUpProcessors(
 			options.MultitenancyEnabled,
 		)
 	}
-	lookaheadPodsInjectionProcessor := lookaheadbuffer_processor.NewLookaheadPodInjectionProcessor(
-		laPodProvider,
-		lookaheadBufferStrategyProvider,
-		lookaheadbuffer_processor.NewWorkloadSeparationLimiter(experimentsManager, laWorkloadSeparationsConfigFlags, experimentFlags, caVersion),
-		provider.MachineConfigProvider(),
-		systemPodsClassifier,
-		ccLister,
-		resizeCalculator,
-		internalmetrics.Metrics,
-		laChurnTracker,
-		emptyClusterEligibility)
+	lookaheadPodsInjectionProcessor := lookaheadbuffer_processor.NewLookaheadPodInjectionProcessor(lookaheadbuffer_processor.PodInjectionConfig{
+		PodProvider:             laPodProvider,
+		StrategyProvider:        lookaheadBufferStrategyProvider,
+		Limiter:                 lookaheadbuffer_processor.NewWorkloadSeparationLimiter(experimentsManager, laWorkloadSeparationsConfigFlags, experimentFlags, caVersion),
+		MachineConfigProvider:   provider.MachineConfigProvider(),
+		SystemPodsClassifier:    systemPodsClassifier,
+		CCCLister:               ccLister,
+		Calculator:              resizeCalculator,
+		Metrics:                 internalmetrics.Metrics,
+		ChurnTracker:            laChurnTracker,
+		EmptyClusterEligibility: emptyClusterEligibility,
+	})
 
 	if options.MetricsPerCccEnabled && options.ScaleUpPerCccMetricsEnabled {
 		autoscalingProcessors.ScaleStateNotifier.Register(metricsccc.NewNodeGroupChangePerCCCMetricsProducer(ccLister))

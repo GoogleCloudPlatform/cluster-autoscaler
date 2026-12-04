@@ -491,7 +491,13 @@ func TestPodRequestsPerWorkloadID(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			cccLister := lister.NewMockCrdListerWithLabel(tc.crds, gkelabels.ComputeClassLabel)
 			mcp := machinetypes.NewMachineConfigProvider(nil)
-			p := NewLookaheadPodInjectionProcessor(nil, nil, &mockWorkloadSeparationLimiter{limit: 10}, mcp, systempods.NewClassifier([]string{"kube-system"}), cccLister, calculator_test.NewWithProvider(mcp), nil, nil, nil)
+			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
+				Limiter:               &mockWorkloadSeparationLimiter{limit: 10},
+				MachineConfigProvider: mcp,
+				SystemPodsClassifier:  systempods.NewClassifier([]string{"kube-system"}),
+				CCCLister:             cccLister,
+				Calculator:            calculator_test.NewWithProvider(mcp),
+			})
 			taintsConfig := newTaintsConfig(tc.ignoredTaints)
 			cxWorkloadRequest := p.podRequestsPerMachineFamilyPerWorkloadID(tc.nodeInfos, &taintsConfig, tc.machineFamiliesWithLAEnabled)
 			assert.Equal(t, tc.expectedResourcesPerWID, cxWorkloadRequest)
@@ -904,7 +910,11 @@ func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
 
 			mcp := machinetypes.NewMachineConfigProvider(nil)
 			calculator := calculator_test.NewWithProvider(mcp)
-			p := NewLookaheadPodInjectionProcessor(&fakeLookaheadPodProvider{}, nil, nil, mcp, nil, nil, calculator, nil, nil, nil)
+			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
+				PodProvider:           &fakeLookaheadPodProvider{},
+				MachineConfigProvider: mcp,
+				Calculator:            calculator,
+			})
 			got, err := p.createLookaheadPodsForWorkloadID(tt.workloadID, tt.requests, machinetypes.EK.Name(), ctx)
 			if tt.wantErr {
 				assert.Error(t, err)
@@ -1583,17 +1593,18 @@ func TestProcess(t *testing.T) {
 
 			cccLister := lister.NewMockCrdListerWithLabel(tc.crds, gkelabels.ComputeClassLabel)
 			mcp := machinetypes.NewMachineConfigProvider(nil)
-			p := NewLookaheadPodInjectionProcessor(
-				&laPodProvider,
-				strategyProvider,
-				&mockWorkloadSeparationLimiter{limit: tc.maxWorkloadSeparations},
-				mcp,
-				systempods.NewClassifier([]string{"kube-system"}),
-				cccLister,
-				calculator_test.NewWithProvider(mcp),
-				metrics,
-				tc.lookaheadChurnTracker,
-				tc.emptyClusterEligibility)
+			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
+				PodProvider:             &laPodProvider,
+				StrategyProvider:        strategyProvider,
+				Limiter:                 &mockWorkloadSeparationLimiter{limit: tc.maxWorkloadSeparations},
+				MachineConfigProvider:   mcp,
+				SystemPodsClassifier:    systempods.NewClassifier([]string{"kube-system"}),
+				CCCLister:               cccLister,
+				Calculator:              calculator_test.NewWithProvider(mcp),
+				Metrics:                 metrics,
+				ChurnTracker:            tc.lookaheadChurnTracker,
+				EmptyClusterEligibility: tc.emptyClusterEligibility,
+			})
 
 			actualPods, actualErr := p.Process(context.TODO(), ctx, tc.unschedulablePods)
 			if tc.expectedErr {
@@ -1648,17 +1659,12 @@ func TestProcessMetricsOnErrors(t *testing.T) {
 				Calculator:               calculator_test.NewWithProvider(mcp),
 				getMaxResizableVmSizeErr: tc.calculatorErr,
 			}
-			p := NewLookaheadPodInjectionProcessor(
-				nil,
-				strategyProvider,
-				nil,
-				mcp,
-				nil,
-				nil,
-				mockCalc,
-				metrics,
-				nil,
-				nil)
+			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
+				StrategyProvider:      strategyProvider,
+				MachineConfigProvider: mcp,
+				Calculator:            mockCalc,
+				Metrics:               metrics,
+			})
 
 			ctx := &ca_context.AutoscalingContext{}
 			if tc.listNodeInfosErr != nil {
