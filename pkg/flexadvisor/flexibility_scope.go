@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -270,7 +271,7 @@ func (w *scopeWorker) validateResponse(generatedConfigs map[string]*api.Instance
 			if !found {
 				klogx.V(4).UpTo(invalidScoreQuota).Warningf("FlexAdvisor[async-worker]: Backend response missing GCE preference score for zone %q, instance configuration %q and flexibilityScopeKey %q: %v", zone, instanceConfigKey, w.scope.flexibilityScopeKey, snapshot)
 			}
-			if score < 0.0 || score > 1.0 {
+			if math.IsNaN(score) || score < 0.0 || score > 1.0 {
 				klogx.V(4).UpTo(invalidScoreQuota).Warningf("FlexAdvisor[async-worker]: Backend response has invalid preference score %v for zone %q, instance configuration %q and flexibilityScopeKey %q: %v", score, zone, instanceConfigKey, w.scope.flexibilityScopeKey, snapshot)
 				hasInvalidScore = true
 			}
