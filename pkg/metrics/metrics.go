@@ -173,6 +173,32 @@ const (
 	AllocationStrategySourceAutopilotWorkload AllocationStrategySource = "autopilot-workload"
 )
 
+// FleetEfficiencyNodeGroupType describes whether the selected candidate node group during
+// fleet-efficiency evaluation already existed (or was upcoming) or is newly created.
+type FleetEfficiencyNodeGroupType string
+
+const (
+	// FleetEfficiencyNodeGroupTypeExisting represents an existing or upcoming node group.
+	FleetEfficiencyNodeGroupTypeExisting FleetEfficiencyNodeGroupType = "existing"
+	// FleetEfficiencyNodeGroupTypeNew represents a newly created candidate node group.
+	FleetEfficiencyNodeGroupTypeNew FleetEfficiencyNodeGroupType = "new"
+)
+
+// FleetEfficiencyProvisioningMode describes the provisioning mode of the selected candidate
+// node group during fleet-efficiency evaluation.
+type FleetEfficiencyProvisioningMode string
+
+const (
+	// FleetEfficiencyProvisioningModeOnDemand represents an on-demand node group.
+	FleetEfficiencyProvisioningModeOnDemand FleetEfficiencyProvisioningMode = "on_demand"
+	// FleetEfficiencyProvisioningModeSpot represents a Spot node group.
+	FleetEfficiencyProvisioningModeSpot FleetEfficiencyProvisioningMode = "spot"
+	// FleetEfficiencyProvisioningModeFlexStart represents a Flex-start node group.
+	FleetEfficiencyProvisioningModeFlexStart FleetEfficiencyProvisioningMode = "flex_start"
+	// FleetEfficiencyProvisioningModeUnknown represents a node group whose provisioning mode could not be determined.
+	FleetEfficiencyProvisioningModeUnknown FleetEfficiencyProvisioningMode = "unknown"
+)
+
 // ReactionType defines the type of reaction CA has for a pod.
 type ReactionType uint8
 
@@ -225,6 +251,13 @@ var PodLoopsWaitedBuckets = []float64{
 	15, 20, 30, 40, 50,
 	75, 100, 150, 200, 300,
 	400, 600, 1000,
+}
+
+// FleetEfficiencyScoreGapBuckets provides explicit score-gap buckets for
+// fleet_efficiency_existing_node_group_score_gaps and fleet_efficiency_selected_score_gaps;
+// gaps in (0.75, 1] land in the +Inf bucket.
+var FleetEfficiencyScoreGapBuckets = []float64{
+	0, 1e-6, 0.001, 0.002, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75,
 }
 
 // String returns the string representation of a ReactionType for logging and metrics.
@@ -1215,6 +1248,26 @@ var (
 		[]string{"requested_allocation_strategy", "fallback_reason", "allocation_strategy_source"},
 	)
 
+	fleetEfficiencyExistingNodeGroupScoreGaps = k8smetrics.NewHistogramVec(
+		&k8smetrics.HistogramOpts{
+			Namespace: caNamespace,
+			Name:      "fleet_efficiency_existing_node_group_score_gaps",
+			Help:      "Difference between the highest raw GCE preference score (before existing node group bonus) and the highest raw score among non-backed-off existing or upcoming candidate node groups during fleet-efficiency scale-up evaluation when both existing and new candidates are present.",
+			Buckets:   FleetEfficiencyScoreGapBuckets,
+		},
+		[]string{"selected_node_group_type", "provisioning_mode"},
+	)
+
+	fleetEfficiencySelectedScoreGaps = k8smetrics.NewHistogramVec(
+		&k8smetrics.HistogramOpts{
+			Namespace: caNamespace,
+			Name:      "fleet_efficiency_selected_score_gaps",
+			Help:      "Difference between the highest raw GCE preference score (before existing node group bonus) among non-backed-off candidates and the raw score of the option selected during fleet-efficiency scale-up evaluation.",
+			Buckets:   FleetEfficiencyScoreGapBuckets,
+		},
+		[]string{"selected_node_group_type", "provisioning_mode"},
+	)
+
 	machineConfigSourceInfo = k8smetrics.NewGaugeVec(
 		&k8smetrics.GaugeOpts{
 			Namespace: caNamespace,
@@ -1323,6 +1376,8 @@ var allMetrics = []k8smetrics.Registerable{
 	profile,
 	nodesWithAllocationStrategy,
 	scaleupsWithAllocationStrategy,
+	fleetEfficiencyExistingNodeGroupScoreGaps,
+	fleetEfficiencySelectedScoreGaps,
 	clusterType,
 	podShardCount,
 	unschedulablePodDuration,
@@ -2230,6 +2285,16 @@ func RegisterNodesWithAllocationStrategy(requestedStrategy string, fallbackReaso
 // RegisterScaleupsWithAllocationStrategy records the scaleups_with_allocation_strategy metric.
 func RegisterScaleupsWithAllocationStrategy(requestedStrategy string, fallbackReason AllocationStrategyFallbackReason, source AllocationStrategySource) {
 	scaleupsWithAllocationStrategy.WithLabelValues(requestedStrategy, string(fallbackReason), string(source)).Inc()
+}
+
+// ObserveFleetEfficiencyExistingNodeGroupScoreGap records the fleet_efficiency_existing_node_group_score_gaps metric.
+func ObserveFleetEfficiencyExistingNodeGroupScoreGap(selectedNodeGroupType FleetEfficiencyNodeGroupType, provisioningMode FleetEfficiencyProvisioningMode, gap float64) {
+	fleetEfficiencyExistingNodeGroupScoreGaps.WithLabelValues(string(selectedNodeGroupType), string(provisioningMode)).Observe(gap)
+}
+
+// ObserveFleetEfficiencySelectedScoreGap records the fleet_efficiency_selected_score_gaps metric.
+func ObserveFleetEfficiencySelectedScoreGap(selectedNodeGroupType FleetEfficiencyNodeGroupType, provisioningMode FleetEfficiencyProvisioningMode, gap float64) {
+	fleetEfficiencySelectedScoreGaps.WithLabelValues(string(selectedNodeGroupType), string(provisioningMode)).Observe(gap)
 }
 
 // RegisterCCStatusUpdate records a ComputeClass CRD status update attempt.

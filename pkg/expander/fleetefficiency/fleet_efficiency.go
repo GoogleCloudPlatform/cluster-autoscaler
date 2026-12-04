@@ -151,6 +151,8 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 	healthyOptions := make([]expander.Option, 0, len(expansionOptions))
 	healthyScores := make([]float64, 0, len(expansionOptions))
 	maxScore := 0.0
+	// Key scored options by node group ID: the fallback returns a copy of one (possibly shuffled) option, not its index.
+	summary := scoreSummary{optionsByNodeGroupID: make(map[string]scoredOption, len(expansionOptions))}
 	for i, option := range expansionOptions {
 		score, err := f.scoreOption(ctx, nodeGroupSets[i], crd, nodeInfo)
 		if errors.Is(err, errAllZonesBackedOff) {
@@ -166,8 +168,11 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 			return f.fallbackAndRecordMetric(ctx, expansionOptions, nodeInfo, cccv1.AllocationStrategyFleetEfficiency, reason, effectiveSource)
 		}
 
+		existing := isExistingOrUpcoming(ctx, option.NodeGroup)
+		summary.add(option.NodeGroup.Id(), score, existing)
+
 		appliedBonus := 0.0
-		if isExistingOrUpcoming(ctx, option.NodeGroup) {
+		if existing {
 			appliedBonus = bonus
 		}
 		finalScore := score + appliedBonus
@@ -197,11 +202,16 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 	if len(bestOptions) == 1 {
 		klog.V(4).Infof("FleetEfficiencyFilter: selected best option %s (CCC %s)", bestOptions[0].NodeGroup.Id(), crd.Name())
 		f.recordMetric(cccv1.AllocationStrategyFleetEfficiency, metrics.AllocationStrategyFallbackNone, effectiveSource, &bestOptions[0])
+		recordScoreGapMetrics(summary, bestOptions[0])
 		return bestOptions
 	}
 
 	klog.V(4).Infof("FleetEfficiencyFilter: tie break between %d options (CCC %s), fallback to lowest-cost", len(bestOptions), crd.Name())
-	return f.fallbackAndRecordMetric(ctx, bestOptions, nodeInfo, cccv1.AllocationStrategyFleetEfficiency, metrics.AllocationStrategyFallbackTieBreak, effectiveSource)
+	result := f.fallbackAndRecordMetric(ctx, bestOptions, nodeInfo, cccv1.AllocationStrategyFleetEfficiency, metrics.AllocationStrategyFallbackTieBreak, effectiveSource)
+	if len(result) == 1 {
+		recordScoreGapMetrics(summary, result[0])
+	}
+	return result
 }
 
 // shouldFallbackToLowestCost returns whether fleet efficiency cannot be used for the given options because
@@ -299,6 +309,71 @@ func selectBest(candidates []expander.Option, scores []float64, maxScore, tolera
 		}
 	}
 	return selected
+}
+
+type scoredOption struct {
+	rawScore float64
+	existing bool
+}
+
+type scoreSummary struct {
+	maxRawScore          float64
+	bestExistingRawScore float64
+	hasExisting          bool
+	hasNew               bool
+	optionsByNodeGroupID map[string]scoredOption
+}
+
+func (s *scoreSummary) add(nodeGroupID string, rawScore float64, existing bool) {
+	s.optionsByNodeGroupID[nodeGroupID] = scoredOption{
+		rawScore: rawScore,
+		existing: existing,
+	}
+	if rawScore > s.maxRawScore {
+		s.maxRawScore = rawScore
+	}
+	if existing {
+		s.hasExisting = true
+		if rawScore > s.bestExistingRawScore {
+			s.bestExistingRawScore = rawScore
+		}
+		return
+	}
+	s.hasNew = true
+}
+
+func recordScoreGapMetrics(summary scoreSummary, selected expander.Option) {
+	selectedOption, found := summary.optionsByNodeGroupID[selected.NodeGroup.Id()]
+	if !found {
+		return
+	}
+	selectedNodeGroupType := metrics.FleetEfficiencyNodeGroupTypeNew
+	if selectedOption.existing {
+		selectedNodeGroupType = metrics.FleetEfficiencyNodeGroupTypeExisting
+	}
+	mode := provisioningMode(selected.NodeGroup)
+	metrics.ObserveFleetEfficiencySelectedScoreGap(selectedNodeGroupType, mode, math.Max(0, summary.maxRawScore-selectedOption.rawScore))
+	if summary.hasExisting && summary.hasNew {
+		metrics.ObserveFleetEfficiencyExistingNodeGroupScoreGap(selectedNodeGroupType, mode, math.Max(0, summary.maxRawScore-summary.bestExistingRawScore))
+	}
+}
+
+func provisioningMode(nodeGroup cloudprovider.NodeGroup) metrics.FleetEfficiencyProvisioningMode {
+	gkeNodeGroup, ok := nodeGroup.(gke.NodeGroup)
+	if !ok {
+		return metrics.FleetEfficiencyProvisioningModeUnknown
+	}
+	spec := gkeNodeGroup.Spec()
+	if spec == nil {
+		return metrics.FleetEfficiencyProvisioningModeUnknown
+	}
+	if spec.FlexStart {
+		return metrics.FleetEfficiencyProvisioningModeFlexStart
+	}
+	if spec.Spot {
+		return metrics.FleetEfficiencyProvisioningModeSpot
+	}
+	return metrics.FleetEfficiencyProvisioningModeOnDemand
 }
 
 func (f *fleetEfficiencyFilter) scoreOption(ctx context.Context, nodeGroupSet flexadvisor.NodeGroupSet, crd crd.CRD, nodeInfos map[string]*framework.NodeInfo) (float64, error) {
