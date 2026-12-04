@@ -842,3 +842,292 @@ func TestAsyncMgr_Delete429IsNotRetried(t *testing.T) {
 		h.refreshAndAssertIdle()
 	})
 }
+
+func TestAsyncMgr_RefreshDoesNotDropWhileInitializerRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		mig, pool := h.newPool("pool-init-race")
+		init := newFakeNodeGroupInitializer(t.Context())
+		init.setBlocking(true)
+		res := h.mustCreateAsyncWithInit(mig, init)
+		synctest.Wait()
+
+		if got := init.callCount(); got != 1 {
+			t.Fatalf("init.callCount() = %d, want 1", got)
+		}
+
+		// Refresh while InitializeNodeGroup is still running must keep the
+		// upcoming node pool and call regular Refresh, not RefreshForce.
+		if err := h.mgr.Refresh(); err != nil {
+			t.Fatalf("Refresh() during initialization unexpected error: %v", err)
+		}
+		if got := h.fake.refreshForceCallCount(); got != 0 {
+			t.Errorf("refreshForceCallCount() during initialization = %d, want 0", got)
+		}
+		if got := h.fake.refreshCallCount(); got != 1 {
+			t.Errorf("refreshCallCount() during initialization = %d, want 1", got)
+		}
+		if !h.mgr.IsUpcoming(res.MainCreatedMig) {
+			t.Errorf("IsUpcoming(%q) during initialization = false, want true", pool.Name)
+		}
+		if err := h.mgr.DeleteNodePoolAsync(res.MainCreatedMig, newFakeNodeGroupFinalizer(t.Context())); err == nil {
+			t.Errorf("DeleteNodePoolAsync(%q) during initialization = nil, want error", pool.Name)
+		}
+
+		// Once InitializeNodeGroup returns, Refresh drops the upcoming node pool
+		// and invokes RefreshForce.
+		init.setBlocking(false)
+		init.releaseOne()
+		synctest.Wait()
+
+		h.refreshAndAssertIdle()
+		if got := h.fake.refreshForceCallCount(); got != 1 {
+			t.Errorf("refreshForceCallCount() after initialization finished = %d, want 1", got)
+		}
+		if h.mgr.IsUpcoming(res.MainCreatedMig) {
+			t.Errorf("IsUpcoming(%q) after Refresh = true, want false", pool.Name)
+		}
+	})
+}
+
+func TestAsyncMgr_RefreshDoesNotDropWhileFinalizerRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		mig, pool := h.newExistingPool("pool-fin-race")
+		fin := newFakeNodeGroupFinalizer(t.Context())
+		fin.setBlocking(true)
+		if err := h.mgr.DeleteNodePoolAsync(mig, fin); err != nil {
+			t.Fatalf("DeleteNodePoolAsync(%q) unexpected error: %v", pool.Name, err)
+		}
+		synctest.Wait()
+
+		if got := fin.callCount(); got != 1 {
+			t.Fatalf("fin.callCount() = %d, want 1", got)
+		}
+
+		// Refresh while FinalizeNodeGroup is still running must keep the
+		// terminating entry and call regular Refresh, not RefreshForce.
+		if err := h.mgr.Refresh(); err != nil {
+			t.Fatalf("Refresh() during finalization unexpected error: %v", err)
+		}
+		if got := h.fake.refreshForceCallCount(); got != 0 {
+			t.Errorf("refreshForceCallCount() during finalization = %d, want 0", got)
+		}
+		if got := h.fake.refreshCallCount(); got != 1 {
+			t.Errorf("refreshCallCount() during finalization = %d, want 1", got)
+		}
+		if names := h.mgr.GetAllNodePoolNames(); names.Has(pool.Name) {
+			t.Errorf("GetAllNodePoolNames() during finalization contains %q, want absent", pool.Name)
+		}
+		if _, err := h.mgr.CreateNodePoolAsync(mig, newFakeNodeGroupInitializer(t.Context()), newFakeNodeGroupInitializer(t.Context())); err == nil {
+			t.Errorf("CreateNodePoolAsync(%q) during finalization = nil, want error", pool.Name)
+		}
+
+		// Once FinalizeNodeGroup returns, Refresh drops the terminating entry and
+		// invokes RefreshForce.
+		fin.setBlocking(false)
+		fin.releaseOne()
+		synctest.Wait()
+
+		h.refreshAndAssertIdle()
+		if got := h.fake.refreshForceCallCount(); got != 1 {
+			t.Errorf("refreshForceCallCount() after finalization finished = %d, want 1", got)
+		}
+	})
+}
+
+func TestAsyncMgr_InitializerSerializationCoalescingAndReinitCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		mig, pool := h.newPool("pool-reinit")
+		init := newFakeNodeGroupInitializer(t.Context())
+		init.setBlocking(true)
+		res := h.mustCreateAsyncWithInit(mig, init)
+		upcomingMig := res.MainCreatedMig
+		synctest.Wait()
+
+		if got := init.callCount(); got != 1 {
+			t.Fatalf("init.callCount() at initial run = %d, want 1", got)
+		}
+
+		// Two concurrent CreateInstances calls while run #1 is blocked coalesce
+		// into a single re-initialization and never run InitializeNodeGroup
+		// concurrently. Refresh must not drop the pool while dirty.
+		if err := h.mgr.CreateInstances(upcomingMig, 2); err != nil {
+			t.Fatalf("CreateInstances(%q, 2) unexpected error: %v", upcomingMig.Id(), err)
+		}
+		if err := h.mgr.CreateInstances(upcomingMig, 3); err != nil {
+			t.Fatalf("CreateInstances(%q, 3) unexpected error: %v", upcomingMig.Id(), err)
+		}
+		if err := h.mgr.Refresh(); err != nil {
+			t.Fatalf("Refresh() while dirty unexpected error: %v", err)
+		}
+		if got := h.fake.refreshForceCallCount(); got != 0 {
+			t.Errorf("refreshForceCallCount() while initializer dirty = %d, want 0", got)
+		}
+
+		// Unblock run #1 -> run #2 starts and observes the coalesced target size 5.
+		// Run #1 already set status to Processed, so Refresh during run #2 tests
+		// that canBeDropped waits for initializationStatusSynced == idle.
+		init.releaseOne()
+		synctest.Wait()
+		if got := init.callCount(); got != 2 {
+			t.Fatalf("init.callCount() after coalesced re-init = %d, want 2", got)
+		}
+		if got := init.observedSizeAt(1, upcomingMig.Id()); got != 5 {
+			t.Errorf("observedSizeAt(run=2, %q) = %d, want 5", upcomingMig.Id(), got)
+		}
+		if err := h.mgr.Refresh(); err != nil {
+			t.Fatalf("Refresh() during re-initialization unexpected error: %v", err)
+		}
+		if got := h.fake.refreshForceCallCount(); got != 0 {
+			t.Errorf("refreshForceCallCount() during re-initialization = %d, want 0", got)
+		}
+		if !h.mgr.IsUpcoming(upcomingMig) {
+			t.Errorf("IsUpcoming(%q) during re-initialization = false, want true", pool.Name)
+		}
+
+		// Trigger re-initializations #2 and #3 (runs #3 and #4), hitting
+		// maxReinitializationCount (3).
+		for _, wantRun := range []int{3, 4} {
+			if err := h.mgr.CreateInstances(upcomingMig, 1); err != nil {
+				t.Fatalf("CreateInstances(%q, 1) before run %d unexpected error: %v", upcomingMig.Id(), wantRun, err)
+			}
+			init.releaseOne()
+			synctest.Wait()
+			if got := init.callCount(); got != wantRun {
+				t.Fatalf("init.callCount() = %d, want %d", got, wantRun)
+			}
+		}
+
+		// A further CreateInstances during run #4 (after 3 re-initializations) must
+		// NOT trigger run #5; initialization returns to idle so Refresh can drop it.
+		if err := h.mgr.CreateInstances(upcomingMig, 1); err != nil {
+			t.Fatalf("CreateInstances(%q, 1) during final capped run unexpected error: %v", upcomingMig.Id(), err)
+		}
+		init.setBlocking(false)
+		init.releaseOne()
+		synctest.Wait()
+
+		if got := init.callCount(); got != 4 {
+			t.Errorf("init.callCount() after hitting maxReinitializationCount = %d, want 4", got)
+		}
+		if got := init.peakConcurrentCalls(); got != 1 {
+			t.Errorf("init.peakConcurrentCalls() = %d, want 1", got)
+		}
+		h.refreshAndAssertIdle()
+		if got := h.fake.refreshForceCallCount(); got != 1 {
+			t.Errorf("refreshForceCallCount() after capped re-init finished = %d, want 1", got)
+		}
+	})
+}
+
+func TestAsyncMgr_InFlightValidationDuringProvisioningAndSyncing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		mig, pool := h.newPool("pool-lifecycle-create")
+		h.fake.gateCreate(pool.Name)
+		h.fake.setHiddenFromCluster(pool.Name, true)
+
+		res := h.mustCreateAsyncWithInit(mig, newFakeNodeGroupInitializer(t.Context()))
+		synctest.Wait()
+
+		// While Provisioning: duplicate create and sync/async deletes are rejected.
+		if _, err := h.mgr.CreateNodePoolAsync(mig, newFakeNodeGroupInitializer(t.Context()), newFakeNodeGroupInitializer(t.Context())); err == nil {
+			t.Errorf("CreateNodePoolAsync(%q) during Provisioning = nil, want error", pool.Name)
+		}
+		if err := h.mgr.DeleteNodePoolAsync(res.MainCreatedMig, newFakeNodeGroupFinalizer(t.Context())); err == nil {
+			t.Errorf("DeleteNodePoolAsync(%q) during Provisioning = nil, want error", pool.Name)
+		}
+		if err := h.mgr.DeleteNodePool(res.MainCreatedMig); err == nil {
+			t.Errorf("DeleteNodePool(%q) during Provisioning = nil, want error", pool.Name)
+		}
+
+		// Transition to Syncing: sync and async deletes remain rejected.
+		h.fake.releaseCreate(pool.Name)
+		synctest.Wait()
+
+		if err := h.mgr.DeleteNodePoolAsync(res.MainCreatedMig, newFakeNodeGroupFinalizer(t.Context())); err == nil {
+			t.Errorf("DeleteNodePoolAsync(%q) during Syncing = nil, want error", pool.Name)
+		}
+		if err := h.mgr.DeleteNodePool(res.MainCreatedMig); err == nil {
+			t.Errorf("DeleteNodePool(%q) during Syncing = nil, want error", pool.Name)
+		}
+
+		h.fake.setHiddenFromCluster(pool.Name, false)
+		time.Sleep(migCreationCheckInterval)
+		synctest.Wait()
+		h.refreshAndAssertIdle()
+	})
+}
+
+func TestAsyncMgr_InFlightValidationDuringDeletionAndCleanUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		delMig, delPool := h.newExistingPool("pool-lifecycle-delete")
+		h.fake.gateDelete(delPool.Name)
+		h.mustDeleteAsync(delMig)
+		synctest.Wait()
+
+		if _, err := h.mgr.CreateNodePoolAsync(delMig, newFakeNodeGroupInitializer(t.Context()), newFakeNodeGroupInitializer(t.Context())); err == nil {
+			t.Errorf("CreateNodePoolAsync(%q) during deletion = nil, want error", delPool.Name)
+		}
+		if err := h.mgr.DeleteNodePoolAsync(delMig, newFakeNodeGroupFinalizer(t.Context())); err == nil {
+			t.Errorf("DeleteNodePoolAsync(%q) during deletion = nil, want error", delPool.Name)
+		}
+		if err := h.mgr.DeleteNodePool(delMig); err == nil {
+			t.Errorf("DeleteNodePool(%q) during deletion = nil, want error", delPool.Name)
+		}
+		h.fake.releaseDelete(delPool.Name)
+		synctest.Wait()
+		h.refreshAndAssertIdle()
+
+		// Same guard holds while a cleanup deletion is in flight.
+		cleanMig, cleanPool := h.newPool("pool-lifecycle-cleanup")
+		h.fake.setCreateScript(cleanPool.Name, caerrors.NewAutoscalerError(gkeclient.GkePersistentOperationError, "persistent error"))
+		h.fake.gateDelete(cleanPool.Name)
+		h.mustCreateAsync(cleanMig)
+		synctest.Wait()
+
+		if _, err := h.mgr.CreateNodePoolAsync(cleanMig, newFakeNodeGroupInitializer(t.Context()), newFakeNodeGroupInitializer(t.Context())); err == nil {
+			t.Errorf("CreateNodePoolAsync(%q) during cleanup = nil, want error", cleanPool.Name)
+		}
+		h.fake.releaseDelete(cleanPool.Name)
+		synctest.Wait()
+		h.refreshAndAssertIdle()
+	})
+}
+
+func TestAsyncMgr_SyncRegistrationTimeoutRunsInitializerAndCleanUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		mig, pool := h.newPool("pool-sync-timeout")
+		// Failing GetCluster causes syncNodePools to exit after
+		// maxClusterFetchFailures and retry on periodicNodePoolSyncInterval until
+		// migCreationWaitTimeout elapses.
+		h.fake.setGetClusterErr(errors.New("temporary GKE GetCluster failure"))
+
+		start := time.Now()
+		init := h.mustCreateAsync(mig)
+		init.awaitCalls(t, 1)
+		synctest.Wait()
+
+		if elapsed := time.Since(start); elapsed < migCreationWaitTimeout {
+			t.Errorf("CreateNodePoolAsync(%q) elapsed before sync timeout = %v, want >= %v", pool.Name, elapsed, migCreationWaitTimeout)
+		}
+		results := init.resultsCopy()
+		if len(results) != 1 || results[0].Error == nil {
+			t.Errorf("initializer(%q) results after sync timeout = %+v, want 1 error result", pool.Name, results)
+		}
+		if got := h.fake.deleteAttempts(pool.Name); got != 1 {
+			t.Errorf("deleteAttempts(%q) after sync timeout = %d, want 1", pool.Name, got)
+		}
+		h.refreshAndAssertIdle()
+	})
+}

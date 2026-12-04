@@ -17,6 +17,7 @@ package gke
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -168,6 +169,7 @@ type fakeExtendedGkeManager struct {
 	poolsByName        map[string]*gkeclient.NodePool
 	clusterPools       map[string]*gkeclient.NodePool
 	hiddenFromCluster  map[string]bool
+	getClusterErr      error
 	createScripts      map[string][]error
 	deleteErrs         map[string]error
 	createGates        map[string]chan struct{}
@@ -177,6 +179,7 @@ type fakeExtendedGkeManager struct {
 	startedOps         []string
 	createAttemptTimes map[string][]time.Time
 	deleteAttemptCount map[string]int
+	refreshCount       int
 	refreshForceCount  int
 }
 
@@ -259,6 +262,12 @@ func (f *fakeExtendedGkeManager) setHiddenFromCluster(poolName string, hidden bo
 	f.hiddenFromCluster[poolName] = hidden
 }
 
+func (f *fakeExtendedGkeManager) setGetClusterErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.getClusterErr = err
+}
+
 func (f *fakeExtendedGkeManager) activeOpCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -295,6 +304,12 @@ func (f *fakeExtendedGkeManager) deleteAttempts(poolName string) int {
 	return f.deleteAttemptCount[poolName]
 }
 
+func (f *fakeExtendedGkeManager) refreshCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refreshCount
+}
+
 func (f *fakeExtendedGkeManager) refreshForceCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -302,6 +317,9 @@ func (f *fakeExtendedGkeManager) refreshForceCallCount() int {
 }
 
 func (f *fakeExtendedGkeManager) Refresh() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshCount++
 	return nil
 }
 
@@ -402,6 +420,9 @@ func (f *fakeExtendedGkeManager) DeleteNodePoolNoRefresh(mig *GkeMig) error {
 func (f *fakeExtendedGkeManager) GetCluster() (gkeclient.Cluster, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.getClusterErr != nil {
+		return gkeclient.Cluster{}, f.getClusterErr
+	}
 	var pools []gkeclient.NodePool
 	for name, pool := range f.clusterPools {
 		if f.hiddenFromCluster[name] {
@@ -432,6 +453,10 @@ func (f *fakeExtendedGkeManager) GetDeploymentType(_ gce.GceRef, _ *gkeclient.No
 	return DeploymentTypeUnspecified
 }
 
+func (f *fakeExtendedGkeManager) PopRecommendation(_ string) (ScaleUpRecommendation, bool) {
+	return ScaleUpRecommendation{}, false
+}
+
 // fakeNodeGroupInitializer implements interfaces.AsyncNodeGroupUpdater and
 // interfaces.AsyncNodeGroupInitializer with deterministic per-call gating.
 type fakeNodeGroupInitializer struct {
@@ -439,10 +464,13 @@ type fakeNodeGroupInitializer struct {
 	called  chan struct{}
 	release chan struct{}
 
-	mu          sync.Mutex
-	blocking    bool
-	targetSizes map[string]int64
-	results     []interfaces.AsyncCreateNodePoolResult
+	mu            sync.Mutex
+	blocking      bool
+	active        int
+	peakActive    int
+	targetSizes   map[string]int64
+	results       []interfaces.AsyncCreateNodePoolResult
+	observedSizes []map[string]int64
 }
 
 func newFakeNodeGroupInitializer(ctx context.Context) *fakeNodeGroupInitializer {
@@ -499,10 +527,21 @@ func (i *fakeNodeGroupInitializer) ChangeTargetSize(nodeGroupName string, delta 
 
 func (i *fakeNodeGroupInitializer) InitializeNodeGroup(result interfaces.AsyncCreateNodePoolResult) {
 	i.mu.Lock()
+	i.active++
+	if i.active > i.peakActive {
+		i.peakActive = i.active
+	}
 	i.results = append(i.results, result)
+	i.observedSizes = append(i.observedSizes, maps.Clone(i.targetSizes))
 	shouldBlock := i.blocking
 	i.mu.Unlock()
 	i.called <- struct{}{}
+
+	defer func() {
+		i.mu.Lock()
+		i.active--
+		i.mu.Unlock()
+	}()
 
 	if shouldBlock {
 		select {
@@ -518,10 +557,22 @@ func (i *fakeNodeGroupInitializer) callCount() int {
 	return len(i.results)
 }
 
+func (i *fakeNodeGroupInitializer) peakConcurrentCalls() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.peakActive
+}
+
 func (i *fakeNodeGroupInitializer) resultsCopy() []interfaces.AsyncCreateNodePoolResult {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return slices.Clone(i.results)
+}
+
+func (i *fakeNodeGroupInitializer) observedSizeAt(callIndex int, nodeGroupName string) int64 {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.observedSizes[callIndex][nodeGroupName]
 }
 
 // fakeNodeGroupFinalizer implements interfaces.AsyncNodeGroupFinalizer with
