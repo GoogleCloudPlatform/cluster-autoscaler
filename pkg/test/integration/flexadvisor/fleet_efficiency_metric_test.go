@@ -627,3 +627,240 @@ func TestFleetEfficiency_AllocationStrategyMetrics_ExperimentDisabled(t *testing
 		}
 	})
 }
+
+func totalScoreGapSamples(getter func(metrics.FleetEfficiencyNodeGroupType, metrics.FleetEfficiencyProvisioningMode) (uint64, float64, error)) (uint64, error) {
+	var total uint64
+	nodeGroupTypes := []metrics.FleetEfficiencyNodeGroupType{
+		metrics.FleetEfficiencyNodeGroupTypeExisting,
+		metrics.FleetEfficiencyNodeGroupTypeNew,
+	}
+	provisioningModes := []metrics.FleetEfficiencyProvisioningMode{
+		metrics.FleetEfficiencyProvisioningModeOnDemand,
+		metrics.FleetEfficiencyProvisioningModeSpot,
+		metrics.FleetEfficiencyProvisioningModeFlexStart,
+		metrics.FleetEfficiencyProvisioningModeUnknown,
+	}
+	for _, ngType := range nodeGroupTypes {
+		for _, mode := range provisioningModes {
+			count, _, err := getter(ngType, mode)
+			if err != nil {
+				return 0, err
+			}
+			total += count
+		}
+	}
+	return total, nil
+}
+
+// TestFleetEfficiency_ScoreGapMetrics verifies that fleet_efficiency_existing_node_group_score_gaps
+// and fleet_efficiency_selected_score_gaps record raw GCE score gaps end-to-end across direct selection,
+// ExistingNodeGroupScoreBonus, ScoreTolerance tie-break fallback, and existing-only scale-ups.
+func TestFleetEfficiency_ScoreGapMetrics(t *testing.T) {
+	type wantGap struct {
+		ngType metrics.FleetEfficiencyNodeGroupType
+		value  float64
+	}
+
+	tests := []struct {
+		name              string
+		nodePools         []*gke_api_beta.NodePool
+		priorities        []v1.Priority
+		autoCreation      bool
+		guidances         []fake.CapacityGuidance
+		stringFlags       map[string]string
+		wantNodeSubstring string
+		wantExistingGap   *wantGap
+		wantSelectedGap   wantGap
+	}{
+		{
+			name: "mixed existing and NAP where NAP wins records existing gap and zero selected gap",
+			nodePools: []*gke_api_beta.NodePool{
+				integration.EmptyNodePool("pool-existing").WithMachineType("n2-standard-4").WithLocations(ZoneA, ZoneB, ZoneC).WithCCCLabel("test-ccc").Build(),
+			},
+			priorities: []v1.Priority{
+				{
+					Nodepools:          []string{"pool-existing"},
+					PriorityScore:      new(100),
+					AllocationStrategy: new(v1.AllocationStrategyFleetEfficiency),
+				},
+				{
+					MachineType:        new("n2-standard-8"),
+					PriorityScore:      new(100),
+					AllocationStrategy: new(v1.AllocationStrategyFleetEfficiency),
+				},
+			},
+			autoCreation: true,
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneA).WithScore(0.76),
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneB).WithScore(0.76),
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneC).WithScore(0.76),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneA).WithScore(0.80),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneB).WithScore(0.80),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneC).WithScore(0.80),
+			},
+			wantNodeSubstring: "n2-standard-8",
+			wantExistingGap:   &wantGap{ngType: metrics.FleetEfficiencyNodeGroupTypeNew, value: 0.04},
+			wantSelectedGap:   wantGap{ngType: metrics.FleetEfficiencyNodeGroupTypeNew, value: 0},
+		},
+		{
+			name: "existing node group bonus selects existing while histograms record raw GCE score gaps",
+			nodePools: []*gke_api_beta.NodePool{
+				integration.EmptyNodePool("pool-existing").WithMachineType("n2-standard-4").WithLocations(ZoneA, ZoneB, ZoneC).WithCCCLabel("test-ccc").Build(),
+			},
+			priorities: []v1.Priority{
+				{
+					Nodepools:          []string{"pool-existing"},
+					PriorityScore:      new(100),
+					AllocationStrategy: new(v1.AllocationStrategyFleetEfficiency),
+				},
+				{
+					MachineType:        new("n2-standard-8"),
+					PriorityScore:      new(100),
+					AllocationStrategy: new(v1.AllocationStrategyFleetEfficiency),
+				},
+			},
+			autoCreation: true,
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneA).WithScore(0.76),
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneB).WithScore(0.76),
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneC).WithScore(0.76),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneA).WithScore(0.80),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneB).WithScore(0.80),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneC).WithScore(0.80),
+			},
+			stringFlags: map[string]string{
+				experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "0.05",
+			},
+			wantNodeSubstring: "pool-existing",
+			wantExistingGap:   &wantGap{ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, value: 0.04},
+			wantSelectedGap:   wantGap{ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, value: 0.04},
+		},
+		{
+			name: "score tolerance tie-break via lowest-cost fallback picks existing and records both gaps",
+			nodePools: []*gke_api_beta.NodePool{
+				integration.EmptyNodePool("pool-existing").WithMachineType("n2-standard-4").WithLocations(ZoneA, ZoneB, ZoneC).WithCCCLabel("test-ccc").Build(),
+			},
+			priorities: []v1.Priority{
+				{
+					Nodepools:          []string{"pool-existing"},
+					PriorityScore:      new(100),
+					AllocationStrategy: new(v1.AllocationStrategyFleetEfficiency),
+				},
+				{
+					MachineType:        new("n2-standard-8"),
+					PriorityScore:      new(100),
+					AllocationStrategy: new(v1.AllocationStrategyFleetEfficiency),
+				},
+			},
+			autoCreation: true,
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneA).WithScore(0.76),
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneB).WithScore(0.76),
+				fake.NewGuidance("n2-standard-4").WithZone(ZoneC).WithScore(0.76),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneA).WithScore(0.80),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneB).WithScore(0.80),
+				fake.NewGuidance("n2-standard-8").WithZone(ZoneC).WithScore(0.80),
+			},
+			stringFlags: map[string]string{
+				experiments.FleetEfficiencyStrategyScoreToleranceFlag: "0.05",
+			},
+			wantNodeSubstring: "pool-existing",
+			wantExistingGap:   &wantGap{ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, value: 0.04},
+			wantSelectedGap:   wantGap{ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, value: 0.04},
+		},
+		{
+			name: "all-existing pools observe selected gap only",
+			nodePools: []*gke_api_beta.NodePool{
+				integration.EmptyNodePool("pool-low").WithMachineType("e2-standard-4").WithLocations(ZoneA, ZoneB, ZoneC).WithCCCLabel("test-ccc").Build(),
+				integration.EmptyNodePool("pool-high").WithMachineType("e2-standard-8").WithLocations(ZoneA, ZoneB, ZoneC).WithCCCLabel("test-ccc").Build(),
+			},
+			priorities: []v1.Priority{
+				{
+					Nodepools:          []string{"pool-low", "pool-high"},
+					PriorityScore:      new(100),
+					AllocationStrategy: new(v1.AllocationStrategyFleetEfficiency),
+				},
+			},
+			guidances: []fake.CapacityGuidance{
+				fake.NewGuidance("e2-standard-4").WithZone(ZoneA).WithScore(0.20),
+				fake.NewGuidance("e2-standard-4").WithZone(ZoneB).WithScore(0.20),
+				fake.NewGuidance("e2-standard-4").WithZone(ZoneC).WithScore(0.20),
+				fake.NewGuidance("e2-standard-8").WithZone(ZoneA).WithScore(0.90),
+				fake.NewGuidance("e2-standard-8").WithZone(ZoneB).WithScore(0.90),
+				fake.NewGuidance("e2-standard-8").WithZone(ZoneC).WithScore(0.90),
+			},
+			wantNodeSubstring: "pool-high",
+			wantSelectedGap:   wantGap{ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, value: 0},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cccCrd := ccc.NewComputeClassBuilder("test-ccc").
+				WithNodePoolAutoCreation(tc.autoCreation).
+				WithPriorities(tc.priorities...).
+				Build()
+
+			overrides := []integration.Option[*internalopts.AutoscalingOptions]{
+				integration.WithMaxMemoryTotal(140 * 1024 * 1024 * 1024),
+				integration.WithFlexAdvisorEnabled(),
+				integration.WithBalanceSimilarNodeGroups(),
+			}
+			if tc.autoCreation {
+				overrides = append(overrides, integration.WithAutoProvisioningEnabled())
+			}
+
+			testConfig := integration.NewTestConfig().
+				WithNodePools(tc.nodePools...).
+				WithCccCrds(cccCrd).
+				WithExperimentOverrides(nil, tc.stringFlags).
+				WithClusterOverrides(
+					integration.WithClusterAutoProvisioningEnabled(),
+					integration.WithAutoprovisioningLocations(ZoneA, ZoneB, ZoneC),
+				).
+				WithOverrides(overrides...)
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer integration_synctest.TearDown(cancel)
+
+				infra := integration.SetupInfrastructure(ctx, t)
+				infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(tc.guidances...)
+
+				autoscaler := integration.MustSetupAutoscaler(ctx, t, testConfig, infra)
+
+				PrimeFlexAdvisorCache(ctx, t, autoscaler, infra, "test-ccc")
+				metrics.ResetAllForTest()
+
+				infra.Fakes.K8s.AddPod(tu.BuildTestPod("fe-score-gap-pod", 3000, 12000, pod.WithCCC("test-ccc"), tu.MarkUnschedulable()))
+
+				integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, time.Second)
+				infra.Fakes.RunScheduler(ctx, t)
+
+				updatedPod, err := infra.Fakes.KubeClient.CoreV1().Pods("default").Get(ctx, "fe-score-gap-pod", metav1.GetOptions{})
+				assert.NoError(t, err)
+				assert.Contains(t, updatedPod.Spec.NodeName, tc.wantNodeSubstring)
+
+				existingSamples, err := totalScoreGapSamples(metrics.GetFleetEfficiencyExistingNodeGroupScoreGapForTest)
+				assert.NoError(t, err)
+				if tc.wantExistingGap != nil {
+					assert.Equal(t, uint64(1), existingSamples)
+					count, sum, err := metrics.GetFleetEfficiencyExistingNodeGroupScoreGapForTest(tc.wantExistingGap.ngType, metrics.FleetEfficiencyProvisioningModeOnDemand)
+					assert.NoError(t, err)
+					assert.Equal(t, uint64(1), count)
+					assert.InDelta(t, tc.wantExistingGap.value, sum, 1e-9)
+				} else {
+					assert.Equal(t, uint64(0), existingSamples)
+				}
+
+				selectedSamples, err := totalScoreGapSamples(metrics.GetFleetEfficiencySelectedScoreGapForTest)
+				assert.NoError(t, err)
+				assert.Equal(t, uint64(1), selectedSamples)
+				count, sum, err := metrics.GetFleetEfficiencySelectedScoreGapForTest(tc.wantSelectedGap.ngType, metrics.FleetEfficiencyProvisioningModeOnDemand)
+				assert.NoError(t, err)
+				assert.Equal(t, uint64(1), count)
+				assert.InDelta(t, tc.wantSelectedGap.value, sum, 1e-9)
+			})
+		})
+	}
+}

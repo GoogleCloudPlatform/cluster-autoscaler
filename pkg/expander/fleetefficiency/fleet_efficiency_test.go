@@ -2822,17 +2822,27 @@ func TestFleetEfficiencyFilter_BinpackerExpanderAwaitBudget(t *testing.T) {
 }
 
 type recordingFallback struct {
-	called   bool
-	received []expander.Option
+	called            bool
+	received          []expander.Option
+	selectNodeGroupID string
+	returnNil         bool
 }
 
 func (r *recordingFallback) BestOption(_ context.Context, candidates []expander.Option, _ map[string]*framework.NodeInfo) *expander.Option {
 	r.called = true
 	r.received = append([]expander.Option(nil), candidates...)
-	if len(candidates) == 0 {
+	if r.returnNil || len(candidates) == 0 {
 		return nil
 	}
 	selected := candidates[0]
+	if r.selectNodeGroupID != "" {
+		for _, opt := range candidates {
+			if opt.NodeGroup != nil && opt.NodeGroup.Id() == r.selectNodeGroupID {
+				selected = opt
+				break
+			}
+		}
+	}
 	return &selected
 }
 
@@ -3339,6 +3349,391 @@ func TestFleetEfficiencyFilter_ExistingNodeGroupScoreBonus(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, float64(1), scaleupCount)
 			flexAdvisor.AssertExpectations(t)
+		})
+	}
+}
+
+func totalScoreGapSamples(getter func(metrics.FleetEfficiencyNodeGroupType, metrics.FleetEfficiencyProvisioningMode) (uint64, float64, error)) (uint64, error) {
+	var total uint64
+	nodeGroupTypes := []metrics.FleetEfficiencyNodeGroupType{
+		metrics.FleetEfficiencyNodeGroupTypeExisting,
+		metrics.FleetEfficiencyNodeGroupTypeNew,
+	}
+	provisioningModes := []metrics.FleetEfficiencyProvisioningMode{
+		metrics.FleetEfficiencyProvisioningModeOnDemand,
+		metrics.FleetEfficiencyProvisioningModeSpot,
+		metrics.FleetEfficiencyProvisioningModeFlexStart,
+		metrics.FleetEfficiencyProvisioningModeUnknown,
+	}
+	for _, ngType := range nodeGroupTypes {
+		for _, mode := range provisioningModes {
+			count, _, err := getter(ngType, mode)
+			if err != nil {
+				return 0, err
+			}
+			total += count
+		}
+	}
+	return total, nil
+}
+
+func TestFleetEfficiencyFilter_ScoreGapMetrics(t *testing.T) {
+	registerMetricsOnce.Do(metrics.RegisterAll)
+	fixture := newTestFixture()
+
+	optExisting1 := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-existing-1").SetGceRefName("pool-existing-1").SetGceRefZone("us-central1-a").SetExist(true).SetSpec(&gkeclient.NodePoolSpec{MachineType: "n1-standard-1"}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optExisting2 := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-existing-2").SetGceRefName("pool-existing-2").SetGceRefZone("us-central1-a").SetExist(true).SetSpec(&gkeclient.NodePoolSpec{MachineType: "n2-standard-2"}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optNew1 := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-new-1").SetGceRefName("pool-new-1").SetGceRefZone("us-central1-a").SetExist(false).SetAutoprovisioned(true).SetSpec(&gkeclient.NodePoolSpec{MachineType: "n2-standard-2"}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optNew2 := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-new-2").SetGceRefName("pool-new-2").SetGceRefZone("us-central1-a").SetExist(false).SetAutoprovisioned(true).SetSpec(&gkeclient.NodePoolSpec{MachineType: "n1-standard-4"}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optUpcoming := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetUpcoming().SetNodePoolName("pool-upcoming").SetGceRefName("pool-upcoming").SetGceRefZone("us-central1-a").SetSpec(&gkeclient.NodePoolSpec{MachineType: "n1-standard-1"}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optUpcomingBackedOff := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetUpcoming().SetNodePoolName("pool-upcoming-bo").SetGceRefName("pool-upcoming-bo").SetGceRefZone("us-central1-a").SetSpec(&gkeclient.NodePoolSpec{MachineType: "n1-standard-4"}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optNewSpot := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-new-spot").SetGceRefName("pool-new-spot").SetGceRefZone("us-central1-a").SetExist(false).SetAutoprovisioned(true).SetSpec(&gkeclient.NodePoolSpec{MachineType: "n2-standard-2", Spot: true}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optNewFlexStart := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-new-flex").SetGceRefName("pool-new-flex").SetGceRefZone("us-central1-a").SetExist(false).SetAutoprovisioned(true).SetSpec(&gkeclient.NodePoolSpec{MachineType: "n2-standard-2", FlexStart: true}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optSpecificReservation := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-res").SetGceRefName("pool-res").SetGceRefZone("us-central1-a").SetExist(true).SetSpec(&gkeclient.NodePoolSpec{
+			MachineType:         "n1-standard-1",
+			ReservationAffinity: &gke_api_beta.ReservationAffinity{ConsumeReservationType: gkeclient.ReservationAffinitySpecific},
+		}).Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+
+	type wantGap struct {
+		observed bool
+		ngType   metrics.FleetEfficiencyNodeGroupType
+		mode     metrics.FleetEfficiencyProvisioningMode
+		value    float64
+	}
+
+	tests := []struct {
+		name             string
+		toleranceFlag    string
+		bonusFlag        string
+		boolFlags        map[string]bool
+		options          []expander.Option
+		backoff          base_backoff.Backoff
+		fallback         expander.Strategy
+		flexAdvisorSetup func(*instanceavailability.MockProvider)
+		wantExistingGap  wantGap
+		wantSelectedGap  wantGap
+	}{
+		{
+			name:      "existing node group bonus selects existing while metrics record raw GCE score gaps",
+			bonusFlag: "0.05",
+			options:   []expander.Option{optExisting1, optNew1},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.76})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantExistingGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.04},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.04},
+		},
+		{
+			name:    "mixed existing and new where new wins observes existing gap and zero selected gap",
+			options: []expander.Option{optExisting1, optNew1},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.65})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantExistingGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.15},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0},
+		},
+		{
+			name:          "mixed upcoming and new with fallback picking upcoming",
+			toleranceFlag: "0.05",
+			options:       []expander.Option{optNew1, optUpcoming},
+			fallback:      &recordingFallback{selectNodeGroupID: optUpcoming.NodeGroup.Id()},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.77})
+			},
+			wantExistingGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.03},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.03},
+		},
+		{
+			name:          "all-new options observe selected gap only",
+			toleranceFlag: "0.05",
+			options:       []expander.Option{optNew1, optNew2},
+			fallback:      &recordingFallback{selectNodeGroupID: optNew2.NodeGroup.Id()},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+				setupMockSnapshot(m, "n1-standard-4", map[string]float64{"us-central1-a": 0.76})
+			},
+			wantExistingGap: wantGap{observed: false},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.04},
+		},
+		{
+			name:    "all-existing options observe selected gap only",
+			options: []expander.Option{optExisting1, optExisting2},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.50})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.90})
+			},
+			wantExistingGap: wantGap{observed: false},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeExisting, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0},
+		},
+		{
+			name:     "scoring error fallback after scoring earlier option skips both metrics",
+			options:  []expander.Option{optExisting1, optNew1},
+			fallback: &recordingFallback{},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.70})
+				m.On("GetAvailabilitySnapshot", mock.Anything, mock.MatchedBy(func(key string) bool {
+					return strings.Contains(key, "n2-standard-2")
+				})).Return((*instanceavailability.Snapshot)(nil), errors.New("missing")).Once()
+			},
+			wantExistingGap: wantGap{observed: false},
+			wantSelectedGap: wantGap{observed: false},
+		},
+		{
+			name:             "pre-scoring fallback on specific reservation skips both metrics",
+			options:          []expander.Option{optSpecificReservation, optNew1},
+			fallback:         &recordingFallback{},
+			flexAdvisorSetup: flexAdvisorNotCalledSetup,
+			wantExistingGap:  wantGap{observed: false},
+			wantSelectedGap:  wantGap{observed: false},
+		},
+		{
+			name:    "spot provisioning mode label",
+			options: []expander.Option{optExisting1, optNewSpot},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.60})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.85})
+			},
+			wantExistingGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeSpot, value: 0.25},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeSpot, value: 0},
+		},
+		{
+			name: "flex_start provisioning mode label",
+			boolFlags: map[string]bool{
+				experiments.FlexAdvisorDWSEnabledFlag:      true,
+				experiments.FlexAdvisorDWSMinCAVersionFlag: true,
+			},
+			options: []expander.Option{optExisting1, optNewFlexStart},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.70})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.90})
+			},
+			wantExistingGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeFlexStart, value: 0.20},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeFlexStart, value: 0},
+		},
+		{
+			name:    "only upcoming option backed off does not count as healthy existing for existing gap",
+			options: []expander.Option{optUpcoming, optNew1},
+			backoff: newFakeBackoff().withBackedOffUncreated("n1-standard-1", "us-central1-a"),
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.95})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantExistingGap: wantGap{observed: false},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0},
+		},
+		{
+			name:    "backed off upcoming option excluded from bestExistingScore when healthy existing also exists",
+			options: []expander.Option{optUpcomingBackedOff, optExisting1, optNew1},
+			backoff: newFakeBackoff().withBackedOffUncreated("n1-standard-4", "us-central1-a"),
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-4", map[string]float64{"us-central1-a": 0.99})
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.40})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantExistingGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.40},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0},
+		},
+		{
+			name:     "all options backed off skips both metrics",
+			options:  []expander.Option{optUpcoming, optNew1},
+			fallback: &recordingFallback{},
+			backoff: newFakeBackoff().
+				withBackedOffUncreated("n1-standard-1", "us-central1-a").
+				withBackedOffUncreated("n2-standard-2", "us-central1-a"),
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.80})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantExistingGap: wantGap{observed: false},
+			wantSelectedGap: wantGap{observed: false},
+		},
+		{
+			name:          "tie break with nil fallback skips both metrics",
+			toleranceFlag: "0.05",
+			options:       []expander.Option{optExisting1, optNew1},
+			fallback:      nil,
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.78})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantExistingGap: wantGap{observed: false},
+			wantSelectedGap: wantGap{observed: false},
+		},
+		{
+			name:          "multiple existing options where highest raw score is existing and fallback picks new",
+			toleranceFlag: "0.05",
+			options:       []expander.Option{optExisting1, optExisting2, optNew2},
+			fallback:      &recordingFallback{selectNodeGroupID: optNew2.NodeGroup.Id()},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.85})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.60})
+				setupMockSnapshot(m, "n1-standard-4", map[string]float64{"us-central1-a": 0.82})
+			},
+			wantExistingGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0},
+			wantSelectedGap: wantGap{observed: true, ngType: metrics.FleetEfficiencyNodeGroupTypeNew, mode: metrics.FleetEfficiencyProvisioningModeOnDemand, value: 0.03},
+		},
+		{
+			name:          "tie break with fallback returning nil skips both metrics",
+			toleranceFlag: "0.05",
+			options:       []expander.Option{optExisting1, optNew1},
+			fallback:      &recordingFallback{returnNil: true},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.78})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantExistingGap: wantGap{observed: false},
+			wantSelectedGap: wantGap{observed: false},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics.ResetAllForTest()
+
+			flexAdvisor := &instanceavailability.MockProvider{}
+			tc.flexAdvisorSetup(flexAdvisor)
+
+			lister := listerutils.NewMockCrdListerWithLabel([]crd.CRD{fixture.crdRuleFleet}, gkelabels.ComputeClassLabel)
+			lister.SetDefaultCrdName(fixture.crdRuleFleet.Name())
+
+			cloudProvider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
+				WithAutoprovisioningLocations("us-central1-a").
+				Build()
+
+			var stringFlags map[string]string
+			if tc.toleranceFlag != "" || tc.bonusFlag != "" {
+				stringFlags = map[string]string{}
+				if tc.toleranceFlag != "" {
+					stringFlags[experiments.FleetEfficiencyStrategyScoreToleranceFlag] = tc.toleranceFlag
+				}
+				if tc.bonusFlag != "" {
+					stringFlags[experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag] = tc.bonusFlag
+				}
+			}
+			em := experiments.NewMockManagerWithOptions(version.Version{}, tc.boolFlags, stringFlags)
+			optionsTracker := optstracking.NewOptionsTracker(options.AutoscalingOptions{}, em)
+
+			filter := NewFilter(
+				flexAdvisor,
+				lister,
+				nil,
+				tc.fallback,
+				cloudProvider,
+				localssdsize.NewSimpleLocalSSDProvider(),
+				options.ClusterDefaultAllocationStrategyLowestCost,
+				true,
+				em,
+				tc.backoff,
+				optionsTracker,
+				nil,
+			)
+
+			_ = filter.BestOptions(t.Context(), tc.options, map[string]*framework.NodeInfo{})
+			flexAdvisor.AssertExpectations(t)
+
+			existingSamples, err := totalScoreGapSamples(metrics.GetFleetEfficiencyExistingNodeGroupScoreGapForTest)
+			assert.NoError(t, err)
+			if tc.wantExistingGap.observed {
+				assert.Equal(t, uint64(1), existingSamples)
+				count, sum, err := metrics.GetFleetEfficiencyExistingNodeGroupScoreGapForTest(tc.wantExistingGap.ngType, tc.wantExistingGap.mode)
+				assert.NoError(t, err)
+				assert.Equal(t, uint64(1), count)
+				assert.InDelta(t, tc.wantExistingGap.value, sum, 1e-9)
+			} else {
+				assert.Equal(t, uint64(0), existingSamples)
+			}
+
+			selectedSamples, err := totalScoreGapSamples(metrics.GetFleetEfficiencySelectedScoreGapForTest)
+			assert.NoError(t, err)
+			if tc.wantSelectedGap.observed {
+				assert.Equal(t, uint64(1), selectedSamples)
+				count, sum, err := metrics.GetFleetEfficiencySelectedScoreGapForTest(tc.wantSelectedGap.ngType, tc.wantSelectedGap.mode)
+				assert.NoError(t, err)
+				assert.Equal(t, uint64(1), count)
+				assert.InDelta(t, tc.wantSelectedGap.value, sum, 1e-9)
+			} else {
+				assert.Equal(t, uint64(0), selectedSamples)
+			}
+		})
+	}
+}
+
+func TestProvisioningMode(t *testing.T) {
+	tests := []struct {
+		name      string
+		nodeGroup cloudprovider.NodeGroup
+		want      metrics.FleetEfficiencyProvisioningMode
+	}{
+		{
+			name:      "non-GKE node group",
+			nodeGroup: testprovider.NewTestNodeGroup("non-gke", 0, 0, 0, false, false, "", nil, nil),
+			want:      metrics.FleetEfficiencyProvisioningModeUnknown,
+		},
+		{
+			name:      "GKE node group with nil spec",
+			nodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-nil").SetSpec(nil).Build(),
+			want:      metrics.FleetEfficiencyProvisioningModeUnknown,
+		},
+		{
+			name:      "on-demand",
+			nodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-od").SetSpec(&gkeclient.NodePoolSpec{}).Build(),
+			want:      metrics.FleetEfficiencyProvisioningModeOnDemand,
+		},
+		{
+			name:      "spot",
+			nodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-spot").SetSpec(&gkeclient.NodePoolSpec{Spot: true}).Build(),
+			want:      metrics.FleetEfficiencyProvisioningModeSpot,
+		},
+		{
+			name:      "flex_start takes precedence over spot",
+			nodeGroup: gke.NewTestGkeMigBuilder().SetNodePoolName("pool-flex").SetSpec(&gkeclient.NodePoolSpec{FlexStart: true, Spot: true}).Build(),
+			want:      metrics.FleetEfficiencyProvisioningModeFlexStart,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, provisioningMode(tc.nodeGroup))
 		})
 	}
 }

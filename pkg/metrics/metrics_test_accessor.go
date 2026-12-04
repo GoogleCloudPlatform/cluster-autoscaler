@@ -53,6 +53,34 @@ func GetScaleupsWithAllocationStrategyCountForTest(requestedStrategy string, fal
 	return testutil.GetCounterMetricValue(counter)
 }
 
+// GetFleetEfficiencyExistingNodeGroupScoreGapForTest returns the sample count and sum for given labels (only for tests).
+func GetFleetEfficiencyExistingNodeGroupScoreGapForTest(selectedNodeGroupType FleetEfficiencyNodeGroupType, provisioningMode FleetEfficiencyProvisioningMode) (uint64, float64, error) {
+	observer := fleetEfficiencyExistingNodeGroupScoreGaps.WithLabelValues(string(selectedNodeGroupType), string(provisioningMode))
+	count, err := testutil.GetHistogramMetricCount(observer)
+	if err != nil {
+		return 0, 0, err
+	}
+	sum, err := testutil.GetHistogramMetricValue(observer)
+	if err != nil {
+		return 0, 0, err
+	}
+	return count, sum, nil
+}
+
+// GetFleetEfficiencySelectedScoreGapForTest returns the sample count and sum for given labels (only for tests).
+func GetFleetEfficiencySelectedScoreGapForTest(selectedNodeGroupType FleetEfficiencyNodeGroupType, provisioningMode FleetEfficiencyProvisioningMode) (uint64, float64, error) {
+	observer := fleetEfficiencySelectedScoreGaps.WithLabelValues(string(selectedNodeGroupType), string(provisioningMode))
+	count, err := testutil.GetHistogramMetricCount(observer)
+	if err != nil {
+		return 0, 0, err
+	}
+	sum, err := testutil.GetHistogramMetricValue(observer)
+	if err != nil {
+		return 0, 0, err
+	}
+	return count, sum, nil
+}
+
 // GetCCStatusUpdatesCountForTest returns the current count for a given status (only for tests).
 func GetCCStatusUpdatesCountForTest(status string) (float64, error) {
 	counter := ccStatusUpdatesTotal.WithLabelValues(status)

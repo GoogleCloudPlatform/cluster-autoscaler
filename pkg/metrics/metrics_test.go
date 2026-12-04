@@ -609,3 +609,26 @@ func TestRegisterLookaheadChurnEvent(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, float64(1), e4aCount)
 }
+
+func TestObserveFleetEfficiencyScoreGaps(t *testing.T) {
+	registerOnce.Do(RegisterAll)
+	ResetAllForTest()
+
+	assert.Equal(t, "cluster_autoscaler_fleet_efficiency_existing_node_group_score_gaps", fleetEfficiencyExistingNodeGroupScoreGaps.FQName())
+	assert.Equal(t, "cluster_autoscaler_fleet_efficiency_selected_score_gaps", fleetEfficiencySelectedScoreGaps.FQName())
+	assert.Equal(t, FleetEfficiencyScoreGapBuckets, fleetEfficiencyExistingNodeGroupScoreGaps.Buckets)
+	assert.Equal(t, FleetEfficiencyScoreGapBuckets, fleetEfficiencySelectedScoreGaps.Buckets)
+
+	ObserveFleetEfficiencyExistingNodeGroupScoreGap(FleetEfficiencyNodeGroupTypeNew, FleetEfficiencyProvisioningModeOnDemand, 0.12)
+	ObserveFleetEfficiencySelectedScoreGap(FleetEfficiencyNodeGroupTypeExisting, FleetEfficiencyProvisioningModeSpot, 0.03)
+
+	existingCount, existingSum, err := GetFleetEfficiencyExistingNodeGroupScoreGapForTest(FleetEfficiencyNodeGroupTypeNew, FleetEfficiencyProvisioningModeOnDemand)
+	assert.NoError(t, err)
+	assert.Equal(t, uint64(1), existingCount)
+	assert.InDelta(t, 0.12, existingSum, 1e-9)
+
+	selectedCount, selectedSum, err := GetFleetEfficiencySelectedScoreGapForTest(FleetEfficiencyNodeGroupTypeExisting, FleetEfficiencyProvisioningModeSpot)
+	assert.NoError(t, err)
+	assert.Equal(t, uint64(1), selectedCount)
+	assert.InDelta(t, 0.03, selectedSum, 1e-9)
+}
