@@ -41,7 +41,7 @@ func NewNodeStateManagerFromInformer(
 					}
 				},
 				DeleteFunc: func(obj interface{}) {
-					if node, ok := obj.(*v1.Node); ok {
+					if node, ok := deletedNode(obj); ok {
 						handler.OnDelete(node)
 					}
 				},
@@ -49,4 +49,14 @@ func NewNodeStateManagerFromInformer(
 		return err
 	}
 	return NewNodeStateManager(register, opts...)
+}
+
+// deletedNode returns the node of a delete event. If the watch dropped before
+// the deletion was seen, the informer passes a tombstone instead of the node.
+func deletedNode(obj any) (*v1.Node, bool) {
+	if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		obj = tombstone.Obj
+	}
+	node, ok := obj.(*v1.Node)
+	return node, ok
 }
