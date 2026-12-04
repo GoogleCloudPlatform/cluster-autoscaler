@@ -109,11 +109,29 @@ type LookaheadPodInjectionProcessor struct {
 	emptyClusterEligibility EmptyClusterEligibility
 }
 
-// NewLookaheadPodInjectionProcessor return an instance of LookaheadPodInjectionProcessor.
-func NewLookaheadPodInjectionProcessor(laPodProvider lookaheadbuffer.PodProvider, strategyProvider strategyProvider, limiter limiter, mcp *machinetypes.MachineConfigProvider, systemPodsClassifier systempods.Classifier, cccLister lister.Lister, calc calculator.Calculator, metrics metrics, lookaheadChurnTracker lookaheadChurnTracker, emptyClusterEligibility EmptyClusterEligibility) *LookaheadPodInjectionProcessor {
+// PodInjectionConfig holds dependencies for LookaheadPodInjectionProcessor.
+type PodInjectionConfig struct {
+	PodProvider           lookaheadbuffer.PodProvider
+	StrategyProvider      strategyProvider
+	Limiter               limiter
+	MachineConfigProvider *machinetypes.MachineConfigProvider
+	SystemPodsClassifier  systempods.Classifier
+	CCCLister             lister.Lister
+	Calculator            calculator.Calculator
+	Metrics               metrics
+	// ChurnTracker reports whether lookahead for a workload separation is backed off because of
+	// lookahead churn. Optional; if nil, churn backoff is skipped.
+	ChurnTracker lookaheadChurnTracker
+	// EmptyClusterEligibility returns the workload ID for empty-cluster EK lookahead on a cluster
+	// without scheduled user pods. Optional; if nil, empty clusters get no lookahead pods.
+	EmptyClusterEligibility EmptyClusterEligibility
+}
+
+// NewLookaheadPodInjectionProcessor returns an instance of LookaheadPodInjectionProcessor.
+func NewLookaheadPodInjectionProcessor(cfg PodInjectionConfig) *LookaheadPodInjectionProcessor {
 	sampleNodesPerMachineFamily := map[string]*apiv1.Node{}
-	for _, family := range mcp.ResizableFamilyNames() {
-		sampleNode, err := getSampleDefaultBiggestNode(calc, family)
+	for _, family := range cfg.MachineConfigProvider.ResizableFamilyNames() {
+		sampleNode, err := getSampleDefaultBiggestNode(cfg.Calculator, family)
 		if err != nil {
 			klog.Errorf("Failed to get sample node in LookaheadPodInjectionProcessor pod list processor: %v", err)
 			continue
@@ -122,16 +140,16 @@ func NewLookaheadPodInjectionProcessor(laPodProvider lookaheadbuffer.PodProvider
 	}
 
 	return &LookaheadPodInjectionProcessor{
-		laPodProvider:               laPodProvider,
-		strategyProvider:            strategyProvider,
-		mcp:                         mcp,
-		limiter:                     limiter,
-		systemPodsClassifier:        systemPodsClassifier,
-		cccLister:                   cccLister,
-		metrics:                     metrics,
+		laPodProvider:               cfg.PodProvider,
+		strategyProvider:            cfg.StrategyProvider,
+		mcp:                         cfg.MachineConfigProvider,
+		limiter:                     cfg.Limiter,
+		systemPodsClassifier:        cfg.SystemPodsClassifier,
+		cccLister:                   cfg.CCCLister,
+		metrics:                     cfg.Metrics,
 		sampleNodesPerMachineFamily: sampleNodesPerMachineFamily,
-		lookaheadChurnTracker:       lookaheadChurnTracker,
-		emptyClusterEligibility:     emptyClusterEligibility,
+		lookaheadChurnTracker:       cfg.ChurnTracker,
+		emptyClusterEligibility:     cfg.EmptyClusterEligibility,
 	}
 }
 
