@@ -156,9 +156,9 @@ func (h *asyncMgrTestHarness) refreshAndAssertIdle() {
 }
 
 // fakeExtendedGkeManager is a mutex-synchronized fake extendedGkeManager that
-// records concurrency and operation attempts without relying on testify/mock
-// expectations. Unimplemented interface methods panic via the nil embedded
-// extendedGkeManager if called unexpectedly.
+// records concurrency, operation attempts, and refresh calls without relying on
+// testify/mock expectations. Unimplemented interface methods panic via the nil
+// embedded extendedGkeManager if called unexpectedly.
 type fakeExtendedGkeManager struct {
 	extendedGkeManager
 	ctx context.Context
@@ -169,6 +169,7 @@ type fakeExtendedGkeManager struct {
 	clusterPools       map[string]*gkeclient.NodePool
 	hiddenFromCluster  map[string]bool
 	createScripts      map[string][]error
+	deleteErrs         map[string]error
 	createGates        map[string]chan struct{}
 	deleteGates        map[string]chan struct{}
 	activeOps          int
@@ -176,6 +177,7 @@ type fakeExtendedGkeManager struct {
 	startedOps         []string
 	createAttemptTimes map[string][]time.Time
 	deleteAttemptCount map[string]int
+	refreshForceCount  int
 }
 
 func newFakeExtendedGkeManager(ctx context.Context) *fakeExtendedGkeManager {
@@ -186,6 +188,7 @@ func newFakeExtendedGkeManager(ctx context.Context) *fakeExtendedGkeManager {
 		clusterPools:       make(map[string]*gkeclient.NodePool),
 		hiddenFromCluster:  make(map[string]bool),
 		createScripts:      make(map[string][]error),
+		deleteErrs:         make(map[string]error),
 		createGates:        make(map[string]chan struct{}),
 		deleteGates:        make(map[string]chan struct{}),
 		createAttemptTimes: make(map[string][]time.Time),
@@ -244,6 +247,12 @@ func (f *fakeExtendedGkeManager) setCreateScript(poolName string, errs ...error)
 	f.createScripts[poolName] = append([]error(nil), errs...)
 }
 
+func (f *fakeExtendedGkeManager) setDeleteErr(poolName string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleteErrs[poolName] = err
+}
+
 func (f *fakeExtendedGkeManager) setHiddenFromCluster(poolName string, hidden bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -280,11 +289,20 @@ func (f *fakeExtendedGkeManager) deleteAttempts(poolName string) int {
 	return f.deleteAttemptCount[poolName]
 }
 
+func (f *fakeExtendedGkeManager) refreshForceCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refreshForceCount
+}
+
 func (f *fakeExtendedGkeManager) Refresh() error {
 	return nil
 }
 
 func (f *fakeExtendedGkeManager) RefreshForce() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshForceCount++
 	return nil
 }
 
@@ -368,6 +386,9 @@ func (f *fakeExtendedGkeManager) DeleteNodePoolNoRefresh(mig *GkeMig) error {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.deleteErrs[nodePoolName]; err != nil {
+		return err
+	}
 	delete(f.clusterPools, nodePoolName)
 	return nil
 }
@@ -393,6 +414,10 @@ func (f *fakeExtendedGkeManager) GetAllNodePoolNames() sets.Set[string] {
 		names.Insert(name)
 	}
 	return names
+}
+
+func (f *fakeExtendedGkeManager) IsMigStable(_ gce.Mig) (bool, error) {
+	return true, nil
 }
 
 func (f *fakeExtendedGkeManager) SetInjectedMig(_, _ *GkeMig) {}
