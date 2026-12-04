@@ -219,6 +219,17 @@ test-in-docker: clean-binary docker-builder
 		'cd /tmpfs/gopath/src/k8s.io/gke-autoscaling/cluster-autoscaler && \
 	  CA_RUN_LONG_TESTS=${CA_RUN_LONG_TESTS} CA_MANUAL_TEST=${CA_MANUAL_TEST} ${TEST_ENVVARS} GOOS=$(GOOS) GOARCH=$(GOARCH) go test ${ARM_EMULATOR_PARAMS} ./...'
 
+.PHONY: verify-in-docker
+verify-in-docker: docker-builder
+	# safe.directory is required because the mounted repository is owned by the host user and git runs as root.
+	docker run -v ${GITROOT}:/tmpfs/gopath/src/k8s.io/gke-autoscaling/cluster-autoscaler \
+		-e GOCACHE=/tmpfs/gopath/src/k8s.io/gke-autoscaling/cluster-autoscaler/go-build \
+		-e GOLANGCI_LINT_CACHE=/tmpfs/gopath/src/k8s.io/gke-autoscaling/cluster-autoscaler/go-build/golangci-lint \
+		autoscaling-builder:latest bash -c \
+		'cd /tmpfs/gopath/src/k8s.io/gke-autoscaling/cluster-autoscaler && \
+		git config --global --add safe.directory "$$(pwd)" && \
+		hack/verify-all.sh -v'
+
 .PHONY: test-in-docker-no-internal-client
 test-in-docker-no-internal-client: clean-binary docker-builder
 	# GODEBUG=asynctimerchan=0 is required for the testing/synctest package.
