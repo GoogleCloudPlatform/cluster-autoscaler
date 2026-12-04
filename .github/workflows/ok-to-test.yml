@@ -19,6 +19,8 @@
 #   - Label added: the status is set on the current HEAD commit, if the CLA check passed.
 #   - New push:    the label is removed. The new commit has no status, so it is not imported
 #                  until a maintainer looks at it and adds the label again.
+#   - Label removed by a maintainer: the status of the current HEAD commit is set to failure,
+#                  so a commit allowed by mistake is no longer imported.
 # Only users with triage access or above can add labels. The label allows testing only; it
 # does not mean that the change is accepted.
 #
@@ -29,7 +31,7 @@ name: ok-to-test
 
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] PR code is never checked out or run.
-    types: [labeled, synchronize]
+    types: [labeled, unlabeled, synchronize]
     branches:
       - main
 
@@ -42,6 +44,11 @@ env:
 jobs:
   allow-testing:
     if: github.event.action == 'labeled' && github.event.label.name == 'ok-to-test'
+    # Shared with revoke: if the label is added and removed in quick succession, the runs go
+    # one after the other, so the last action wins.
+    concurrency:
+      group: ok-to-test-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -91,3 +98,22 @@ jobs:
             echo "::error::Could not remove the ok-to-test label."
             exit 1
           fi
+
+  revoke:
+    # Removals by this workflow do not trigger it: GitHub starts no runs for events caused by
+    # its token. So this only runs when a person removes the label.
+    if: github.event.action == 'unlabeled' && github.event.label.name == 'ok-to-test'
+    concurrency: # See allow-testing.
+      group: ok-to-test-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write # Set the ok-to-test status.
+    steps:
+      - name: Revoke the ok-to-test status
+        env:
+          STATUS_URL: repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api --method POST "${STATUS_URL}" --silent -f context=ok-to-test -f state=failure \
+            -f description="Testing no longer allowed: the ok-to-test label was removed."
