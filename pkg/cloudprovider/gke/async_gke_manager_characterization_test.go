@@ -22,6 +22,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/api/googleapi"
 	"k8s.io/apimachinery/pkg/util/sets"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
@@ -586,4 +587,258 @@ func TestAsyncMgr_CleanUpHandlesDeleteErrorsWithoutFinalizer(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAsyncMgr_CreateRetryBackoffScheduleAndCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		mig, pool := h.newPool("pool-429-backoff")
+		tooManyReqs := caerrors.NewAutoscalerError(gkeclient.GkeTooManyRequestsError, "too many concurrent operations")
+		h.fake.setCreateScript(pool.Name,
+			tooManyReqs,
+			tooManyReqs,
+			tooManyReqs,
+			tooManyReqs,
+			tooManyReqs,
+			tooManyReqs,
+		)
+
+		init := h.mustCreateAsync(mig)
+		// Blocking on awaitCalls lets synctest advance virtual time across the
+		// 2s+4s+8s+16s+30s+30s = 90s retry backoff until InitializeNodeGroup runs.
+		init.awaitCalls(t, 1)
+		synctest.Wait()
+
+		results := init.resultsCopy()
+		if len(results) != 1 || results[0].Error != nil {
+			t.Errorf("initializer(%q) results after 6 retries = %+v, want 1 successful result", pool.Name, results)
+		}
+
+		times := h.fake.createAttemptTimestamps(pool.Name)
+		if len(times) != 7 {
+			t.Fatalf("len(createAttemptTimestamps(%q)) = %d, want 7", pool.Name, len(times))
+		}
+		gotDelays := make([]time.Duration, 0, len(times)-1)
+		for i := 1; i < len(times); i++ {
+			gotDelays = append(gotDelays, times[i].Sub(times[i-1]))
+		}
+		wantDelays := []time.Duration{
+			2 * time.Second,
+			4 * time.Second,
+			8 * time.Second,
+			16 * time.Second,
+			30 * time.Second,
+			30 * time.Second,
+		}
+		if diff := cmp.Diff(wantDelays, gotDelays); diff != "" {
+			t.Errorf("CreateNodePoolAsync(%q) retry backoff delays diff (-want +got):\n%s", pool.Name, diff)
+		}
+		if got := h.fake.deleteAttempts(pool.Name); got != 0 {
+			t.Errorf("deleteAttempts(%q) after retry recovery = %d, want 0", pool.Name, got)
+		}
+		h.refreshAndAssertIdle()
+	})
+}
+
+func TestAsyncMgr_CreateRetryLimitBoundaryAndDefaultCap(t *testing.T) {
+	tooManyReqs := caerrors.NewAutoscalerError(gkeclient.GkeTooManyRequestsError, "too many concurrent operations")
+
+	tests := []struct {
+		name            string
+		poolName        string
+		maxRetries      int // 0 keeps the default (60)
+		err429Count     int
+		wantErr         bool
+		wantCreateCalls int
+		wantDeleteCalls int
+	}{
+		{
+			name:            "succeeds_on_last_allowed_retry",
+			poolName:        "pool-last-retry",
+			maxRetries:      3,
+			err429Count:     3,
+			wantErr:         false,
+			wantCreateCalls: 4,
+			wantDeleteCalls: 0,
+		},
+		{
+			name:            "fails_after_exhausting_retries_without_cleanup",
+			poolName:        "pool-exhausted",
+			maxRetries:      3,
+			err429Count:     4,
+			wantErr:         true,
+			wantCreateCalls: 4,
+			wantDeleteCalls: 0,
+		},
+		{
+			name:            "default_retry_limit_is_60",
+			poolName:        "pool-default-limit",
+			err429Count:     65,
+			wantErr:         true,
+			wantCreateCalls: 61,
+			wantDeleteCalls: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newAsyncMgrTestHarness(t, 1, 4)
+				if tc.maxRetries > 0 {
+					h.mgr.maxConcurrentErrorRetries = tc.maxRetries
+				}
+
+				mig, pool := h.newPool(tc.poolName)
+				errs := make([]error, tc.err429Count)
+				for i := range errs {
+					errs[i] = tooManyReqs
+				}
+				h.fake.setCreateScript(pool.Name, errs...)
+
+				init := h.mustCreateAsync(mig)
+				init.awaitCalls(t, 1)
+				synctest.Wait()
+
+				results := init.resultsCopy()
+				if tc.wantErr {
+					if len(results) != 1 || !isErrorOfAutoscalerErrorType(results[0].Error, gkeclient.GkeTooManyRequestsError) {
+						t.Errorf("initializer(%q) results = %+v, want 1 GkeTooManyRequestsError", pool.Name, results)
+					}
+				} else if len(results) != 1 || results[0].Error != nil {
+					t.Errorf("initializer(%q) results = %+v, want 1 successful result", pool.Name, results)
+				}
+				if got := h.fake.createAttempts(pool.Name); got != tc.wantCreateCalls {
+					t.Errorf("createAttempts(%q) = %d, want %d", pool.Name, got, tc.wantCreateCalls)
+				}
+				if got := h.fake.deleteAttempts(pool.Name); got != tc.wantDeleteCalls {
+					t.Errorf("deleteAttempts(%q) = %d, want %d", pool.Name, got, tc.wantDeleteCalls)
+				}
+				h.refreshAndAssertIdle()
+			})
+		})
+	}
+}
+
+func TestAsyncMgr_CreateRetryHoldsWorkerDuringBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+
+		mig1, pool1 := h.newPool("pool-retrying")
+		mig2, pool2 := h.newPool("pool-queued")
+		tooManyReqs := caerrors.NewAutoscalerError(gkeclient.GkeTooManyRequestsError, "too many concurrent operations")
+		h.fake.setCreateScript(pool1.Name, tooManyReqs)
+		h.fake.gateCreate(pool1.Name)
+		h.fake.gateCreate(pool2.Name)
+
+		init1 := h.mustCreateAsync(mig1)
+		init2 := h.mustCreateAsync(mig2)
+
+		// Halfway through pool-1's 2s backoff, pool-1 has made 1 attempt and
+		// still holds the sole worker, so pool-2 has not started.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if got := h.fake.createAttempts(pool1.Name); got != 1 {
+			t.Fatalf("createAttempts(%q) at t=1s = %d, want 1", pool1.Name, got)
+		}
+		if got := h.fake.createAttempts(pool2.Name); got != 0 {
+			t.Fatalf("createAttempts(%q) while pool-1 is in 429 backoff = %d, want 0", pool2.Name, got)
+		}
+
+		// At t=2s pool-1 retries and enters its gate; pool-2 is still waiting.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if got := h.fake.createAttempts(pool1.Name); got != 2 {
+			t.Fatalf("createAttempts(%q) at t=2s = %d, want 2", pool1.Name, got)
+		}
+		if got := h.fake.createAttempts(pool2.Name); got != 0 {
+			t.Fatalf("createAttempts(%q) while pool-1 retry is in flight = %d, want 0", pool2.Name, got)
+		}
+
+		// Once pool-1's GKE call finishes, pool-2 starts immediately.
+		h.fake.releaseCreate(pool1.Name)
+		synctest.Wait()
+		if got := h.fake.createAttempts(pool2.Name); got != 1 {
+			t.Fatalf("createAttempts(%q) after pool-1 finished = %d, want 1", pool2.Name, got)
+		}
+
+		h.fake.releaseCreate(pool2.Name)
+		synctest.Wait()
+		if results := init1.resultsCopy(); len(results) != 1 || results[0].Error != nil {
+			t.Errorf("initializer(%q) results = %+v, want 1 successful result", pool1.Name, results)
+		}
+		if results := init2.resultsCopy(); len(results) != 1 || results[0].Error != nil {
+			t.Errorf("initializer(%q) results = %+v, want 1 successful result", pool2.Name, results)
+		}
+		h.refreshAndAssertIdle()
+	})
+}
+
+func TestAsyncMgr_CreateNonRetryableErrors(t *testing.T) {
+	tests := []struct {
+		name            string
+		poolName        string
+		errType         caerrors.AutoscalerErrorType
+		errMsg          string
+		wantDeleteCalls int
+	}{
+		{
+			name:            "cloud_provider_error",
+			poolName:        "pool-cp-err",
+			errType:         caerrors.CloudProviderError,
+			errMsg:          "invalid machine type",
+			wantDeleteCalls: 0,
+		},
+		{
+			name:            "persistent_operation_error_triggers_cleanup",
+			poolName:        "pool-persistent-err",
+			errType:         gkeclient.GkePersistentOperationError,
+			errMsg:          "operation failed",
+			wantDeleteCalls: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newAsyncMgrTestHarness(t, 1, 4)
+				mig, pool := h.newPool(tc.poolName)
+				h.fake.setCreateScript(pool.Name, caerrors.NewAutoscalerError(tc.errType, tc.errMsg))
+
+				init := h.mustCreateAsync(mig)
+				synctest.Wait()
+
+				if got := h.fake.createAttempts(pool.Name); got != 1 {
+					t.Errorf("createAttempts(%q) on %s = %d, want 1", pool.Name, tc.errType, got)
+				}
+				if results := init.resultsCopy(); len(results) != 1 || !isErrorOfAutoscalerErrorType(results[0].Error, tc.errType) {
+					t.Errorf("initializer(%q) results = %+v, want 1 %s", pool.Name, results, tc.errType)
+				}
+				if got := h.fake.deleteAttempts(pool.Name); got != tc.wantDeleteCalls {
+					t.Errorf("deleteAttempts(%q) on %s = %d, want %d", pool.Name, tc.errType, got, tc.wantDeleteCalls)
+				}
+				h.refreshAndAssertIdle()
+			})
+		})
+	}
+}
+
+func TestAsyncMgr_Delete429IsNotRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 4)
+		mig, pool := h.newExistingPool("pool-del-429")
+		tooManyReqs := caerrors.NewAutoscalerError(gkeclient.GkeTooManyRequestsError, "too many concurrent operations")
+		h.fake.setDeleteErr(pool.Name, tooManyReqs)
+
+		fin := h.mustDeleteAsync(mig)
+		synctest.Wait()
+
+		if got := h.fake.deleteAttempts(pool.Name); got != 1 {
+			t.Errorf("deleteAttempts(%q) on GkeTooManyRequestsError = %d, want 1", pool.Name, got)
+		}
+		if results := fin.resultsCopy(); len(results) != 1 || !isErrorOfAutoscalerErrorType(results[0].Error, gkeclient.GkeTooManyRequestsError) {
+			t.Errorf("finalizer(%q) results = %+v, want 1 GkeTooManyRequestsError", pool.Name, results)
+		}
+		h.refreshAndAssertIdle()
+	})
 }
