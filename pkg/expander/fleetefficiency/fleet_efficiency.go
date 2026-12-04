@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	cccv1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
@@ -51,6 +52,7 @@ import (
 var (
 	ErrSnapshotNotFound          = errors.New("flex advisor snapshot not found")
 	ErrPreferenceScoreNotPresent = errors.New("GCE Preference Score not present")
+	errAllZonesBackedOff         = errors.New("all target zones are backed off")
 )
 
 type fleetEfficiencyFilter struct {
@@ -143,11 +145,15 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 
 	klog.V(4).Infof("FleetEfficiencyFilter: evaluating %d expansion options (CCC %s)", len(expansionOptions), crd.Name())
 
-	// Calculate the scores to find the best options.
-	scores := make([]float64, len(expansionOptions))
-	maxScore := -1.0
+	// Calculate the scores and filter out options backed off in all target zones.
+	healthyOptions := make([]expander.Option, 0, len(expansionOptions))
+	healthyScores := make([]float64, 0, len(expansionOptions))
+	maxScore := 0.0
 	for i, option := range expansionOptions {
 		score, err := f.scoreOption(ctx, nodeGroupSets[i], crd, nodeInfo)
+		if errors.Is(err, errAllZonesBackedOff) {
+			continue
+		}
 		if err != nil {
 			nodeGroupId := "unknown"
 			if option.NodeGroup != nil {
@@ -160,18 +166,18 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 
 		klog.V(5).Infof("FleetEfficiencyFilter: fleet efficiency score for option %s (CCC %s) is %f", option.NodeGroup.Id(), crd.Name(), score)
 
-		scores[i] = score
+		healthyOptions = append(healthyOptions, option)
+		healthyScores = append(healthyScores, score)
 		if score > maxScore {
 			maxScore = score
 		}
 	}
 
+	// If every option is backed off in all target zones, all options tie and fall back to lowest-cost.
 	const epsilon = 0.000001
-	var bestOptions []expander.Option
-	for i, option := range expansionOptions {
-		if maxScore-scores[i] <= epsilon {
-			bestOptions = append(bestOptions, option)
-		}
+	bestOptions := expansionOptions
+	if len(healthyOptions) > 0 {
+		bestOptions = selectBest(healthyOptions, healthyScores, maxScore, epsilon)
 	}
 
 	if klog.V(5).Enabled() {
@@ -271,6 +277,16 @@ func (f *fleetEfficiencyFilter) fallbackAndRecordMetric(ctx context.Context, exp
 	return expansionOptions
 }
 
+func selectBest(candidates []expander.Option, scores []float64, maxScore, tolerance float64) []expander.Option {
+	var selected []expander.Option
+	for i, candidate := range candidates {
+		if maxScore-scores[i] <= tolerance {
+			selected = append(selected, candidate)
+		}
+	}
+	return selected
+}
+
 func (f *fleetEfficiencyFilter) scoreOption(ctx context.Context, nodeGroupSet flexadvisor.NodeGroupSet, crd crd.CRD, nodeInfos map[string]*framework.NodeInfo) (float64, error) {
 	nodeGroup := nodeGroupSet.Representative()
 	instanceRef, err := flexadvisor.ConstructInstanceReferenceForScope(nodeGroup, crd.Name(), f.experimentsManager)
@@ -287,11 +303,10 @@ func (f *fleetEfficiencyFilter) scoreOption(ctx context.Context, nodeGroupSet fl
 		return 0, err
 	}
 	if len(targetZones) == 0 {
-		// Only !mig.exists node groups can end up without target zones, when all
-		// of them are backed off. Score the option with 0 so that it loses to any healthy option (> 0). If
-		// all options are backed off (all score 0), they tie at 0 and tie-breaking falls back to lowest-cost.
-		klog.V(5).Infof("FleetEfficiencyFilter: all target zones are backed off for non-existing node group %s, scoring 0", nodeGroup.Id())
-		return 0.0, nil
+		// Only !mig.exists node groups can end up without target zones, when all of them are backed off.
+		// Signal errAllZonesBackedOff so this option is excluded whenever any healthy option exists.
+		klog.V(5).Infof("FleetEfficiencyFilter: all target zones are backed off for non-existing node group %s", nodeGroup.Id())
+		return 0, errAllZonesBackedOff
 	}
 
 	totalScore := 0.0
@@ -300,7 +315,7 @@ func (f *fleetEfficiencyFilter) scoreOption(ctx context.Context, nodeGroupSet fl
 		if !found {
 			return 0, fmt.Errorf("%w for scope %s and zone %s", ErrPreferenceScoreNotPresent, instanceRef.FlexibilityScopeKey, zone)
 		}
-		if score < 0 || score > 1 {
+		if math.IsNaN(score) || score < 0 || score > 1 {
 			// TODO(b/527312993): Move the filtering to flex advisor (reject invalid scores).
 			return 0, fmt.Errorf("invalid GCE Preference Score (%f) for scope %s and zone %s", score, instanceRef.FlexibilityScopeKey, zone)
 		}

@@ -17,6 +17,7 @@ package flexadvisor
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -401,6 +402,17 @@ func TestResponseValidation_Metrics(t *testing.T) {
 				configKeyStandard: api.NewTestInstanceAvailabilityBuilder("scope-1", configKeyStandard).
 					WithZonalInstanceCount(map[string]int{"us-west1-a": 10, "us-west1-b": 10, "us-west1-c": 10}).
 					WithZonalGcePreferenceScore(map[string]float64{"us-west1-a": 1.5}).
+					Build(),
+			},
+			reason:      metrics.InvalidPreferenceScore,
+			expectedInc: 1,
+		},
+		{
+			name: "Backend response NaN preference score",
+			mockCapacityGuidance: map[string]*api.InstanceAvailability{
+				configKeyStandard: api.NewTestInstanceAvailabilityBuilder("scope-1", configKeyStandard).
+					WithZonalInstanceCount(map[string]int{"us-west1-a": 10, "us-west1-b": 10, "us-west1-c": 10}).
+					WithZonalGcePreferenceScore(map[string]float64{"us-west1-a": math.NaN()}).
 					Build(),
 			},
 			reason:      metrics.InvalidPreferenceScore,
