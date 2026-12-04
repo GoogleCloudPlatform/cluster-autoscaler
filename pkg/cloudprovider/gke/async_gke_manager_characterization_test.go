@@ -15,14 +15,19 @@
 package gke
 
 import (
+	"errors"
+	"fmt"
+	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"google.golang.org/api/googleapi"
 	"k8s.io/apimachinery/pkg/util/sets"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/taskqueue"
 )
 
 func TestAsyncMgr_ParallelOpsCapSharedAcrossOperationTypes(t *testing.T) {
@@ -318,4 +323,267 @@ func TestAsyncMgr_WorkerReleasedWhenFinalizerBlocks(t *testing.T) {
 		}
 		h.refreshAndAssertIdle()
 	})
+}
+
+func TestAsyncMgr_QueueFullRollsBackCreateAndDelete(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 2)
+
+		// Occupy the single worker first so it dequeues pool-block-0, then fill
+		// both queue slots with pool-block-1 and pool-block-2.
+		var blockingPools []string
+		for i := range 3 {
+			mig, pool := h.newExistingPool(fmt.Sprintf("pool-block-%d", i))
+			h.fake.gateDelete(pool.Name)
+			h.mustDeleteAsync(mig)
+			blockingPools = append(blockingPools, pool.Name)
+			if i == 0 {
+				synctest.Wait()
+			}
+		}
+		synctest.Wait()
+
+		// CreateNodePoolAsync on a full queue fails with QueueIsFullErr and rolls
+		// back all upcoming references without invoking the initializer.
+		createMig, createPool := h.newPool("pool-create-rejected")
+		rejectedInit := newFakeNodeGroupInitializer(t.Context())
+		if _, err := h.mgr.CreateNodePoolAsync(createMig, rejectedInit, rejectedInit); !taskqueue.IsTaskQueueErr(err, taskqueue.QueueIsFullErr) {
+			t.Fatalf("CreateNodePoolAsync(%q) on full queue error = %v, want QueueIsFullErr", createPool.Name, err)
+		}
+		if h.mgr.IsUpcoming(createMig) {
+			t.Errorf("IsUpcoming(%q) after QueueIsFullErr = true, want false", createPool.Name)
+		}
+		if names := h.mgr.GetAllNodePoolNames(); names.Has(createPool.Name) {
+			t.Errorf("GetAllNodePoolNames() after QueueIsFullErr contains %q, want absent", createPool.Name)
+		}
+		if got := rejectedInit.callCount(); got != 0 {
+			t.Errorf("rejectedInit.callCount() after QueueIsFullErr = %d, want 0", got)
+		}
+
+		// DeleteNodePoolAsync on a full queue fails with QueueIsFullErr and rolls
+		// back terminating references without invoking the finalizer.
+		delMig, delPool := h.newExistingPool("pool-delete-rejected")
+		rejectedFin := newFakeNodeGroupFinalizer(t.Context())
+		if err := h.mgr.DeleteNodePoolAsync(delMig, rejectedFin); !taskqueue.IsTaskQueueErr(err, taskqueue.QueueIsFullErr) {
+			t.Fatalf("DeleteNodePoolAsync(%q) on full queue error = %v, want QueueIsFullErr", delPool.Name, err)
+		}
+		if names := h.mgr.GetAllNodePoolNames(); !names.Has(delPool.Name) {
+			t.Errorf("GetAllNodePoolNames() after delete QueueIsFullErr missing %q, want present", delPool.Name)
+		}
+		if stable, err := h.mgr.IsMigStable(delMig); err != nil || !stable {
+			t.Errorf("IsMigStable(%q) after delete QueueIsFullErr = (%v, %v), want (true, nil)", delPool.Name, stable, err)
+		}
+		if got := rejectedFin.callCount(); got != 0 {
+			t.Errorf("rejectedFin.callCount() after QueueIsFullErr = %d, want 0", got)
+		}
+
+		// Free two slots and verify both the previously rejected creation and
+		// deletion succeed for the exact same node pool names.
+		h.fake.releaseDelete(blockingPools[0])
+		h.fake.releaseDelete(blockingPools[1])
+		synctest.Wait()
+
+		retryInit := h.mustCreateAsync(createMig)
+		retryFin := h.mustDeleteAsync(delMig)
+		h.fake.releaseDelete(blockingPools[2])
+		synctest.Wait()
+
+		if results := retryInit.resultsCopy(); len(results) != 1 || results[0].Error != nil {
+			t.Errorf("retryInit(%q) results = %+v, want 1 successful result", createPool.Name, results)
+		}
+		if results := retryFin.resultsCopy(); len(results) != 1 || results[0].Error != nil {
+			t.Errorf("retryFin(%q) results = %+v, want 1 successful result", delPool.Name, results)
+		}
+		h.refreshAndAssertIdle()
+	})
+}
+
+func TestAsyncMgr_DeleteQueuedCreationSucceedsWhenQueueFullAndFreesSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAsyncMgrTestHarness(t, 1, 1)
+
+		mig1, pool1 := h.newPool("pool-1-running")
+		mig2, pool2 := h.newPool("pool-2-queued")
+		mig3, pool3 := h.newPool("pool-3-replacement")
+		h.fake.gateCreate(pool1.Name)
+		h.fake.gateCreate(pool2.Name)
+		h.fake.gateCreate(pool3.Name)
+
+		init1 := h.mustCreateAsync(mig1)
+		synctest.Wait()
+
+		// pool-2 occupies the single queue slot while pool-1 holds the single worker.
+		// Keep init2 blocked until pool-3 is scheduled so runNodePoolInitializer's
+		// cleanup of the dropped creation does not race pool-3 for the freed slot.
+		init2 := newFakeNodeGroupInitializer(t.Context())
+		init2.setBlocking(true)
+		res2 := h.mustCreateAsyncWithInit(mig2, init2)
+		synctest.Wait()
+
+		// The queue is now full: pool-3 cannot be scheduled yet.
+		rejectedInit := newFakeNodeGroupInitializer(t.Context())
+		if _, err := h.mgr.CreateNodePoolAsync(mig3, rejectedInit, rejectedInit); !taskqueue.IsTaskQueueErr(err, taskqueue.QueueIsFullErr) {
+			t.Fatalf("CreateNodePoolAsync(%q) on full queue error = %v, want QueueIsFullErr", pool3.Name, err)
+		}
+
+		// Deleting the queued creation succeeds despite the full queue and drops
+		// its task before GKE is called, immediately freeing the queue slot.
+		fin2 := newFakeNodeGroupFinalizer(t.Context())
+		if err := h.mgr.DeleteNodePoolAsync(res2.MainCreatedMig, fin2); err != nil {
+			t.Fatalf("DeleteNodePoolAsync(%q) while queued on full queue unexpected error: %v", pool2.Name, err)
+		}
+
+		// Immediately schedule pool-3 into the slot freed by dropping pool-2 while
+		// pool-1 still occupies the sole worker.
+		init3 := h.mustCreateAsync(mig3)
+		synctest.Wait()
+
+		if got := h.fake.createAttempts(pool2.Name); got != 0 {
+			t.Errorf("createAttempts(%q) after dropping queued creation = %d, want 0", pool2.Name, got)
+		}
+		init2Results := init2.resultsCopy()
+		if len(init2Results) != 1 || init2Results[0].Error == nil {
+			t.Errorf("initializer(%q) results = %+v, want 1 error result", pool2.Name, init2Results)
+		}
+		if fin2Results := fin2.resultsCopy(); len(fin2Results) != 1 || fin2Results[0].Error != nil {
+			t.Errorf("finalizer(%q) results = %+v, want 1 successful result", pool2.Name, fin2Results)
+		}
+
+		init2.setBlocking(false)
+		init2.releaseOne()
+		// Drain pool-1 and pool-3 sequentially so their registration-observer
+		// sync loops do not contend on executionMutex across time.After under synctest.
+		h.fake.releaseCreate(pool1.Name)
+		synctest.Wait()
+		h.fake.releaseCreate(pool3.Name)
+		synctest.Wait()
+
+		if results := init1.resultsCopy(); len(results) != 1 || results[0].Error != nil {
+			t.Errorf("initializer(%q) results = %+v, want 1 successful result", pool1.Name, results)
+		}
+		if results := init3.resultsCopy(); len(results) != 1 || results[0].Error != nil {
+			t.Errorf("initializer(%q) results = %+v, want 1 successful result", pool3.Name, results)
+		}
+		// Pins current cleanup behavior: after init2 unblocks, runNodePoolInitializer
+		// still runs a cleanup delete for the dropped queued creation.
+		if got := h.fake.deleteAttempts(pool2.Name); got != 1 {
+			t.Errorf("deleteAttempts(%q) after cleanup = %d, want 1", pool2.Name, got)
+		}
+		h.refreshAndAssertIdle()
+	})
+}
+
+func TestAsyncMgr_BufferedCleanUpOverflowDropsCleanUpWithoutLeaking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// cpMaxQueuedOps = 1 sets bufferedCleanUps capacity to 1.
+		h := newAsyncMgrTestHarness(t, 1, 1)
+
+		persistentErr := caerrors.NewAutoscalerError(gkeclient.GkePersistentOperationError, "persistent create error")
+		fail1Mig, fail1Pool := h.newPool("pool-fail-buffered")
+		fail2Mig, fail2Pool := h.newPool("pool-fail-overflow")
+		h.fake.setCreateScript(fail1Pool.Name, persistentErr)
+		h.fake.setCreateScript(fail2Pool.Name, persistentErr)
+
+		// Run both failing creations to their blocked initializers while workers
+		// are free.
+		fail1Init := newFakeNodeGroupInitializer(t.Context())
+		fail1Init.setBlocking(true)
+		h.mustCreateAsyncWithInit(fail1Mig, fail1Init)
+		synctest.Wait()
+
+		fail2Init := newFakeNodeGroupInitializer(t.Context())
+		fail2Init.setBlocking(true)
+		h.mustCreateAsyncWithInit(fail2Mig, fail2Init)
+		synctest.Wait()
+
+		// Occupy the single worker first, then fill the single queue slot.
+		block1Mig, block1Pool := h.newExistingPool("pool-block-1")
+		block2Mig, block2Pool := h.newExistingPool("pool-block-2")
+		h.fake.gateDelete(block1Pool.Name)
+		h.fake.gateDelete(block2Pool.Name)
+		h.mustDeleteAsync(block1Mig)
+		synctest.Wait()
+		h.mustDeleteAsync(block2Mig)
+		synctest.Wait()
+
+		// First cleanup sees a full queue and fills the 1-slot cleanup buffer.
+		fail1Init.setBlocking(false)
+		fail1Init.releaseOne()
+		synctest.Wait()
+
+		// While buffered, fail1 is tracked as terminating so recreating it is rejected
+		// by in-flight validation rather than QueueIsFullErr.
+		if _, err := h.mgr.CreateNodePoolAsync(fail1Mig, newFakeNodeGroupInitializer(t.Context()), newFakeNodeGroupInitializer(t.Context())); err == nil || taskqueue.IsTaskQueueErr(err, taskqueue.QueueIsFullErr) {
+			t.Errorf("CreateNodePoolAsync(%q) while cleanup is buffered = %v, want non-QueueIsFullErr validation error", fail1Pool.Name, err)
+		}
+
+		// Second cleanup sees both the task queue and the cleanup buffer full; it
+		// must be dropped and its references cleaned up rather than leaked.
+		fail2Init.setBlocking(false)
+		fail2Init.releaseOne()
+		synctest.Wait()
+
+		// Release blocking deletions and refresh so fail1's buffered cleanup drains.
+		h.fake.releaseDelete(block1Pool.Name)
+		h.fake.releaseDelete(block2Pool.Name)
+		synctest.Wait()
+
+		if err := h.mgr.Refresh(); err != nil {
+			t.Fatalf("Refresh() after draining blocking deletes unexpected error: %v", err)
+		}
+		synctest.Wait()
+
+		if got := h.fake.deleteAttempts(fail1Pool.Name); got != 1 {
+			t.Errorf("deleteAttempts(%q) for buffered cleanup = %d, want 1", fail1Pool.Name, got)
+		}
+		if got := h.fake.deleteAttempts(fail2Pool.Name); got != 0 {
+			t.Errorf("deleteAttempts(%q) for dropped overflow cleanup = %d, want 0", fail2Pool.Name, got)
+		}
+		h.refreshAndAssertIdle()
+	})
+}
+
+func TestAsyncMgr_CleanUpHandlesDeleteErrorsWithoutFinalizer(t *testing.T) {
+	tests := []struct {
+		name      string
+		deleteErr error
+	}{
+		{
+			name:      "not_found_404",
+			deleteErr: &googleapi.Error{Code: http.StatusNotFound, Message: "node pool not found"},
+		},
+		{
+			name:      "internal_server_error",
+			deleteErr: errors.New("backend delete failure"),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newAsyncMgrTestHarness(t, 1, 4)
+
+				mig, pool := h.newPool("pool-cleanup-err")
+				persistentErr := caerrors.NewAutoscalerError(gkeclient.GkePersistentOperationError, "persistent create error")
+				h.fake.setCreateScript(pool.Name, persistentErr)
+				h.fake.setDeleteErr(pool.Name, tc.deleteErr)
+
+				init := h.mustCreateAsync(mig)
+				synctest.Wait()
+
+				if results := init.resultsCopy(); len(results) != 1 || results[0].Error == nil {
+					t.Errorf("initializer(%q) results = %+v, want 1 error result", pool.Name, results)
+				}
+				if got := h.fake.deleteAttempts(pool.Name); got != 1 {
+					t.Errorf("deleteAttempts(%q) = %d, want 1", pool.Name, got)
+				}
+				// Cleanup has no finalizer, must not panic, and must be dropped on
+				// Refresh with RefreshForce.
+				h.refreshAndAssertIdle()
+				if got := h.fake.refreshForceCallCount(); got != 1 {
+					t.Errorf("refreshForceCallCount() after cleanup completion = %d, want 1", got)
+				}
+			})
+		})
+	}
 }
