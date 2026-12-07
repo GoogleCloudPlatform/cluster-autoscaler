@@ -336,6 +336,69 @@ func TestManagerIntEvaluation(t *testing.T) {
 	}
 }
 
+func TestManagerFloat64Evaluation(t *testing.T) {
+	const fallback = 0.125
+	testCases := []struct {
+		desc  string
+		flags map[string]string
+		want  float64
+	}{
+		{
+			desc:  "valid float",
+			flags: map[string]string{"myflag": "0.05"},
+			want:  0.05,
+		},
+		{
+			desc:  "zero",
+			flags: map[string]string{"myflag": "0"},
+			want:  0,
+		},
+		{
+			desc:  "negative float",
+			flags: map[string]string{"myflag": "-0.25"},
+			want:  -0.25,
+		},
+		{
+			desc: "flag missing",
+			want: fallback,
+		},
+		{
+			desc:  "empty string",
+			flags: map[string]string{"myflag": ""},
+			want:  fallback,
+		},
+		{
+			desc:  "invalid string",
+			flags: map[string]string{"myflag": "not-a-float"},
+			want:  fallback,
+		},
+		{
+			desc:  "NaN",
+			flags: map[string]string{"myflag": "NaN"},
+			want:  fallback,
+		},
+		{
+			desc:  "Inf",
+			flags: map[string]string{"myflag": "Inf"},
+			want:  fallback,
+		},
+		{
+			desc:  "negative Inf",
+			flags: map[string]string{"myflag": "-Inf"},
+			want:  fallback,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			evaluator := &fakeEvaluator{
+				stringFlags: tc.flags,
+			}
+			m := NewManager(version.Version{}, evaluator)
+			assert.Equal(t, tc.want, m.EvaluateFloat64FlagOrFailsafe("myflag", fallback))
+		})
+	}
+}
+
 func TestManagerDirectLaunchBoolFlag(t *testing.T) {
 	flag := "SOME_FLAG"
 	testCases := []struct {

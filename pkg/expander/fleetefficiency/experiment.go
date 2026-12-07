@@ -17,6 +17,13 @@ package fleetefficiency
 import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor"
+	"k8s.io/klog/v2"
+)
+
+const (
+	minScoreTolerance     = 0.000001
+	maxScoreTolerance     = 0.1
+	defaultScoreTolerance = minScoreTolerance
 )
 
 // IsFleetEfficiencyEnabled checks if the fleet efficiency strategy is enabled.
@@ -42,4 +49,16 @@ func IsDefaultAllocationStrategyEnabled(experimentsManager experiments.Manager) 
 	}
 	return experimentsManager.EvaluateMinimumVersionFlagOrFailsafe(experiments.DefaultAllocationStrategyMinCAVersionFlag, true) &&
 		experimentsManager.EvaluateBoolFlagOrFailsafe(experiments.DefaultAllocationStrategyEnabledFlag, true)
+}
+
+func scoreTolerance(experimentsManager experiments.Manager) float64 {
+	if experimentsManager == nil {
+		return defaultScoreTolerance
+	}
+	tolerance := experimentsManager.EvaluateFloat64FlagOrFailsafe(experiments.FleetEfficiencyStrategyScoreToleranceFlag, defaultScoreTolerance)
+	if tolerance < minScoreTolerance || tolerance > maxScoreTolerance {
+		klog.Errorf("FleetEfficiencyFilter: invalid score tolerance %v from flag %q (must be in [%v, %v]), using default: %v", tolerance, experiments.FleetEfficiencyStrategyScoreToleranceFlag, minScoreTolerance, maxScoreTolerance, defaultScoreTolerance)
+		return defaultScoreTolerance
+	}
+	return tolerance
 }

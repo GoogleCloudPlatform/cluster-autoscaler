@@ -174,10 +174,9 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 	}
 
 	// If every option is backed off in all target zones, all options tie and fall back to lowest-cost.
-	const epsilon = 0.000001
 	bestOptions := expansionOptions
 	if len(healthyOptions) > 0 {
-		bestOptions = selectBest(healthyOptions, healthyScores, maxScore, epsilon)
+		bestOptions = selectBest(healthyOptions, healthyScores, maxScore, scoreTolerance(f.experimentsManager))
 	}
 
 	if klog.V(5).Enabled() {

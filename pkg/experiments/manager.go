@@ -16,6 +16,7 @@ package experiments
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,7 @@ type Manager interface {
 	EvaluateDurationSecondsFlagOrFailsafe(flag string, failsafe time.Duration) time.Duration
 	EvaluateStringFlagOrFailsafe(flag, fallback string) string
 	EvaluateIntFlagOrFailsafe(flag string, fallback int) int
+	EvaluateFloat64FlagOrFailsafe(flag string, fallback float64) float64
 	DirectLaunchBoolFlag(flag string) bool
 	UpdateReleaseChannel(releaseChannel string)
 }
@@ -136,8 +138,30 @@ func (m *manager) EvaluateIntFlagOrFailsafe(flag string, fallback int) int {
 	return parsedValue
 }
 
+// EvaluateFloat64FlagOrFailsafe evaluates a string flag as a finite float64,
+// returning fallback if the flag is unset, empty, unparsable, NaN, or Inf.
+func (m *manager) EvaluateFloat64FlagOrFailsafe(flag string, fallback float64) float64 {
+	return parseFiniteFloat(flag, m.EvaluateStringFlagOrFailsafe(flag, ""), fallback)
+}
+
 func (m *manager) DirectLaunchBoolFlag(flag string) bool {
 	return m.evaluator.DirectLaunchBoolFlag(flag)
+}
+
+func parseFiniteFloat(flag, valueString string, fallback float64) float64 {
+	if valueString == "" {
+		return fallback
+	}
+	parsedValue, err := strconv.ParseFloat(valueString, 64)
+	if err != nil {
+		klog.Warningf("Failed to parse float64 value %q for flag %q: %v, using fallback: %v", valueString, flag, err, fallback)
+		return fallback
+	}
+	if math.IsNaN(parsedValue) || math.IsInf(parsedValue, 0) {
+		klog.Warningf("Non-finite float64 value %q for flag %q, using fallback: %v", valueString, flag, fallback)
+		return fallback
+	}
+	return parsedValue
 }
 
 func versionMajor(v string) string {
