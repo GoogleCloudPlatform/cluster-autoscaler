@@ -51,11 +51,9 @@ func (s MachineSpec) Signature() string {
 	return fmt.Sprintf("families=%q min_cpu_platform=%q gpu_type=%q tpu_type=%q boot_disk_type=%q compute_class=%q", strings.Join(names, ","), CpuPlatformDebugName(s.MinCpuPlatform), s.GpuType, s.TpuType, s.BootDiskType, s.ComputeClassName)
 }
 
-// AutoprovisionedMachineTypes returns autoprovisioned machine types specified by the spec.
-// Custom unknown but supported and specified in ExplicitMachineTypes machine types are also included.
-func (s MachineSpec) AutoprovisionedMachineTypes() []MachineType {
-	var result []MachineType
-	constraints := Constraints{
+// Constraints returns the machine type constraints derived from the spec.
+func (s MachineSpec) Constraints() Constraints {
+	return Constraints{
 		GpuType:                   s.GpuType,
 		CpuPlatform:               s.MinCpuPlatform,
 		TpuType:                   s.TpuType,
@@ -64,8 +62,14 @@ func (s MachineSpec) AutoprovisionedMachineTypes() []MachineType {
 		ConfidentialNodesRequired: s.ConfidentialNodesEnabled,
 		ConfidentialNodeType:      s.ConfidentialNodeType,
 	}
-	for _, family := range s.Families {
+}
 
+// AutoprovisionedMachineTypes returns autoprovisioned machine types specified by the spec.
+// Custom unknown but supported and specified in ExplicitMachineTypes machine types are also included.
+func (s MachineSpec) AutoprovisionedMachineTypes() []MachineType {
+	var result []MachineType
+	constraints := s.Constraints()
+	for _, family := range s.Families {
 		for _, machine := range family.AutoprovisionedMachineTypes(constraints) {
 			result = append(result, machine)
 		}
@@ -76,17 +80,8 @@ func (s MachineSpec) AutoprovisionedMachineTypes() []MachineType {
 // LargestAutoprovisionedMachineType returns the largest machine type for this spec.
 func (s MachineSpec) LargestAutoprovisionedMachineType() MachineType {
 	largestMachineType := UnknownMachineType
-	constraints := Constraints{
-		GpuType:                   s.GpuType,
-		CpuPlatform:               s.MinCpuPlatform,
-		TpuType:                   s.TpuType,
-		DiskType:                  s.BootDiskType,
-		ExplicitMachineTypes:      s.ExplicitMachineTypes,
-		ConfidentialNodesRequired: s.ConfidentialNodesEnabled,
-		ConfidentialNodeType:      s.ConfidentialNodeType,
-	}
+	constraints := s.Constraints()
 	for _, family := range s.Families {
-
 		machineType := family.LargestAutoprovisionedMachineType(constraints)
 		if IsLargerThan(machineType, largestMachineType) {
 			largestMachineType = machineType

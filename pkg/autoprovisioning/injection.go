@@ -1100,46 +1100,7 @@ func (msg MachineSelectionGenerator) ValidateRequirements(ngReq *nodeGroupRequir
 }
 
 func (msg MachineSelectionGenerator) GenerateNodeGroupOptionsForRequirements(options []NodeGroupOptions, requirements nodeGroupRequirements) []NodeGroupOptions {
-	var minCores, minMemoryGb int64 = 0, 0
-	var hugepage1g, hugepage2m, totalHugepageSizeInMB int64
-	var evictionMemoryAvailableStr string
-	var overcommitSysctlSet, numaAlignmentNeeded, requiresNestedVirtualization bool
-	var overcommitSysctlMachineMemoryLowerBound int64 = 15 * units.GiB
-
-	if requirements.computeClassRule != nil {
-		minCores = requirements.computeClassRule.MinCores()
-		minMemoryGb = requirements.computeClassRule.MinMemoryGb()
-		if requirements.computeClassRule.HugepageSize1g() != nil {
-			hugepage1g = *requirements.computeClassRule.HugepageSize1g()
-		}
-		if requirements.computeClassRule.HugepageSize2m() != nil {
-			hugepage2m = *requirements.computeClassRule.HugepageSize2m()
-		}
-		totalHugepageSizeInMB = hugepage2m*2 + hugepage1g*1024
-		if requirements.computeClassRule.EvictionSoftMemoryAvailable() != nil {
-			evictionMemoryAvailableStr = *requirements.computeClassRule.EvictionSoftMemoryAvailable()
-		}
-		if sysctls := requirements.computeClassRule.Sysctls(); sysctls != nil {
-			if v, exists := sysctls["vm.overcommit_memory"]; exists && v == "2" {
-				overcommitSysctlSet = true
-			}
-		}
-		if requirements.computeClassRule.MemoryManagerPolicy() != nil ||
-			requirements.computeClassRule.TopologyManagerPolicy() != nil ||
-			requirements.computeClassRule.TopologyManagerScope() != nil {
-			numaAlignmentNeeded = true
-		}
-		requiresNestedVirtualization = requirements.computeClassRule.SelfServiceMetadata()[selfservice.NestedVirtualizationMetadataKey] == "true"
-	}
-
-	var evictionMemoryAvailable int64
-	if evictionMemoryAvailableStr != "" {
-		if q, err := resource.ParseQuantity(evictionMemoryAvailableStr); err == nil {
-			evictionMemoryAvailable = q.Value()
-		} else {
-			klog.Errorf("Failed to parse EvictionSoft.MemoryAvailable: %v", err)
-		}
-	}
+	ruleFilter := machineselection.NewRuleFilter(requirements.computeClassRule)
 
 	var supportedResizableMachineTypes sets.Set[string]
 	if msg.resizableMachineTypesProvider != nil {
@@ -1159,14 +1120,13 @@ func (msg MachineSelectionGenerator) GenerateNodeGroupOptionsForRequirements(opt
 	var result []NodeGroupOptions
 	for _, option := range options {
 		for _, machine := range requirements.machineSpec.AutoprovisionedMachineTypes() {
-			// check if machine spec supports min required CPU and memory.
-			if machine.CPU < minCores || machine.Memory < minMemoryGb*units.GiB {
-				continue
-			}
-
 			mf, err := msg.cloudProvider.MachineConfigProvider().GetMachineFamilyFromMachineName(machine.Name)
 			if err != nil {
 				klog.V(5).Infof("Skipping machine type %s: unable to determine machine family", machine.Name)
+				continue
+			}
+
+			if !ruleFilter.Matches(machine, mf) {
 				continue
 			}
 
@@ -1182,35 +1142,6 @@ func (msg MachineSelectionGenerator) GenerateNodeGroupOptionsForRequirements(opt
 				if diskMismatch {
 					continue
 				}
-			}
-
-			// check if hugepages are supported by this machine type.
-			if hugepage1g > 0 && !mf.IsHugepageSize1gSupported() {
-				continue
-			}
-			if totalHugepageSizeInMB > machine.MaximumAllocatableHugepageCapacityInMB() {
-				continue
-			}
-
-			if numaAlignmentNeeded && !mf.IsNumaAlignmentSupported() {
-				continue
-			}
-
-			if evictionMemoryAvailable > 0 {
-				if evictionMemoryAvailable >= machine.MaximumAllowedEvictionMemory() {
-					continue
-				}
-			}
-
-			if overcommitSysctlSet {
-				if machine.Memory < overcommitSysctlMachineMemoryLowerBound {
-					continue
-				}
-			}
-
-			if requiresNestedVirtualization && (!mf.IsNestedVirtualizationSupported() || machinetypes.IsBareMetal(machine.Name)) {
-				klog.V(5).Infof("Skipping machine type %s: machine type or family %s does not support nested virtualization", machine.Name, mf.Name())
-				continue
 			}
 
 			// check if machine type is supported.
