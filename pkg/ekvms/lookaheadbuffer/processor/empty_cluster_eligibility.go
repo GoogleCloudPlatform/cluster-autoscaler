@@ -19,7 +19,6 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/machineselection"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass"
@@ -141,8 +140,8 @@ func isEligibleDefaultComputeClass(c crd.CRD) bool {
 	}
 	topRule := c.Rules()[0]
 	// Empty-cluster lookahead pods don't tolerate custom or sandbox taints,
-	// and Selector.Select doesn't filter out CCC-level confidential nodes or
-	// nested-virtualization rules (which EK doesn't support).
+	// and neither Selector.Select nor RuleFilter checks CCC-level
+	// confidential nodes (which EK doesn't support).
 	if len(c.UserDefinedTaints()) > 0 || len(topRule.UserDefinedTaints()) > 0 {
 		return false
 	}
@@ -151,9 +150,6 @@ func isEligibleDefaultComputeClass(c crd.CRD) bool {
 		return false
 	}
 	if v := ccMetadata[labels.GkeConfidentialNodeType]; v != "" && v != labels.UnspecifiedConfidentialNodeTypeValue {
-		return false
-	}
-	if topRule.SelfServiceMetadata()[selfservice.NestedVirtualizationMetadataKey] == "true" {
 		return false
 	}
 	return true
@@ -172,8 +168,9 @@ func (c *EmptyClusterEligibilityChecker) selectsEKFirst(labelReq podrequirements
 		return false
 	}
 	if rule != nil {
+		families := machineselection.NewRuleFilter(rule).FilterFamilies(spec)
 		for _, family := range computeclass.PrioritizedFamiliesForRule(rule, c.machineSelector.CloudProvider) {
-			if slices.ContainsFunc(spec.Families, func(f machinetypes.MachineFamily) bool {
+			if slices.ContainsFunc(families, func(f machinetypes.MachineFamily) bool {
 				return f.Name() == family.Name()
 			}) {
 				return family.Name() == machinetypes.EK.Name()
