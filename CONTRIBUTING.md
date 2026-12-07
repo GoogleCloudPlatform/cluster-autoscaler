@@ -22,7 +22,7 @@ This project follows
 
 The steps below apply to every pull request, including small fixes.
 
-1.  For larger changes, open an issue first to discuss the approach.
+1.  For larger changes, open an issue first to discuss the approach with the maintainers.
 2.  Open a pull request against `main`. Fill in the pull request template, including its tags:
     `RELEASE_NOTES=` with the user-facing change (or `NONE`), and how the change was tested
     (`AUTOMATICALLY_TESTED=`, `MANUALLY_TESTED=` or `NOT_TESTED=`).
