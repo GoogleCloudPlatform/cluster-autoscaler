@@ -229,6 +229,8 @@ type MigInfoProvider interface {
 	QueuedProvisioning(migRef gce.GceRef) bool
 	// IsTpuMig returns true if the given mig is a TPU mig.
 	IsTpuMig(migRef gce.GceRef) bool
+	// IsProvisionOnly reports whether the given mig uses a PROVISION_ONLY workload policy.
+	IsProvisionOnly(migRef gce.GceRef) bool
 }
 
 // RecommendationApplier is an interface for setting recommendation on the request.
@@ -458,7 +460,14 @@ func (client *autoscalingInternalGceClient) FetchAcceleratorTypes(zone string) (
 
 func (client *autoscalingInternalGceClient) FetchMigInstances(ctx context.Context, migRef gce.GceRef) ([]gce.GceInstance, error) {
 	ignoreStockouts, capacityCheckTimeoutExpired := client.ignoreInstanceCreationStockoutErrors(migRef)
-	b := newInstanceListBuilder(migRef, client.migInfoProvider.QueuedProvisioning(migRef), ignoreStockouts, capacityCheckTimeoutExpired)
+	// Only PROVISION_ONLY TPU MIGs queue instances until the reservation has capacity.
+	ignoreReservationExhaustion := ignoreStockouts && client.migInfoProvider.IsTpuMig(migRef) && client.migInfoProvider.IsProvisionOnly(migRef)
+	b := newInstanceListBuilder(migRef, instanceListBuilderOptions{
+		queuedProvisioning:          client.migInfoProvider.QueuedProvisioning(migRef),
+		ignoreStockouts:             ignoreStockouts,
+		ignoreReservationExhaustion: ignoreReservationExhaustion,
+		capacityCheckTimeoutExpired: capacityCheckTimeoutExpired,
+	})
 	return fetchManagedInstances(ctx, client, b, migRef, "")
 }
 
@@ -557,24 +566,27 @@ func fetchManagedInstances[T any](ctx context.Context, client *autoscalingIntern
 	return b.build(), nil
 }
 
-type instanceListBuilder struct {
-	migRef                      gce.GceRef
-	ignoreStockouts             bool
-	capacityCheckTimeoutExpired bool
+type instanceListBuilderOptions struct {
 	queuedProvisioning          bool
-	errorCodeCounts             map[string]int
-	errorLoggingQuota           *klogx.Quota
-	infos                       []gce.GceInstance
+	ignoreStockouts             bool
+	ignoreReservationExhaustion bool
+	capacityCheckTimeoutExpired bool
 }
 
-func newInstanceListBuilder(migRef gce.GceRef, queuedProvisioning, ignoreStockouts, capacityCheckTimeoutExpired bool) *instanceListBuilder {
+type instanceListBuilder struct {
+	migRef            gce.GceRef
+	opts              instanceListBuilderOptions
+	errorCodeCounts   map[string]int
+	errorLoggingQuota *klogx.Quota
+	infos             []gce.GceInstance
+}
+
+func newInstanceListBuilder(migRef gce.GceRef, opts instanceListBuilderOptions) *instanceListBuilder {
 	return &instanceListBuilder{
-		migRef:                      migRef,
-		queuedProvisioning:          queuedProvisioning,
-		ignoreStockouts:             ignoreStockouts,
-		capacityCheckTimeoutExpired: capacityCheckTimeoutExpired,
-		errorCodeCounts:             make(map[string]int),
-		errorLoggingQuota:           klogx.NewLoggingQuota(100),
+		migRef:            migRef,
+		opts:              opts,
+		errorCodeCounts:   make(map[string]int),
+		errorLoggingQuota: klogx.NewLoggingQuota(100),
 	}
 }
 
@@ -616,7 +628,7 @@ func (i *instanceListBuilder) gceBetaInstanceToInstance(gceInstance *gce_api_bet
 	// For QueuedProvisioning MIGs we don't want to propagate the last attempt instance errors as VMs
 	// requested via Provisioning Request shouldn't be treated as unhelpable and deleted even when there were errors.
 	// These errors will be retrieved via the corresponding Resize Request instead.
-	if instance.Status.State != cloudprovider.InstanceCreating || i.queuedProvisioning {
+	if instance.Status.State != cloudprovider.InstanceCreating || i.opts.queuedProvisioning {
 		return instance
 	}
 
@@ -625,7 +637,13 @@ func (i *instanceListBuilder) gceBetaInstanceToInstance(gceInstance *gce_api_bet
 	lastAttemptErrors := getLastAttemptErrors(gceInstance)
 	for _, instanceError := range lastAttemptErrors {
 		i.errorCodeCounts[instanceError.Code]++
-		if newErrorInfo := gce.GetErrorInfo(instanceError.Code, instanceError.Message, gceInstance.InstanceStatus, errorInfo); newErrorInfo != nil {
+		newErrorInfo := gce.GetInstanceErrorInfo(gce.InstanceError{
+			Code:           instanceError.Code,
+			Message:        instanceError.Message,
+			Reasons:        errorDetailReasons(instanceError),
+			InstanceStatus: gceInstance.InstanceStatus,
+		}, errorInfo)
+		if newErrorInfo != nil {
 			// override older error
 			errorInfo = newErrorInfo
 		} else {
@@ -637,13 +655,13 @@ func (i *instanceListBuilder) gceBetaInstanceToInstance(gceInstance *gce_api_bet
 		}
 	}
 
-	if i.ignoreStockouts && isStockout(errorInfo) {
+	if i.isTransientCapacityError(errorInfo) {
 		if isProvisioned(gceInstance) {
-			// Ignore stockout errors that have been reported on the instance before it was provisioned.
+			// Ignore transient capacity errors reported on the instance before it was provisioned.
 			return instance
 		}
-		if !i.capacityCheckTimeoutExpired {
-			// For pending VMs, ignore stockout errors until the CapacityCheckWaitTime is expired.
+		if !i.opts.capacityCheckTimeoutExpired {
+			// For pending VMs, ignore transient capacity errors until the CapacityCheckWaitTime is expired.
 			return instance
 		}
 	}
@@ -667,6 +685,38 @@ func (i *instanceListBuilder) gceBetaInstanceToInstance(gceInstance *gce_api_bet
 	}
 
 	return instance
+}
+
+// isTransientCapacityError reports whether errorInfo is a capacity error that the MIG tolerates
+// on instances that are provisioned or still within CapacityCheckWaitTime.
+func (i *instanceListBuilder) isTransientCapacityError(errorInfo *cloudprovider.InstanceErrorInfo) bool {
+	if errorInfo == nil {
+		return false
+	}
+	if i.opts.ignoreStockouts && isStockout(errorInfo) {
+		return true
+	}
+	return i.opts.ignoreReservationExhaustion && errorInfo.ErrorCode == gce.ErrorReservationCapacityExceeded
+}
+
+// errorDetailReasons extracts all ErrorInfo reasons from instanceError,
+// splitting comma-separated reason lists reported by GCE.
+func errorDetailReasons(instanceError *gce_api_beta.ManagedInstanceLastAttemptErrorsErrors) []string {
+	if instanceError == nil {
+		return nil
+	}
+	var reasons []string
+	for _, detail := range instanceError.ErrorDetails {
+		if detail == nil || detail.ErrorInfo == nil {
+			continue
+		}
+		for _, reason := range strings.Split(detail.ErrorInfo.Reason, ",") {
+			if reason = strings.TrimSpace(reason); reason != "" {
+				reasons = append(reasons, reason)
+			}
+		}
+	}
+	return reasons
 }
 
 func isProvisioned(gceInstance *gce_api_beta.ManagedInstance) bool {
