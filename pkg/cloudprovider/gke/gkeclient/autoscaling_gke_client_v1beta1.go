@@ -80,7 +80,8 @@ const (
 
 	strategySurge = "SURGE"
 
-	ipRangeNotFoundError = "Cannot find pod range with enough available IPs for nodepool"
+	ipRangeNotFoundError             = "Cannot find pod range with enough available IPs for nodepool"
+	prioritizedSubnetsExhaustedError = "none of the prioritized subnetworks"
 
 	// GkePersistentOperationError signifies that type of error that comes from gke operation is persistent.
 	GkePersistentOperationError caerrors.AutoscalerErrorType = "GkePersistentOperationError"
@@ -1001,11 +1002,16 @@ func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *N
 	if spec.DiskEncryptionKey != "" {
 		createRequest.NodePool.Config.BootDiskKmsKey = spec.DiskEncryptionKey
 	}
-	if spec.PodRange != "" {
-		createRequest.NodePool.NetworkConfig.PodRange = spec.PodRange
-	}
-	if spec.Subnetwork != "" {
-		createRequest.NodePool.NetworkConfig.Subnetwork = spec.Subnetwork
+	// NodeNetworkConfig.SubnetworkPriorities is mutually exclusive with
+	// Subnetwork and PodRange on CreateNodePool, while single-entry configs
+	// with podRange preserve spec.Subnetwork/PodRange precedence.
+	if !selfservice.UsesSubnetworkPrioritiesList(selfservice.DecodeSubnetPriorities(spec.SelfServiceMetadata)) {
+		if spec.PodRange != "" {
+			createRequest.NodePool.NetworkConfig.PodRange = spec.PodRange
+		}
+		if spec.Subnetwork != "" {
+			createRequest.NodePool.NetworkConfig.Subnetwork = spec.Subnetwork
+		}
 	}
 	if spec.Network != "" {
 		createRequest.NodePool.NetworkConfig.Network = spec.Network
@@ -1108,6 +1114,12 @@ func parseNodePoolCreationError(err error, placementPolicy *gke_api_beta.Placeme
 func parseOperationError(statusErr *gke_api_beta.Status) caerrors.AutoscalerError {
 	if statusErr == nil {
 		return nil
+	}
+	if statusErr.Code == resourceExhausted && strings.Contains(statusErr.Message, prioritizedSubnetsExhaustedError) {
+		// Prioritized-subnet exhaustion is scoped to a ComputeClass's candidate
+		// list rather than cluster-wide IP space, so avoid
+		// GkePersistentOperationError (which triggers cluster-wide napBackoff).
+		return caerrors.NewAutoscalerError(caerrors.CloudProviderError, statusErr.Message)
 	}
 	if elementInList(statusErr.Code, []int{permissionDenied, unauthenticated, resourceExhausted}) {
 		return caerrors.NewAutoscalerError(GkePersistentOperationError, statusErr.Message)

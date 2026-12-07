@@ -2499,11 +2499,10 @@ func TestCreateNodePoolRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "CCC self service subnet priorities specified",
+			name: "CCC self service single subnet priority with podRange sets public Subnetwork and PodRange",
 			spec: &NodePoolSpec{
 				SelfServiceMetadata: selfservice.Metadata{
-					"internal.subnet-priority-0": "custom-subnet",
-					"internal.pod-range-0":       "custom-pod-range",
+					selfservice.SubnetPrioritiesKey: `[{"subnetwork":"custom-subnet","podRange":"custom-pod-range"}]`,
 				},
 			},
 			wantRequest: gke_api_beta.CreateNodePoolRequest{
@@ -2520,6 +2519,68 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						PodRange:        "custom-pod-range",
 						ForceSendFields: []string{"Subnetwork", "PodRange"},
 					},
+					PlacementPolicy: &gke_api_beta.PlacementPolicy{
+						Type: "TYPE_UNSPECIFIED",
+					},
+					Management: &gke_api_beta.NodeManagement{
+						AutoRepair:  true,
+						AutoUpgrade: true,
+					},
+				},
+			},
+		},
+		{
+			name: "CCC self service single subnet priority with podRange preserves spec Subnetwork and PodRange",
+			spec: &NodePoolSpec{
+				Subnetwork: "tenant-subnet",
+				PodRange:   "tenant-pod-range",
+				SelfServiceMetadata: selfservice.Metadata{
+					selfservice.SubnetPrioritiesKey: `[{"subnetwork":"custom-subnet","podRange":"custom-pod-range"}]`,
+				},
+			},
+			wantRequest: gke_api_beta.CreateNodePoolRequest{
+				NodePool: &gke_api_beta.NodePool{
+					Autoscaling: &gke_api_beta.NodePoolAutoscaling{
+						Autoprovisioned: true,
+						Enabled:         true,
+						MaxNodeCount:    napMaxNodes,
+					},
+					Config: &gke_api_beta.NodeConfig{},
+					Name:   nodePoolName,
+					NetworkConfig: &gke_api_beta.NodeNetworkConfig{
+						Subnetwork:      "tenant-subnet",
+						PodRange:        "tenant-pod-range",
+						ForceSendFields: []string{"Subnetwork", "PodRange"},
+					},
+					PlacementPolicy: &gke_api_beta.PlacementPolicy{
+						Type: "TYPE_UNSPECIFIED",
+					},
+					Management: &gke_api_beta.NodeManagement{
+						AutoRepair:  true,
+						AutoUpgrade: true,
+					},
+				},
+			},
+		},
+		{
+			name: "CCC self service multi-entry subnet priorities skips single subnetwork and podRange",
+			spec: &NodePoolSpec{
+				Subnetwork: "ignored-subnet",
+				PodRange:   "ignored-pod-range",
+				SelfServiceMetadata: selfservice.Metadata{
+					selfservice.SubnetPrioritiesKey: `[{"subnetwork":"subnet-a"},{"subnetwork":"subnet-b","podRange":"pods-b"}]`,
+				},
+			},
+			wantRequest: gke_api_beta.CreateNodePoolRequest{
+				NodePool: &gke_api_beta.NodePool{
+					Autoscaling: &gke_api_beta.NodePoolAutoscaling{
+						Autoprovisioned: true,
+						Enabled:         true,
+						MaxNodeCount:    napMaxNodes,
+					},
+					Config:        &gke_api_beta.NodeConfig{},
+					Name:          nodePoolName,
+					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
 					PlacementPolicy: &gke_api_beta.PlacementPolicy{
 						Type: "TYPE_UNSPECIFIED",
 					},
@@ -6234,7 +6295,7 @@ func TestSelfServiceFromNodepool(t *testing.T) {
 			},
 		},
 		{
-			name: "Nodepool with SubnetPriorities (subnetwork and podRange) set",
+			name: "Nodepool with subnetwork and podRange set derives single-entry SubnetPriorities",
 			apiClusterResponse: `{
 				"name": "cluster-1",
 				"nodePools": [
@@ -6257,8 +6318,7 @@ func TestSelfServiceFromNodepool(t *testing.T) {
 				]
 			  }`,
 			wantSelfServiceMetadata: map[string]string{
-				"internal.subnet-priority-0":       "custom-subnet",
-				"internal.pod-range-0":             "custom-pod-range",
+				selfservice.SubnetPrioritiesKey:    `[{"subnetwork":"custom-subnet","podRange":"custom-pod-range"}]`,
 				"internal.private-node-from-ccc":   "false",
 				"internal.private-node-from-label": "false",
 				labels.GvnicLabelKey:               "false",
@@ -6724,6 +6784,80 @@ func TestParseNodePoolCreationError(t *testing.T) {
 			if got, want := gotAutoscalerError.Type(), tc.wantAutoscalerErrorType; got != want {
 				t.Errorf("invalid autoscalerError type, want: %v, got: %v", want, got)
 			}
+		})
+	}
+}
+
+func TestParseOperationError(t *testing.T) {
+	testCases := []struct {
+		name    string
+		status  *gke_api_beta.Status
+		wantErr caerrors.AutoscalerError
+	}{
+		{
+			name:    "nil status returns nil",
+			status:  nil,
+			wantErr: nil,
+		},
+		{
+			name: "prioritized subnetworks IP exhaustion returns CloudProviderError",
+			status: &gke_api_beta.Status{
+				Code:    resourceExhausted,
+				Message: `IP_SPACE_EXHAUSTED: nodepool "nap-e2-standard-2": none of the prioritized subnetworks [subnet-a/pods-a subnet-b] have enough IPs`,
+			},
+			wantErr: caerrors.NewAutoscalerError(
+				caerrors.CloudProviderError,
+				`IP_SPACE_EXHAUSTED: nodepool "nap-e2-standard-2": none of the prioritized subnetworks [subnet-a/pods-a subnet-b] have enough IPs`,
+			),
+		},
+		{
+			name: "generic resourceExhausted returns GkePersistentOperationError",
+			status: &gke_api_beta.Status{
+				Code:    resourceExhausted,
+				Message: "Quota exceeded for project",
+			},
+			wantErr: caerrors.NewAutoscalerError(GkePersistentOperationError, "Quota exceeded for project"),
+		},
+		{
+			name: "permissionDenied returns GkePersistentOperationError",
+			status: &gke_api_beta.Status{
+				Code:    permissionDenied,
+				Message: "Permission denied",
+			},
+			wantErr: caerrors.NewAutoscalerError(GkePersistentOperationError, "Permission denied"),
+		},
+		{
+			name: "unauthenticated returns GkePersistentOperationError",
+			status: &gke_api_beta.Status{
+				Code:    unauthenticated,
+				Message: "Unauthenticated",
+			},
+			wantErr: caerrors.NewAutoscalerError(GkePersistentOperationError, "Unauthenticated"),
+		},
+		{
+			name: "cluster-wide network IP exhaustion message returns GkePersistentOperationError",
+			status: &gke_api_beta.Status{
+				Code:    13,
+				Message: `The network "projects/p/global/networks/default" does not have available private IP space`,
+			},
+			wantErr: caerrors.NewAutoscalerError(
+				GkePersistentOperationError,
+				`The network "projects/p/global/networks/default" does not have available private IP space`,
+			),
+		},
+		{
+			name: "other operation error returns nil",
+			status: &gke_api_beta.Status{
+				Code:    13,
+				Message: "internal error",
+			},
+			wantErr: nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantErr, parseOperationError(tc.status))
 		})
 	}
 }
