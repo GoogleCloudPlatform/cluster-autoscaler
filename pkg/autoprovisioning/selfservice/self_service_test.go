@@ -542,7 +542,7 @@ func TestNodepoolMetadata(t *testing.T) {
 			},
 		},
 		{
-			name: "SubnetPriorities feature is processed correctly from nodepool",
+			name: "SubnetPriorities feature derives single entry from nodepool subnetwork and podRange",
 			nodepool: &container.NodePool{
 				NetworkConfig: &container.NodeNetworkConfig{
 					Subnetwork: "projects/test-project/regions/us-central1/subnetworks/test-subnet",
@@ -550,8 +550,7 @@ func TestNodepoolMetadata(t *testing.T) {
 				},
 			},
 			wantMetadata: Metadata{
-				subnetPriorityKey:    "test-subnet",
-				podRangeKey:          "test-pod-range",
+				SubnetPrioritiesKey:  `[{"subnetwork":"test-subnet","podRange":"test-pod-range"}]`,
 				privateNodeFromLabel: "false",
 				privateNodeFromCcc:   "false",
 			},
@@ -1168,15 +1167,17 @@ func TestComputeClassSpecMetadata(t *testing.T) {
 				NetworkConfig: &v1.NetworkConfig{
 					SubnetPriorities: []v1.SubnetPriority{
 						{
-							Name:     "test-subnet",
-							PodRange: "test-pod-range",
+							Name:     "test-subnet-a",
+							PodRange: "test-pod-range-a",
+						},
+						{
+							Name: "test-subnet-b",
 						},
 					},
 				},
 			},
 			wantMetadata: Metadata{
-				subnetPriorityKey: "test-subnet",
-				podRangeKey:       "test-pod-range",
+				SubnetPrioritiesKey: `[{"subnetwork":"test-subnet-a","podRange":"test-pod-range-a"},{"subnetwork":"test-subnet-b"}]`,
 			},
 		},
 		{
@@ -2007,10 +2008,9 @@ func TestUpdateNodepool(t *testing.T) {
 			},
 		},
 		{
-			name: "SubnetPriorities feature sets subnetwork and podRange on nodepool",
+			name: "SubnetPriorities single entry with podRange sets subnetwork and podRange on nodepool",
 			metadata: Metadata{
-				subnetPriorityKey: "test-subnet",
-				podRangeKey:       "test-pod-range",
+				SubnetPrioritiesKey: `[{"subnetwork":"test-subnet","podRange":"test-pod-range"}]`,
 			},
 			wantNodepool: &container.NodePool{
 				NetworkConfig: &container.NodeNetworkConfig{
@@ -2019,6 +2019,13 @@ func TestUpdateNodepool(t *testing.T) {
 					ForceSendFields: []string{"Subnetwork", "PodRange"},
 				},
 			},
+		},
+		{
+			name: "SubnetPriorities multi-entry list leaves nodepool NetworkConfig untouched in selfservice (populated in internal translator)",
+			metadata: Metadata{
+				SubnetPrioritiesKey: `[{"subnetwork":"test-subnet-a","podRange":"test-pod-range"},{"subnetwork":"test-subnet-b"}]`,
+			},
+			wantNodepool: &container.NodePool{},
 		},
 		{
 			name: "AdditionalNetworks feature sets additionalNodeNetworkConfigs and additionalPodNetworkConfigs on nodepool",
