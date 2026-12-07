@@ -24,10 +24,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	apiv1 "k8s.io/api/core/v1"
+	prv1 "k8s.io/autoscaler/cluster-autoscaler/apis/provisioningrequest/autoscaling.x-k8s.io/v1"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/pod"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/recorder"
 	integration_synctest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/synctest"
+	provreqpods "sigs.k8s.io/cluster-autoscaler/pkg/provisioningrequest/pods"
 	tu "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
@@ -239,6 +242,64 @@ func TestDualCA_SingleCAScalesUpEveryComputeClass(t *testing.T) {
 				// Then: the CA instance scaled up both node pools.
 				assert.Equal(t, int64(1), infra.Fakes.GkeService.MustGetTargetSize(t, stdPool), "std-pool size")
 				assert.Equal(t, int64(1), infra.Fakes.GkeService.MustGetTargetSize(t, solverPool), "solver-pool size")
+			})
+		})
+	}
+}
+
+// TestDualCA_SolverIgnoresPodsConsumingProvisioningRequest checks that a solver
+// CA instance running with --enable-provisioning-requests=false still ignores
+// pending pods annotated to consume a ProvisioningRequest, rather than scaling
+// up regular node pools for them.
+func TestDualCA_SolverIgnoresPodsConsumingProvisioningRequest(t *testing.T) {
+	testCases := []struct {
+		name          string
+		annotationKey string
+	}{
+		{
+			name:          "v1 consume-provisioning-request annotation",
+			annotationKey: prv1.ProvisioningRequestPodAnnotationKey,
+		},
+		{
+			name:          "deprecated consume-provisioning-request annotation",
+			annotationKey: provreqpods.DeprecatedProvisioningRequestPodAnnotationKey,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdPool := newComputeClassPool(stdPoolName, stdComputeClass, 0, "us-central1-a")
+			solverPool := newComputeClassPool(solverPoolName, solverComputeClass, 0, "us-central1-a")
+			testConfig := newDualCATestConfig(solverCANames, stdPool, solverPool).
+				WithOverrides(integration.WithProvisioningRequestEnabled(false))
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer integration_synctest.TearDown(cancel)
+				infra := integration.SetupInfrastructure(ctx, t)
+				autoscaler := integration.MustSetupAutoscaler(ctx, t, testConfig, infra)
+				fakeRecorder := recorder.SetupFakeRecorder(autoscaler)
+				autoscaler.Recorder = fakeRecorder
+
+				// Given: a pending pod targeting the solver ComputeClass that
+				// consumes a ProvisioningRequest, alongside a regular pending
+				// pod targeting the same ComputeClass.
+				infra.Fakes.K8s.AddPod(tu.BuildTestPod("solver-pr-pod", podCPU, podMem,
+					tu.MarkUnschedulable(),
+					pod.WithCCC(solverComputeClass),
+					pod.WithAnnotation(tc.annotationKey, "my-pr"),
+				))
+				infra.Fakes.K8s.AddPod(pendingPod("solver-regular-pod", solverComputeClass))
+
+				// When: the solver CA runs with ProvisioningRequests disabled.
+				integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, time.Second)
+
+				// Then: the solver CA scaled up only for the regular pod (1
+				// node), ignored the pod consuming the ProvisioningRequest, and
+				// emitted a Warning event explaining why.
+				assert.Equal(t, int64(1), infra.Fakes.GkeService.MustGetTargetSize(t, solverPool), "solver-pool size")
+				assert.Equal(t, int64(0), infra.Fakes.GkeService.MustGetTargetSize(t, stdPool), "std-pool size")
+				recorder.AssertEventsContains(t, fakeRecorder, "Warning IgnoredInScaleUp Unschedulable pod ignored in scale-up loop, because it's consuming ProvisioningRequest default/my-pr while ProvisioningRequests are not supported by the autoscaler handling this pod.", time.Second)
 			})
 		})
 	}

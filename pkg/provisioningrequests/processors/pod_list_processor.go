@@ -103,7 +103,7 @@ func (p *ProvisioningRequestPodListProcessor) CleanUp() {
 // ProvisioningRequestPodsFilter filters out pods consuming a ProvisioningRequest
 // so they do not trigger regular scale-up.
 type ProvisioningRequestPodsFilter struct {
-	prClient                               *provreqclient.ProvisioningRequestClient
+	eventForPod                            func(prNamespace, prName string, now time.Time) *eventInfo
 	now                                    func() time.Time
 	maxPodEventsPerLoop                    int // Kept here to allow override for testing
 	maxControllerEventsPerLoop             int // Kept here to allow override for testing
@@ -112,18 +112,48 @@ type ProvisioningRequestPodsFilter struct {
 	cache                                  *eventCache
 }
 
-// NewProvisioningRequestPodsFilter creates a ProvisioningRequestPodsFilter.
+// NewProvisioningRequestPodsFilter creates a ProvisioningRequestPodsFilter that
+// reports the status of the referenced ProvisioningRequest via prClient.
 func NewProvisioningRequestPodsFilter(prClient *provreqclient.ProvisioningRequestClient, scanInterval time.Duration) *ProvisioningRequestPodsFilter {
+	return newProvisioningRequestPodsFilter(prStatusEventFunc(prClient), scanInterval)
+}
+
+// NewDisabledProvisioningRequestPodsFilter creates a ProvisioningRequestPodsFilter
+// for autoscalers with --enable-provisioning-requests=false (e.g. solver CA).
+// Pods consuming a ProvisioningRequest are filtered out and receive a Warning
+// event indicating that ProvisioningRequests are not supported.
+func NewDisabledProvisioningRequestPodsFilter(scanInterval time.Duration) *ProvisioningRequestPodsFilter {
+	return newProvisioningRequestPodsFilter(getPRDisabledEvent, scanInterval)
+}
+
+func newProvisioningRequestPodsFilter(eventForPod func(prNamespace, prName string, now time.Time) *eventInfo, scanInterval time.Duration) *ProvisioningRequestPodsFilter {
 	// CA loops are run at least `scanInterval` apart, hence CA needs to remember of `eventRefreshDuration`/`scanInterval` loops.
 	// In each there are at most `eventsLoggedPerLoop` pods logged.
-	loopsInDuration := int(eventRefreshDuration.Seconds() / scanInterval.Seconds())
+	loopsInDuration := 1
+	if scanInterval > 0 {
+		loopsInDuration = max(1, int(eventRefreshDuration.Seconds()/scanInterval.Seconds()))
+	}
 	eventsCacheSize := maxPodEventsPerLoop*loopsInDuration + maxControllerEventsPerLoop*loopsInDuration
 	return &ProvisioningRequestPodsFilter{
-		prClient:                   prClient,
+		eventForPod:                eventForPod,
 		now:                        time.Now,
 		maxPodEventsPerLoop:        maxPodEventsPerLoop,
 		maxControllerEventsPerLoop: maxControllerEventsPerLoop,
 		cache:                      newEventCache(eventsCacheSize),
+	}
+}
+
+func prStatusEventFunc(prClient *provreqclient.ProvisioningRequestClient) func(prNamespace, prName string, now time.Time) *eventInfo {
+	return func(prNamespace, prName string, now time.Time) *eventInfo {
+		pr, err := prClient.ProvisioningRequest(context.TODO(), prNamespace, prName)
+		if err != nil {
+			if !errors.IsNotFound(err) {
+				klog.Warningf("While fetching Provisioning Request %s/%s got unrecognized error: %v", prNamespace, prName, err)
+				return nil
+			}
+			return getMissingPREvent(prNamespace, prName)
+		}
+		return getEvent(pr, now)
 	}
 }
 
@@ -149,23 +179,16 @@ func (p *ProvisioningRequestPodsFilter) Filter(autoscalingCtx *ca_context.Autosc
 
 // logIgnoredInScaleUpEvent logs event regarding unschedulable pod to allow users self-service debugging.
 func (p *ProvisioningRequestPodsFilter) logIgnoredInScaleUpEvent(autoscalingCtx *ca_context.AutoscalingContext, now time.Time, pod *apiv1.Pod, prName string) {
+	if autoscalingCtx == nil || autoscalingCtx.Recorder == nil {
+		return
+	}
 	controllerRef := metav1.GetControllerOf(pod)
 	sendEventToPod, sendEventToController := p.shouldSendEventToPod(pod, now), p.shouldSendEventToController(controllerRef, pod.Namespace, now)
 	if !sendEventToPod && !sendEventToController {
 		return
 	}
 
-	var event *eventInfo
-	pr, err := p.prClient.ProvisioningRequest(context.TODO(), pod.Namespace, prName)
-	if err != nil {
-		if !errors.IsNotFound(err) {
-			klog.Warningf("While fetching Provisioning Request %s/%s got unrecognized error: %v", pod.Namespace, prName, err)
-			return
-		}
-		event = getMissingPREvent(pod.Namespace, prName)
-	} else {
-		event = getEvent(pr, now)
-	}
+	event := p.eventForPod(pod.Namespace, prName, now)
 	if event == nil {
 		return
 	}
@@ -196,16 +219,29 @@ func (p *ProvisioningRequestPodsFilter) shouldSendEventToPod(pod *apiv1.Pod, now
 	if p.eventsToPodsReportedCurrentLoop >= p.maxPodEventsPerLoop {
 		return false
 	}
-	lastObserved := p.cache.getLastRecorded(pod.Kind, pod.Namespace, pod.Name)
-	return lastObserved.Add(eventRefreshDuration).Before(now)
+	lastObserved, found := p.cache.getLastRecorded(pod.Kind, pod.Namespace, pod.Name)
+	// Send if no event has been recorded for this pod yet (or it was evicted from the cache).
+	return !found || lastObserved.Add(eventRefreshDuration).Before(now)
 }
 
 func (p *ProvisioningRequestPodsFilter) shouldSendEventToController(ref *metav1.OwnerReference, namespace string, now time.Time) bool {
 	if ref == nil || p.eventsToControllersReportedCurrentLoop >= p.maxControllerEventsPerLoop {
 		return false
 	}
-	lastObserved := p.cache.getLastRecorded(ref.Kind, namespace, ref.Name)
-	return lastObserved.Add(eventRefreshDuration).Before(now)
+	lastObserved, found := p.cache.getLastRecorded(ref.Kind, namespace, ref.Name)
+	// Send if no event has been recorded for this controller yet (or it was evicted from the cache).
+	return !found || lastObserved.Add(eventRefreshDuration).Before(now)
+}
+
+// getPRDisabledEvent returns event info when ProvisioningRequests are disabled
+// on the autoscaler handling this pod (e.g. a ComputeClass managed by the
+// solver autoscaler).
+func getPRDisabledEvent(prNamespace, prName string, _ time.Time) *eventInfo {
+	return &eventInfo{
+		kind:    apiv1.EventTypeWarning,
+		reason:  ignoredReason,
+		message: fmt.Sprintf("Unschedulable pod ignored in scale-up loop, because it's consuming ProvisioningRequest %s/%s while ProvisioningRequests are not supported by the autoscaler handling this pod.", prNamespace, prName),
+	}
 }
 
 // getMissingPREvent returns event info with not found message.
@@ -269,15 +305,12 @@ func newEventCache(size int) *eventCache {
 	}
 }
 
-func (c *eventCache) getLastRecorded(kind, namespace, name string) time.Time {
-	// A date in 2000 to always send the event if no events were found.
-	lastObserved := time.Date(2000, 1, 1, 1, 1, 1, 1, time.UTC)
+func (c *eventCache) getLastRecorded(kind, namespace, name string) (time.Time, bool) {
 	value, found := c.cache.Get(cacheKey(kind, namespace, name))
 	if !found {
-		return lastObserved
+		return time.Time{}, false
 	}
-	lastObserved = value.(time.Time)
-	return lastObserved
+	return value.(time.Time), true
 }
 
 func (c *eventCache) setLastRecorded(kind, namespace, name string, value time.Time) {
