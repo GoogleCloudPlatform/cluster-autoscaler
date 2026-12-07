@@ -46,8 +46,6 @@ var (
 )
 
 func TestProvisioningRequestPodListProcessorInjectProvisioningRequestPods(t *testing.T) {
-	timeNow := time.Date(2022, 12, 15, 10, 42, 0, 0, time.UTC)
-	nowFunc := func() time.Time { return timeNow }
 	pendingPRs := []*provreqwrapper.ProvisioningRequest{
 		provreqstate.ProvisioningRequestInStateForTests("default", "PendingState0", "", "", provreqstate.PendingState, exampleInitTime, exampleTimeInc),
 		provreqstate.ProvisioningRequestInStateForTests("default", "PendingState1", "", "", provreqstate.PendingState, exampleInitTime, exampleTimeInc),
@@ -177,9 +175,7 @@ func TestProvisioningRequestPodListProcessorInjectProvisioningRequestPods(t *tes
 				return result
 			}
 
-			p := NewProvisioningRequestPodListProcessor(fakeClient, queuedProvisioningCache, nil, 0, experimentsManager)
-			p.cache = newEventCache(10)
-			p.now = nowFunc
+			p := NewProvisioningRequestPodListProcessor(queuedProvisioningCache, nil, experimentsManager)
 
 			autoscalingCtx := &ca_context.AutoscalingContext{
 				CloudProvider: provider,
@@ -218,7 +214,7 @@ func lessPod(s []*apiv1.Pod) func(x, y int) bool {
 	}
 }
 
-func TestProvisioningRequestPodListProcessorIgnorePodsConsumingProvisioningRequest(t *testing.T) {
+func TestProvisioningRequestPodsFilter(t *testing.T) {
 	defaultNow := exampleInitTime.Add(time.Duration(5) * time.Minute)
 	defaultPRs := []*provreqwrapper.ProvisioningRequest{
 		provreqstate.ProvisioningRequestInStateForTests("default", "UninitializedState", "", "", provreqstate.UninitializedState, exampleInitTime, exampleTimeInc),
@@ -407,7 +403,7 @@ func TestProvisioningRequestPodListProcessorIgnorePodsConsumingProvisioningReque
 				}
 				return defaultNow
 			}
-			p := &ProvisioningRequestPodListProcessor{
+			p := &ProvisioningRequestPodsFilter{
 				prClient:                   fakeClient,
 				now:                        nowFunc,
 				maxPodEventsPerLoop:        tt.maxPodEventsPerLoop,
@@ -425,9 +421,9 @@ func TestProvisioningRequestPodListProcessorIgnorePodsConsumingProvisioningReque
 					Recorder:  fakeRecorder,
 				},
 			}
-			got := p.IgnorePodsConsumingProvisioningRequest(ca_ctx, tt.unschedulablePods)
+			got := p.Filter(ca_ctx, tt.unschedulablePods)
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("ProvisioningRequestPodListProcessor.Process() = %v\n want %v", got, tt.want)
+				t.Errorf("ProvisioningRequestPodsFilter.Filter() = %v\n want %v", got, tt.want)
 			}
 			assertExpectedEvents(t, fakeRecorder.Events, tt.wantEvents)
 		})

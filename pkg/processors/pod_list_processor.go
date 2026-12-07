@@ -82,6 +82,7 @@ type fairnessLoopStarter interface {
 type GkeInternalPodListProcessor struct {
 	crProcessor                    *cr_processors.CapacityRequestPodListProcessor
 	prProcessor                    *pr_processors.ProvisioningRequestPodListProcessor
+	prPodsFilter                   *pr_processors.ProvisioningRequestPodsFilter
 	defaultPodListerProcessor      pods.PodListProcessor
 	ekvmsProcessor                 *ekvms_processor.ScaleUpNodeProcessor
 	podStatusAggregator            *metrics_processors.PodStatusAggregator
@@ -112,6 +113,7 @@ type GkeInternalPodListProcessor struct {
 // NewGkeInternalPodListProcessor returns a new GkeInternalPodListProcessor.
 func NewGkeInternalPodListProcessor(crProcessor *cr_processors.CapacityRequestPodListProcessor,
 	prProcessor *pr_processors.ProvisioningRequestPodListProcessor,
+	prPodsFilter *pr_processors.ProvisioningRequestPodsFilter,
 	ekvmsProcessor *ekvms_processor.ScaleUpNodeProcessor,
 	podStatusAggregator *metrics_processors.PodStatusAggregator,
 	podShardingProcessor *podsharding.PodShardingProcessor,
@@ -145,6 +147,7 @@ func NewGkeInternalPodListProcessor(crProcessor *cr_processors.CapacityRequestPo
 		// and reports metrics (reason="filter_out_schedulable").
 		defaultPodListerProcessor:      newSafeguardedDefaultPodListProcessor(pr_pods.DoNotScheduleOnDWS, metrics.FilterOutSchedulable, false),
 		prProcessor:                    prProcessor,
+		prPodsFilter:                   prPodsFilter,
 		ekvmsProcessor:                 ekvmsProcessor,
 		podStatusAggregator:            podStatusAggregator,
 		podShardingProcessor:           podShardingProcessor,
@@ -312,9 +315,9 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 		klog.Infof("Unschedulable pods count after lookahead pods injection processor: %v", len(unschedulablePods))
 	}
 
-	if p.prProcessor != nil {
-		unschedulablePods = p.prProcessor.IgnorePodsConsumingProvisioningRequest(autoscalingCtx, unschedulablePods)
-		klog.Infof("Unschedulable pods count after ProvisioningRequest.IgnorePodsConsumingProvisioningRequest: %v", len(unschedulablePods))
+	if p.prPodsFilter != nil {
+		unschedulablePods = p.prPodsFilter.Filter(autoscalingCtx, unschedulablePods)
+		klog.Infof("Unschedulable pods count after ProvisioningRequestPodsFilter: %v", len(unschedulablePods))
 	}
 
 	// TODO(b/519117759): Clean-up this experiment after launch.

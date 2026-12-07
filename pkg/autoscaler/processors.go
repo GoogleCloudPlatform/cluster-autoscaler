@@ -515,7 +515,10 @@ func (b *Builder) setUpProcessors(
 			eventingScaleUpStatusProcessor = optionalInternalEventingScaleUpProcessor
 		}
 	}
-	var prPodListProcessor *pr_processors.ProvisioningRequestPodListProcessor
+	var (
+		prPodListProcessor *pr_processors.ProvisioningRequestPodListProcessor
+		prPodsFilter       *pr_processors.ProvisioningRequestPodsFilter
+	)
 	if options.ProvisioningRequestEnabled {
 		klog.Infof("Enabling provisioning-requests")
 		optionalInternalEventingScaleUpProcessor.EnableProvReqProcessing()
@@ -523,7 +526,8 @@ func (b *Builder) setUpProcessors(
 			return nil, err
 		}
 		eventingScaleUpStatusProcessor = optionalInternalEventingScaleUpProcessor
-		prPodListProcessor = pr_processors.NewProvisioningRequestPodListProcessor(prClient, prCache, ossProvReqInjector, options.ScanInterval, experimentsManager)
+		prPodListProcessor = pr_processors.NewProvisioningRequestPodListProcessor(prCache, ossProvReqInjector, experimentsManager)
+		prPodsFilter = pr_processors.NewProvisioningRequestPodsFilter(prClient, options.ScanInterval)
 	}
 	if err := scaleUpProcessorChain.AddProcessor(eventingScaleUpStatusProcessor); err != nil {
 		return nil, err
@@ -852,7 +856,7 @@ func (b *Builder) setUpProcessors(
 	storageNodeAffinityProcessor := internal_processors.NewStorageNodeAffinityPodListProcessor(pvcLister, scLister, pvLister, ccLister, experimentsManager)
 
 	autoscalingProcessors.PodListProcessor =
-		internal_processors.NewGkeInternalPodListProcessor(crPodListProcessor, prPodListProcessor, ekvmsProcessor, podStatusAggregator, podShardingProcessor, clusterScaleToZeroProcessor, *defragProcessor, podInjectionProcessor, provreqProcessor, enforceFakePodsLimitProcessor, lookaheadPodsInjectionProcessor, psObserver, podTopologySpreadProcessor, flexAdvisorPodListProcessor, cbPodInjectionProcessor, csnNodeReconciliationProcessor, csnBufferConsumptionProcessor, csnCSNPodsLifecycleProcessor, capacityBufferMetricsProcessor, cbFakePodStateObserver, cccMinCapacityProcessor, cccPodFilter, storageNodeAffinityProcessor, sharedFairnessManager, experimentsManager)
+		internal_processors.NewGkeInternalPodListProcessor(crPodListProcessor, prPodListProcessor, prPodsFilter, ekvmsProcessor, podStatusAggregator, podShardingProcessor, clusterScaleToZeroProcessor, *defragProcessor, podInjectionProcessor, provreqProcessor, enforceFakePodsLimitProcessor, lookaheadPodsInjectionProcessor, psObserver, podTopologySpreadProcessor, flexAdvisorPodListProcessor, cbPodInjectionProcessor, csnNodeReconciliationProcessor, csnBufferConsumptionProcessor, csnCSNPodsLifecycleProcessor, capacityBufferMetricsProcessor, cbFakePodStateObserver, cccMinCapacityProcessor, cccPodFilter, storageNodeAffinityProcessor, sharedFairnessManager, experimentsManager)
 
 	autoscalingProcessors.ScaleStateNotifier.Register(metrics_processors.NewMetricsFilterScaleUpProcessor(metricsFilter))
 
