@@ -528,6 +528,11 @@ func (b *Builder) setUpProcessors(
 		eventingScaleUpStatusProcessor = optionalInternalEventingScaleUpProcessor
 		prPodListProcessor = pr_processors.NewProvisioningRequestPodListProcessor(prCache, ossProvReqInjector, experimentsManager)
 		prPodsFilter = pr_processors.NewProvisioningRequestPodsFilter(prClient, options.ScanInterval)
+	} else {
+		// Even when ProvisioningRequests are disabled (e.g. on a non-default CA
+		// shard), pods consuming a ProvisioningRequest must still be filtered out
+		// so they never trigger regular scale-up.
+		prPodsFilter = pr_processors.NewDisabledProvisioningRequestPodsFilter(options.ScanInterval)
 	}
 	if err := scaleUpProcessorChain.AddProcessor(eventingScaleUpStatusProcessor); err != nil {
 		return nil, err

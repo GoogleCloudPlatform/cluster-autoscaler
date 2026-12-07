@@ -25,6 +25,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	prv1 "k8s.io/autoscaler/cluster-autoscaler/apis/provisioningrequest/autoscaling.x-k8s.io/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	kube_record "k8s.io/client-go/tools/record"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
@@ -404,7 +405,7 @@ func TestProvisioningRequestPodsFilter(t *testing.T) {
 				return defaultNow
 			}
 			p := &ProvisioningRequestPodsFilter{
-				prClient:                   fakeClient,
+				eventForPod:                prStatusEventFunc(fakeClient),
 				now:                        nowFunc,
 				maxPodEventsPerLoop:        tt.maxPodEventsPerLoop,
 				maxControllerEventsPerLoop: tt.maxControllerEventsPerLoop,
@@ -428,6 +429,42 @@ func TestProvisioningRequestPodsFilter(t *testing.T) {
 			assertExpectedEvents(t, fakeRecorder.Events, tt.wantEvents)
 		})
 	}
+}
+
+func TestDisabledProvisioningRequestPodsFilter(t *testing.T) {
+	regularPod := mockedPod(1, "")
+	deprecatedPRPod := mockedPod(2, "pr-deprecated")
+	v1PRPod := mockedPod(3, "")
+	v1PRPod.Annotations[prv1.ProvisioningRequestPodAnnotationKey] = "pr-v1"
+
+	f := NewDisabledProvisioningRequestPodsFilter(10 * time.Second)
+	f.now = func() time.Time { return exampleInitTime }
+
+	fakeRecorder := kube_record.NewFakeRecorder(10)
+	caCtx := &ca_context.AutoscalingContext{
+		AutoscalingKubeClients: ca_context.AutoscalingKubeClients{
+			ClientSet: fake.NewSimpleClientset(),
+			Recorder:  fakeRecorder,
+		},
+	}
+
+	got := f.Filter(caCtx, []*apiv1.Pod{regularPod, deprecatedPRPod, v1PRPod})
+	if diff := cmp.Diff([]*apiv1.Pod{regularPod}, got); diff != "" {
+		t.Errorf("Filter([regular, deprecated-pr, v1-pr], call 1) diff (-want +got):\n%s", diff)
+	}
+
+	// Second immediate call should still filter out both PR pods without
+	// emitting duplicate events within eventRefreshDuration.
+	got = f.Filter(caCtx, []*apiv1.Pod{regularPod, deprecatedPRPod, v1PRPod})
+	if diff := cmp.Diff([]*apiv1.Pod{regularPod}, got); diff != "" {
+		t.Errorf("Filter([regular, deprecated-pr, v1-pr], call 2) diff (-want +got):\n%s", diff)
+	}
+
+	wantEvents := []string{
+		fmt.Sprintf("Warning %s Unschedulable pod ignored in scale-up loop, because it's consuming ProvisioningRequest default/pr-deprecated while ProvisioningRequests are not supported by the autoscaler handling this pod.", ignoredReason),
+		fmt.Sprintf("Warning %s Unschedulable pod ignored in scale-up loop, because it's consuming ProvisioningRequest default/pr-v1 while ProvisioningRequests are not supported by the autoscaler handling this pod.", ignoredReason),
+	}
+	assertExpectedEvents(t, fakeRecorder.Events, wantEvents)
 }
 
 func withDaemonSetOwnerRef() podOption {
