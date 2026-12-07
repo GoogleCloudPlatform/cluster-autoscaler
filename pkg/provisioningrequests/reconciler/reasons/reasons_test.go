@@ -1043,3 +1043,14 @@ func TestGroupResizeRequestErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupByReasonIsDeterministic(t *testing.T) {
+	errorCounts := map[ErrorReasonMessage]int{}
+	for _, message := range []string{"f", "e", "d", "c", "b", "a"} {
+		errorCounts[ErrorReasonMessage{Reason: "QuotaExceeded", Message: message}] = 1
+	}
+	want := map[ErrorReasonMessage]int{
+		{Reason: "QuotaExceeded", Message: MultipleErrorsMessage([]string{"a", "b", "c", "d", "e"})}: 6,
+	}
+	assert.Equal(t, want, groupByReason(errorCounts))
+}
