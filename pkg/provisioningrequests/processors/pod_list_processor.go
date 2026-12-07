@@ -54,35 +54,17 @@ const (
 
 // ProvisioningRequestPodListProcessor injects pods for all Provisioning Requests.
 type ProvisioningRequestPodListProcessor struct {
-	queuedProvisioningCache                *provreqcache.QueuedProvisioningCache
-	ossProvReqInjector                     pods.PodListProcessor
-	prClient                               *provreqclient.ProvisioningRequestClient
-	now                                    func() time.Time
-	maxPodEventsPerLoop                    int // Kept here to allow override for testing
-	maxControllerEventsPerLoop             int // Kept here to allow override for testing
-	eventsToPodsReportedCurrentLoop        int
-	eventsToControllersReportedCurrentLoop int
-	cache                                  *eventCache
-	experimentsManager                     experiments.Manager
+	queuedProvisioningCache *provreqcache.QueuedProvisioningCache
+	ossProvReqInjector      pods.PodListProcessor
+	experimentsManager      experiments.Manager
 }
 
 // NewProvisioningRequestPodListProcessor creates a new ProvisioningRequestPodListProcessor.
-func NewProvisioningRequestPodListProcessor(prClient *provreqclient.ProvisioningRequestClient, queuedProvisioningCache *provreqcache.QueuedProvisioningCache, ossProvReqInjector pods.PodListProcessor, scanInterval time.Duration, experimentsManager experiments.Manager) *ProvisioningRequestPodListProcessor {
-	// CA loops are run at least `scanInterval` apart, hence CA needs to remember of `eventRefreshDuration`/`scanInterval` loops.
-	// In each there are at most `eventsLoggedPerLoop` pods logged.
-	loopsInDuration := int(eventRefreshDuration.Seconds() / scanInterval.Seconds())
-	eventsCacheSize := maxPodEventsPerLoop*loopsInDuration + maxControllerEventsPerLoop*loopsInDuration
+func NewProvisioningRequestPodListProcessor(queuedProvisioningCache *provreqcache.QueuedProvisioningCache, ossProvReqInjector pods.PodListProcessor, experimentsManager experiments.Manager) *ProvisioningRequestPodListProcessor {
 	return &ProvisioningRequestPodListProcessor{
-		queuedProvisioningCache:                queuedProvisioningCache,
-		ossProvReqInjector:                     ossProvReqInjector,
-		prClient:                               prClient,
-		now:                                    time.Now,
-		maxPodEventsPerLoop:                    maxPodEventsPerLoop,
-		maxControllerEventsPerLoop:             maxControllerEventsPerLoop,
-		eventsToPodsReportedCurrentLoop:        0,
-		eventsToControllersReportedCurrentLoop: 0,
-		cache:                                  newEventCache(eventsCacheSize),
-		experimentsManager:                     experimentsManager,
+		queuedProvisioningCache: queuedProvisioningCache,
+		ossProvReqInjector:      ossProvReqInjector,
+		experimentsManager:      experimentsManager,
 	}
 }
 
@@ -114,8 +96,39 @@ func (p *ProvisioningRequestPodListProcessor) InjectProvisioningRequestPods(ca_c
 	return unschedulablePods, nil
 }
 
-// IgnorePodsConsumingProvisioningRequest ignores all pods that are consuming a Provisioning Request.
-func (p *ProvisioningRequestPodListProcessor) IgnorePodsConsumingProvisioningRequest(ca_ctx *ca_context.AutoscalingContext, unschedulablePods []*apiv1.Pod) []*apiv1.Pod {
+// CleanUp cleans up the processor's internal structures.
+func (p *ProvisioningRequestPodListProcessor) CleanUp() {
+}
+
+// ProvisioningRequestPodsFilter filters out pods consuming a ProvisioningRequest
+// so they do not trigger regular scale-up.
+type ProvisioningRequestPodsFilter struct {
+	prClient                               *provreqclient.ProvisioningRequestClient
+	now                                    func() time.Time
+	maxPodEventsPerLoop                    int // Kept here to allow override for testing
+	maxControllerEventsPerLoop             int // Kept here to allow override for testing
+	eventsToPodsReportedCurrentLoop        int
+	eventsToControllersReportedCurrentLoop int
+	cache                                  *eventCache
+}
+
+// NewProvisioningRequestPodsFilter creates a ProvisioningRequestPodsFilter.
+func NewProvisioningRequestPodsFilter(prClient *provreqclient.ProvisioningRequestClient, scanInterval time.Duration) *ProvisioningRequestPodsFilter {
+	// CA loops are run at least `scanInterval` apart, hence CA needs to remember of `eventRefreshDuration`/`scanInterval` loops.
+	// In each there are at most `eventsLoggedPerLoop` pods logged.
+	loopsInDuration := int(eventRefreshDuration.Seconds() / scanInterval.Seconds())
+	eventsCacheSize := maxPodEventsPerLoop*loopsInDuration + maxControllerEventsPerLoop*loopsInDuration
+	return &ProvisioningRequestPodsFilter{
+		prClient:                   prClient,
+		now:                        time.Now,
+		maxPodEventsPerLoop:        maxPodEventsPerLoop,
+		maxControllerEventsPerLoop: maxControllerEventsPerLoop,
+		cache:                      newEventCache(eventsCacheSize),
+	}
+}
+
+// Filter returns unschedulablePods excluding all pods consuming a ProvisioningRequest.
+func (p *ProvisioningRequestPodsFilter) Filter(autoscalingCtx *ca_context.AutoscalingContext, unschedulablePods []*apiv1.Pod) []*apiv1.Pod {
 	p.eventsToPodsReportedCurrentLoop = 0
 	p.eventsToControllersReportedCurrentLoop = 0
 	now := p.now()
@@ -128,14 +141,14 @@ func (p *ProvisioningRequestPodListProcessor) IgnorePodsConsumingProvisioningReq
 			continue
 		}
 		klogx.V(1).UpTo(loggingQuota).Infof("Ignoring unschedulable pod %s/%s as it consumes ProvisioningRequest: %s/%s", pod.Namespace, pod.Name, pod.Namespace, prName)
-		p.logIgnoredInScaleUpEvent(ca_ctx, now, pod, prName)
+		p.logIgnoredInScaleUpEvent(autoscalingCtx, now, pod, prName)
 	}
 	klogx.V(1).Over(loggingQuota).Infof("There are also %v other pods which were ignored", -loggingQuota.Left())
 	return result
 }
 
 // logIgnoredInScaleUpEvent logs event regarding unschedulable pod to allow users self-service debugging.
-func (p *ProvisioningRequestPodListProcessor) logIgnoredInScaleUpEvent(ca_ctx *ca_context.AutoscalingContext, now time.Time, pod *apiv1.Pod, prName string) {
+func (p *ProvisioningRequestPodsFilter) logIgnoredInScaleUpEvent(autoscalingCtx *ca_context.AutoscalingContext, now time.Time, pod *apiv1.Pod, prName string) {
 	controllerRef := metav1.GetControllerOf(pod)
 	sendEventToPod, sendEventToController := p.shouldSendEventToPod(pod, now), p.shouldSendEventToController(controllerRef, pod.Namespace, now)
 	if !sendEventToPod && !sendEventToController {
@@ -158,7 +171,7 @@ func (p *ProvisioningRequestPodListProcessor) logIgnoredInScaleUpEvent(ca_ctx *c
 	}
 
 	if sendEventToPod {
-		ca_ctx.Recorder.Event(pod, event.kind, event.reason, event.message)
+		autoscalingCtx.Recorder.Event(pod, event.kind, event.reason, event.message)
 		p.cache.setLastRecorded(pod.Kind, pod.Namespace, pod.Name, now)
 		p.eventsToPodsReportedCurrentLoop++
 	}
@@ -171,7 +184,7 @@ func (p *ProvisioningRequestPodListProcessor) logIgnoredInScaleUpEvent(ca_ctx *c
 			Namespace:  pod.Namespace,
 		}
 		msg := fmt.Sprintf("Pod: %s/%s: %s", pod.Namespace, pod.Name, event.message)
-		ca_ctx.Recorder.Event(controller, event.kind, event.reason, msg)
+		autoscalingCtx.Recorder.Event(controller, event.kind, event.reason, msg)
 		p.cache.setLastRecorded(controllerRef.Kind, pod.Namespace, controllerRef.Name, now)
 		p.eventsToControllersReportedCurrentLoop++
 	} else if sendEventToController {
@@ -179,7 +192,7 @@ func (p *ProvisioningRequestPodListProcessor) logIgnoredInScaleUpEvent(ca_ctx *c
 	}
 }
 
-func (p *ProvisioningRequestPodListProcessor) shouldSendEventToPod(pod *apiv1.Pod, now time.Time) bool {
+func (p *ProvisioningRequestPodsFilter) shouldSendEventToPod(pod *apiv1.Pod, now time.Time) bool {
 	if p.eventsToPodsReportedCurrentLoop >= p.maxPodEventsPerLoop {
 		return false
 	}
@@ -187,16 +200,12 @@ func (p *ProvisioningRequestPodListProcessor) shouldSendEventToPod(pod *apiv1.Po
 	return lastObserved.Add(eventRefreshDuration).Before(now)
 }
 
-func (p *ProvisioningRequestPodListProcessor) shouldSendEventToController(ref *metav1.OwnerReference, namespace string, now time.Time) bool {
+func (p *ProvisioningRequestPodsFilter) shouldSendEventToController(ref *metav1.OwnerReference, namespace string, now time.Time) bool {
 	if ref == nil || p.eventsToControllersReportedCurrentLoop >= p.maxControllerEventsPerLoop {
 		return false
 	}
 	lastObserved := p.cache.getLastRecorded(ref.Kind, namespace, ref.Name)
 	return lastObserved.Add(eventRefreshDuration).Before(now)
-}
-
-// CleanUp cleans up the processor's internal structures.
-func (p *ProvisioningRequestPodListProcessor) CleanUp() {
 }
 
 // getMissingPREvent returns event info with not found message.
