@@ -137,3 +137,72 @@ func TestIsDefaultAllocationStrategyEnabled(t *testing.T) {
 		assert.True(t, IsDefaultAllocationStrategyEnabled(nil))
 	})
 }
+
+func TestScoreTolerance(t *testing.T) {
+	tests := []struct {
+		name        string
+		stringFlags map[string]string
+		want        float64
+	}{
+		{
+			name: "flag not set uses default",
+			want: 1e-6,
+		},
+		{
+			name:        "valid lower bound",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "0.000001"},
+			want:        1e-6,
+		},
+		{
+			name:        "valid fractional tolerance",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "0.05"},
+			want:        0.05,
+		},
+		{
+			name:        "valid upper bound",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "0.1"},
+			want:        0.1,
+		},
+		{
+			name:        "zero below lower bound uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "0"},
+			want:        1e-6,
+		},
+		{
+			name:        "positive below lower bound uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "0.0000005"},
+			want:        1e-6,
+		},
+		{
+			name:        "negative value uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "-0.01"},
+			want:        1e-6,
+		},
+		{
+			name:        "above upper bound uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "0.100001"},
+			want:        1e-6,
+		},
+		{
+			name:        "value 1 above upper bound uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "1"},
+			want:        1e-6,
+		},
+		{
+			name:        "invalid string uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyScoreToleranceFlag: "invalid"},
+			want:        1e-6,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := experiments.NewMockManagerWithOptions(version.Version{}, nil, tc.stringFlags)
+			assert.Equal(t, tc.want, scoreTolerance(manager))
+		})
+	}
+}
+
+func TestScoreToleranceNilManager(t *testing.T) {
+	assert.Equal(t, 1e-6, scoreTolerance(nil))
+}

@@ -117,6 +117,10 @@ func (m *mockManager) EvaluateIntFlagOrFailsafe(flag string, failsafe int) int {
 	return val
 }
 
+func (m *mockManager) EvaluateFloat64FlagOrFailsafe(flag string, fallback float64) float64 {
+	return parseFiniteFloat(flag, m.EvaluateStringFlagOrFailsafe(flag, ""), fallback)
+}
+
 func (m *mockManager) EvaluateDurationSecondsFlagOrFailsafe(flag string, failsafe time.Duration) time.Duration {
 	val, err := strconv.ParseInt(m.stringFlags[flag], 10, 64)
 	if err != nil {

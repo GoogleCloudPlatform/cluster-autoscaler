@@ -342,6 +342,11 @@ const AnyThenFailReservationAffinityThresholdEnabledFlag = "AnyThenFailReservati
 const FleetEfficiencyStrategyEnabledFlag = "FleetEfficiencyStrategy::Enabled"
 const FleetEfficiencyStrategyMinCAVersionFlag = "FleetEfficiencyStrategy::MinCAVersion"
 
+// FleetEfficiencyStrategyScoreToleranceFlag is the absolute tolerance on the GCE preference score.
+// Healthy options within this tolerance of the highest score tie and go to the lowest-cost fallback
+// (default: 1e-6; values outside [1e-6, 0.1] log an error and use the default).
+const FleetEfficiencyStrategyScoreToleranceFlag = "FleetEfficiencyStrategy::ScoreTolerance"
+
 const ClusterDefaultAllocationStrategyFlag = "AllocationStrategy::DefaultStrategy"
 
 const DefaultAllocationStrategyEnabledFlag = "DefaultAllocationStrategy::Enabled"
