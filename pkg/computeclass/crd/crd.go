@@ -20,6 +20,7 @@ import (
 	cccv1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 )
@@ -42,6 +43,9 @@ const (
 // CRD is a representation of different node provisioning CRDs
 type CRD interface {
 	ResourceVersion() string
+	// UID identifies the object, so that a deleted and recreated CRD with the
+	// same name can be told apart.
+	UID() types.UID
 	Label() string
 	CrdType() string
 

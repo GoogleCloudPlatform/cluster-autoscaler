@@ -24,6 +24,7 @@ import (
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	crdRules "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
@@ -32,6 +33,7 @@ import (
 
 type testCrd struct {
 	resourceVersion               string
+	uid                           types.UID
 	label                         string
 	crdType                       string
 	name                          string
@@ -74,6 +76,10 @@ func (t *testCrd) ArchitectureTaintBehavior() string {
 
 func (t *testCrd) ResourceVersion() string {
 	return t.resourceVersion
+}
+
+func (t *testCrd) UID() types.UID {
+	return t.uid
 }
 
 func (t *testCrd) Label() string {
@@ -232,6 +238,12 @@ func WithLabel(label string) TestCrdOption {
 func WithCrdType(crdType string) TestCrdOption {
 	return func(crd *testCrd) {
 		crd.crdType = crdType
+	}
+}
+
+func WithUID(uid types.UID) TestCrdOption {
+	return func(crd *testCrd) {
+		crd.uid = uid
 	}
 }
 
