@@ -30,6 +30,7 @@ import (
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
@@ -196,6 +197,14 @@ func provisioningModesForSyntheticCrd(optionsTracker *optstracking.OptionsTracke
 // ResourceVersion returns resource version
 func (ccc *cccCrd) ResourceVersion() string {
 	return ccc.ComputeClass.ResourceVersion
+}
+
+// UID returns the UID of the CCC object.
+func (ccc *cccCrd) UID() types.UID {
+	if ccc == nil || ccc.ComputeClass == nil {
+		return ""
+	}
+	return ccc.ComputeClass.UID
 }
 
 // Label is the node label used for specifying the CCC.

@@ -22,8 +22,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
@@ -587,4 +589,155 @@ func TestAggregator_CrdNoLongerOwned(t *testing.T) {
 			assert.Empty(t, aggregator.statusMap)
 		})
 	}
+}
+
+func TestAggregator_CrdRecreated(t *testing.T) {
+	testCrdLabel := "ComputeClass"
+	crdName := "test-ccc"
+	crdId := CRDId{CRDLabel: testCrdLabel, CRDName: crdName}
+	newCrd := func(uid types.UID) crd.CRD {
+		return crd.NewTestCrd(crd.WithLabel(testCrdLabel), crd.WithName(crdName), crd.WithUID(uid))
+	}
+	mgr := experiments.NewMockManagerWithOptions(
+		version.Version{2, 0, 0, 0},
+		map[string]bool{experiments.ComputeClassEnhancedObservabilityEnabledFlag: true},
+		map[string]string{experiments.ComputeClassEnhancedObservabilityMinCAVersionFlag: "1.0.0"},
+	)
+	recordScaleUp := UpdateMessage{
+		Id: crdId,
+		Mutate: func(status crd.CRDStatus) {
+			status.UpdateRuleScalingHistory("0", crd.ScalingEventsHistory{ProvisionedNodesCount: 3})
+		},
+	}
+
+	testCases := []struct {
+		name          string
+		recreatedUID  types.UID
+		onlyIfTracked bool
+		wantHistory   *crd.ScalingEventsHistory
+		wantTracked   bool
+	}{
+		{
+			name:         "same object keeps its status",
+			recreatedUID: "uid-1",
+			wantHistory:  &crd.ScalingEventsHistory{ProvisionedNodesCount: 3},
+			wantTracked:  true,
+		},
+		{
+			name:         "recreated object starts from a fresh status",
+			recreatedUID: "uid-2",
+			wantTracked:  true,
+		},
+		{
+			name:          "recreated object is not tracked yet",
+			recreatedUID:  "uid-2",
+			onlyIfTracked: true,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			baseLister := lister.NewMockCrdListerWithLabel([]crd.CRD{newCrd("uid-1")}, testCrdLabel)
+			aggregator := NewAggregator(nil, baseLister, make(chan UpdateMessage), newFakeStatusClient(), mgr, false)
+			aggregator.processMessage(recordScaleUp)
+
+			baseLister.SetCrds([]crd.CRD{newCrd(tc.recreatedUID)})
+			aggregator.processMessage(UpdateMessage{
+				Id:            crdId,
+				OnlyIfTracked: tc.onlyIfTracked,
+				Mutate: func(status crd.CRDStatus) {
+					status.UpdateConditions([]metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}})
+				},
+			})
+
+			if !tc.wantTracked {
+				assert.False(t, aggregator.isTracked(newCrd(tc.recreatedUID)))
+				return
+			}
+			assert.True(t, aggregator.isTracked(newCrd(tc.recreatedUID)))
+			assert.Equal(t, tc.wantHistory, aggregator.statusMap[crdId].GetRuleScalingHistory("0"))
+		})
+	}
+}
+
+func TestAggregator_CrdRecreatedDropsOldState(t *testing.T) {
+	testCrdLabel := "ComputeClass"
+	crdName := "test-ccc"
+	crdId := CRDId{CRDLabel: testCrdLabel, CRDName: crdName}
+	newCrd := func(uid types.UID) crd.CRD {
+		return crd.NewTestCrd(crd.WithLabel(testCrdLabel), crd.WithName(crdName), crd.WithUID(uid))
+	}
+	mgr := experiments.NewMockManagerWithOptions(
+		version.Version{2, 0, 0, 0},
+		map[string]bool{experiments.ComputeClassEnhancedObservabilityEnabledFlag: true},
+		map[string]string{experiments.ComputeClassEnhancedObservabilityMinCAVersionFlag: "1.0.0"},
+	)
+
+	testCases := []struct {
+		name string
+		act  func(ctx context.Context, a *Aggregator)
+	}{
+		{
+			name: "makeUpdates drops the pending update of the old object",
+			act:  func(ctx context.Context, a *Aggregator) { a.makeUpdates(ctx) },
+		},
+		{
+			name: "cleanup drops the status of the old object",
+			act:  func(_ context.Context, a *Aggregator) { a.cleanup() },
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			baseLister := lister.NewMockCrdListerWithLabel([]crd.CRD{newCrd("uid-1")}, testCrdLabel)
+			client := newFakeStatusClient()
+			aggregator := NewAggregator(nil, baseLister, make(chan UpdateMessage), client, mgr, false)
+			aggregator.processMessage(UpdateMessage{
+				Id: crdId,
+				Mutate: func(status crd.CRDStatus) {
+					status.UpdateRuleScalingHistory("0", crd.ScalingEventsHistory{ProvisionedNodesCount: 3})
+				},
+			})
+			assert.True(t, aggregator.dirtySet[crdId])
+
+			baseLister.SetCrds([]crd.CRD{newCrd("uid-2")})
+			tc.act(t.Context(), aggregator)
+
+			assert.Empty(t, client.writer.patches)
+			assert.Empty(t, aggregator.dirtySet)
+			assert.Empty(t, aggregator.statusMap)
+			assert.Empty(t, aggregator.uids)
+		})
+	}
+}
+
+func TestAggregator_CrdRecreatedDropsPendingUpdateOfOldObject(t *testing.T) {
+	testCrdLabel := "ComputeClass"
+	crdName := "test-ccc"
+	crdId := CRDId{CRDLabel: testCrdLabel, CRDName: crdName}
+	newCrd := func(uid types.UID) crd.CRD {
+		return crd.NewTestCrd(crd.WithLabel(testCrdLabel), crd.WithName(crdName), crd.WithUID(uid))
+	}
+	mgr := experiments.NewMockManagerWithOptions(
+		version.Version{2, 0, 0, 0},
+		map[string]bool{experiments.ComputeClassEnhancedObservabilityEnabledFlag: true},
+		map[string]string{experiments.ComputeClassEnhancedObservabilityMinCAVersionFlag: "1.0.0"},
+	)
+	baseLister := lister.NewMockCrdListerWithLabel([]crd.CRD{newCrd("uid-1")}, testCrdLabel)
+	client := newFakeStatusClient()
+	aggregator := NewAggregator(nil, baseLister, make(chan UpdateMessage), client, mgr, false)
+	aggregator.processMessage(UpdateMessage{
+		Id: crdId,
+		Mutate: func(status crd.CRDStatus) {
+			status.UpdateRuleScalingHistory("0", crd.ScalingEventsHistory{ProvisionedNodesCount: 3})
+		},
+	})
+	require.True(t, aggregator.dirtySet[crdId])
+
+	// An update that doesn't change the status of the recreated object.
+	baseLister.SetCrds([]crd.CRD{newCrd("uid-2")})
+	aggregator.processMessage(UpdateMessage{Id: crdId, Mutate: func(crd.CRDStatus) {}})
+	aggregator.makeUpdates(t.Context())
+
+	assert.True(t, aggregator.isTracked(newCrd("uid-2")))
+	assert.Empty(t, aggregator.dirtySet)
+	assert.Empty(t, client.writer.patches)
 }

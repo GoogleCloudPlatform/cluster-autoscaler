@@ -50,6 +50,8 @@ type Aggregator struct {
 	ctrClient          ctrClient.Client
 	experimentsManager experiments.Manager
 	enableConfigHash   bool
+	// uids holds the UID of the CRD object each status in statusMap belongs to.
+	uids map[CRDId]types.UID
 }
 
 // NewAggregator creates a new Aggregator.
@@ -59,6 +61,7 @@ func NewAggregator(client client.Client, lister lister.Lister, inputCh chan Upda
 		lister:             lister,
 		dirtySet:           make(map[CRDId]bool),
 		statusMap:          make(map[CRDId]crd.CRDStatus),
+		uids:               make(map[CRDId]types.UID),
 		inputCh:            inputCh,
 		ctrClient:          ctrClient,
 		experimentsManager: experimentsManager,
@@ -111,7 +114,7 @@ func (a *Aggregator) processMessage(msg UpdateMessage) {
 		a.forget(msg.Id)
 		return
 	}
-	if _, tracked := a.statusMap[statusKey(crd)]; msg.OnlyIfTracked && !tracked {
+	if msg.OnlyIfTracked && !a.isTracked(crd) {
 		klog.V(4).Infof("CRD %s/%s is not tracked by this aggregator, skipping status update", msg.Id.CRDLabel, msg.Id.CRDName)
 		return
 	}
@@ -139,7 +142,7 @@ func (a *Aggregator) processMessage(msg UpdateMessage) {
 func (a *Aggregator) cleanup() {
 	count := 0
 	for id := range a.statusMap {
-		if crdObj, err := a.lister.Crd(id.CRDLabel, id.CRDName); err != nil || crdObj == nil {
+		if crdObj, err := a.lister.Crd(id.CRDLabel, id.CRDName); err != nil || crdObj == nil || !a.isTracked(crdObj) {
 			a.forget(id)
 			count++
 		}
@@ -166,6 +169,13 @@ func (a *Aggregator) makeUpdates(ctx context.Context) {
 			a.forget(crdId)
 			continue
 		}
+		if uid, ok := a.uids[crdId]; ok && uid != crd.UID() {
+			// The CRD was recreated after the update was made, so it belongs to
+			// the deleted object.
+			klog.V(4).Infof("CRD %s/%s was recreated, dropping pending status update of the old object", crdId.CRDLabel, crdId.CRDName)
+			a.forget(crdId)
+			continue
+		}
 		status := a.getOrCreateStatus(crd)
 		patchObj := status.GetCRDStatusPatch()
 		patchData, err := json.Marshal(patchObj)
@@ -189,19 +199,35 @@ func (a *Aggregator) makeUpdates(ctx context.Context) {
 func (a *Aggregator) getOrCreateStatus(crdObj crd.CRD) crd.CRDStatus {
 	id := statusKey(crdObj)
 
-	if status, ok := a.statusMap[id]; ok {
-		return status
+	if a.isTracked(crdObj) {
+		return a.statusMap[id]
+	}
+	if _, ok := a.statusMap[id]; ok {
+		// The CRD was deleted and recreated under the same name. The tracked
+		// status belongs to the old object, so the new one starts fresh.
+		klog.V(4).Infof("CRD %s/%s was recreated, dropping the status tracked for the old object", id.CRDLabel, id.CRDName)
+		a.forget(id)
 	}
 
 	status := ccc.NewCccCRDStatus(crdObj.Name())
 
 	a.statusMap[id] = status
+	a.uids[id] = crdObj.UID()
 	return status
+}
+
+// isTracked returns whether a status is tracked for this CRD object, as opposed
+// to none or one for an older object with the same name.
+func (a *Aggregator) isTracked(crdObj crd.CRD) bool {
+	id := statusKey(crdObj)
+	_, ok := a.statusMap[id]
+	return ok && a.uids[id] == crdObj.UID()
 }
 
 // forget drops all state tracked for the CRD with the given id.
 func (a *Aggregator) forget(id CRDId) {
 	delete(a.statusMap, id)
+	delete(a.uids, id)
 	delete(a.dirtySet, id)
 }
 
