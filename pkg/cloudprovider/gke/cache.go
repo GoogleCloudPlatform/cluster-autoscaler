@@ -312,6 +312,17 @@ func (g *GkeCache) IsTpuMig(migRef gce.GceRef) bool {
 	return result.IsTpuMig()
 }
 
+// IsProvisionOnly reports whether the given mig uses a PROVISION_ONLY workload policy.
+func (g *GkeCache) IsProvisionOnly(migRef gce.GceRef) bool {
+	g.mutex.Lock()
+	mig, found := g.gkeMigs[migRef]
+	g.mutex.Unlock()
+	if !found {
+		return false
+	}
+	return mig.IsProvisionOnly()
+}
+
 // GetAllNodePoolNames returns all node pool names
 func (g *GkeCache) GetAllNodePoolNames() sets.Set[string] {
 	g.mutex.Lock()

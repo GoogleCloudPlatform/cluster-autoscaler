@@ -648,6 +648,10 @@ func (m *migInfoProviderStub) IsTpuMig(_ gce.GceRef) bool {
 	return false
 }
 
+func (m *migInfoProviderStub) IsProvisionOnly(_ gce.GceRef) bool {
+	return false
+}
+
 func (m *migInfoProviderStub) GetListManagedInstancesResults(_ context.Context, _ gce.GceRef) (string, error) {
 	return "", nil
 }

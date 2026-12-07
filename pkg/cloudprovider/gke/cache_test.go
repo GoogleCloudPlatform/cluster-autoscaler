@@ -31,8 +31,10 @@ import (
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/api/googleapi"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/placement"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	ca_errors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 )
@@ -674,6 +676,57 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 			}
 			assert.ElementsMatch(t, tc.wantRefs, gotRefs)
 			assert.Empty(t, migLister.GetMigs())
+		})
+	}
+}
+
+func TestGkeCacheIsProvisionOnly(t *testing.T) {
+	ref := gce.GceRef{Project: "project1", Zone: "zoneA", Name: "mig1"}
+
+	tests := []struct {
+		name string
+		mig  *GkeMig
+		want bool
+	}{
+		{
+			name: "unregistered_mig_returns_false",
+			want: false,
+		},
+		{
+			name: "non_provision_only_mig_returns_false",
+			mig: &GkeMig{
+				gceRef: ref,
+				spec:   &gkeclient.NodePoolSpec{},
+			},
+			want: false,
+		},
+		{
+			name: "provision_only_mig_returns_true",
+			mig: &GkeMig{
+				gceRef: ref,
+				spec: &gkeclient.NodePoolSpec{
+					PlacementGroup: placement.Spec{
+						ResourcePolicy: &gceclient.GceResourcePolicy{
+							WorkloadPolicy: gceclient.WorkloadPolicy{
+								AcceleratorTopologyMode: gceclient.AcceleratorTopologyModeProvisionOnly,
+							},
+						},
+					},
+				},
+			},
+			want: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
+			if tc.mig != nil {
+				cache.RegisterMig(tc.mig)
+			}
+			if got := cache.IsProvisionOnly(ref); got != tc.want {
+				t.Errorf("cache.IsProvisionOnly(%v) = %v, want %v", ref, got, tc.want)
+			}
 		})
 	}
 }

@@ -1104,6 +1104,115 @@ func TestFetchMigInstances(t *testing.T) {
 	}
 }
 
+// managedInstanceWithError returns a ManagedInstance in CREATING whose last attempt failed with a
+// single error carrying reason in its ErrorInfo details.
+func managedInstanceWithError(instanceStatus, code, reason string) *gce_api.ManagedInstance {
+	return &gce_api.ManagedInstance{
+		Id:             1,
+		Name:           "inst1",
+		CurrentAction:  "CREATING",
+		InstanceStatus: instanceStatus,
+		LastAttempt: &gce_api.ManagedInstanceLastAttempt{
+			Errors: &gce_api.ManagedInstanceLastAttemptErrors{
+				Errors: []*gce_api.ManagedInstanceLastAttemptErrorsErrors{{
+					Code:    code,
+					Message: "capacity error",
+					ErrorDetails: []*gce_api.ManagedInstanceLastAttemptErrorsErrorsErrorDetails{{
+						ErrorInfo: &gce_api.ErrorInfo{Domain: "compute.googleapis.com", Reason: reason},
+					}},
+				}},
+			},
+		},
+	}
+}
+
+func TestFetchMigInstancesReservationExhaustion(t *testing.T) {
+	const (
+		unavailable          = "UNAVAILABLE_WITH_DETAILS"
+		reservationExhausted = "MACHINE_UNAVAILABLE_IN_RESERVATION"
+	)
+	reservationCapacityExceeded := &cloudprovider.InstanceErrorInfo{
+		ErrorCode:    gce.ErrorReservationCapacityExceeded,
+		ErrorClass:   cloudprovider.OtherErrorClass,
+		ErrorMessage: "capacity error",
+	}
+	configurationUnavailable := &cloudprovider.InstanceErrorInfo{
+		ErrorCode:    gce.ErrorCodeConfigurationAvailability,
+		ErrorClass:   cloudprovider.OtherErrorClass,
+		ErrorMessage: "capacity error",
+	}
+	ref := gce.GceRef{Project: "myprojid", Zone: "myzone"}
+	ccwt := time.Hour
+
+	tests := []struct {
+		name           string
+		tpu            bool
+		flexStart      bool
+		provisionOnly  bool
+		ccwtExpired    bool
+		instanceStatus string
+		code           string
+		reason         string
+		wantErrorInfo  *cloudprovider.InstanceErrorInfo
+	}{
+		{name: "non_tpu", code: unavailable, reason: reservationExhausted, wantErrorInfo: reservationCapacityExceeded},
+		{name: "non_tpu_provision_only_staging", provisionOnly: true, instanceStatus: "STAGING", code: unavailable, reason: reservationExhausted, wantErrorInfo: reservationCapacityExceeded},
+		{name: "flex_start_provision_only_within_ccwt", flexStart: true, provisionOnly: true, code: unavailable, reason: reservationExhausted, wantErrorInfo: reservationCapacityExceeded},
+		{name: "tpu_non_provision_only_within_ccwt", tpu: true, code: unavailable, reason: reservationExhausted, wantErrorInfo: reservationCapacityExceeded},
+		{name: "tpu_provision_only_within_ccwt", tpu: true, provisionOnly: true, code: unavailable, reason: reservationExhausted},
+		{name: "tpu_provision_only_within_ccwt_reason_list", tpu: true, provisionOnly: true, code: unavailable, reason: "OTHER_REASON," + reservationExhausted},
+		{name: "tpu_provision_only_configuration_unavailable", tpu: true, provisionOnly: true, code: zoneResourcePoolExhaustedWithDetails, reason: "configuration_availability", wantErrorInfo: configurationUnavailable},
+		{name: "tpu_provision_only_after_ccwt", tpu: true, provisionOnly: true, ccwtExpired: true, code: unavailable, reason: reservationExhausted, wantErrorInfo: reservationCapacityExceeded},
+		{name: "tpu_provision_only_after_ccwt_staging", tpu: true, provisionOnly: true, ccwtExpired: true, instanceStatus: "STAGING", code: unavailable, reason: reservationExhausted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scaleUpTime := time.Now()
+			if tt.ccwtExpired {
+				scaleUpTime = scaleUpTime.Add(-ccwt - time.Minute)
+			}
+			provider := &fakeSingleMigInfoProvider{
+				tpu:                   tt.tpu,
+				flexStart:             tt.flexStart,
+				provisionOnly:         tt.provisionOnly,
+				capacityCheckWaitTime: &ccwt,
+				scaleUpTime:           &scaleUpTime,
+			}
+			server := test_util.NewHttpServerMock()
+			defer server.Close()
+			client := newTestAutoscalingInternalGceClientWithTimeout(t, ref.Project, server.URL, provider, time.Duration(0))
+			client.experimentsManager = experiments.NewMockManager(experiments.FlexStartNonQueuedIgnoreStockoutErrorsEnabledFlag)
+			response, err := json.Marshal(gce_api.InstanceGroupManagersListManagedInstancesResponse{
+				ManagedInstances: []*gce_api.ManagedInstance{managedInstanceWithError(tt.instanceStatus, tt.code, tt.reason)},
+			})
+			if err != nil {
+				t.Fatalf("json.Marshal() failed: %v", err)
+			}
+			server.On("handle", "/projects/myprojid/zones/myzone/instanceGroupManagers/listManagedInstances").Return(string(response)).Times(1)
+
+			got, err := client.FetchMigInstances(t.Context(), ref)
+			if err != nil {
+				t.Fatalf("FetchMigInstances(%v) failed: %v", ref, err)
+			}
+
+			want := []gce.GceInstance{{
+				Instance: cloudprovider.Instance{
+					Id: "gce://myprojid/myzone/inst1",
+					Status: &cloudprovider.InstanceStatus{
+						State:     cloudprovider.InstanceCreating,
+						ErrorInfo: tt.wantErrorInfo,
+					},
+				},
+				GCEStatus: tt.instanceStatus,
+				NumericId: 1,
+			}}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("FetchMigInstances(%v) diff (-want +got):\n%s", ref, diff)
+			}
+		})
+	}
+}
+
 // NOTE: pagination operations can't be tested with context timeouts as it's not possible
 // to control per call timeouts as context is global per operation
 func TestAutoscalingClientTimeouts(t *testing.T) {
@@ -1168,6 +1277,7 @@ type fakeSingleMigInfoProvider struct {
 	flexStart             bool
 	queuedProvisioning    bool
 	tpu                   bool
+	provisionOnly         bool
 }
 
 func (f *fakeSingleMigInfoProvider) CapacityCheckWaitTimeSeconds(_ gce.GceRef) (time.Duration, error) {
@@ -1194,6 +1304,10 @@ func (f *fakeSingleMigInfoProvider) QueuedProvisioning(_ gce.GceRef) bool {
 
 func (f *fakeSingleMigInfoProvider) IsTpuMig(_ gce.GceRef) bool {
 	return f.tpu
+}
+
+func (f *fakeSingleMigInfoProvider) IsProvisionOnly(_ gce.GceRef) bool {
+	return f.provisionOnly
 }
 
 // TestFetchReservationBlocksInReservation tests the reservation blocks api call from GCE.
