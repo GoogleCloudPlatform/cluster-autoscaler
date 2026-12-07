@@ -453,16 +453,18 @@ func groupByReason(errCntPerReason map[ErrorReasonMessage]int) map[ErrorReasonMe
 		if reasonToMessages[errEntry.Reason] == nil {
 			reasonToMessages[errEntry.Reason] = sets.Set[string]{}
 		}
-		if len(reasonToMessages[errEntry.Reason]) < maxErrorGroupByReasonSize {
-			reasonToMessages[errEntry.Reason].Insert(errEntry.Message)
-		}
+		reasonToMessages[errEntry.Reason].Insert(errEntry.Message)
 		reasonToCount[errEntry.Reason] += count
 	}
 	result := map[ErrorReasonMessage]int{}
 	for reason, messages := range reasonToMessages {
 		var message string
 		if len(messages) > 1 {
-			message = groupedMsgsPrefix + strings.Join(messages.UnsortedList(), groupByReasonDelimiter)
+			sorted := sets.List(messages)
+			if len(sorted) > maxErrorGroupByReasonSize {
+				sorted = sorted[:maxErrorGroupByReasonSize]
+			}
+			message = groupedMsgsPrefix + strings.Join(sorted, groupByReasonDelimiter)
 		} else {
 			message, _ = messages.PopAny()
 		}
