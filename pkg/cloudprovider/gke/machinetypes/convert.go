@@ -581,11 +581,19 @@ func extractSsdConfig(ssdConfig *v1.LocalSSDConfig) *ephemeralLocalSsdConfig {
 	}
 
 	var ac map[int]bool
-	if len(ssdConfig.AvailableCounts) > 0 {
-		ac = make(map[int]bool)
-		for _, c := range ssdConfig.AvailableCounts {
-			ac[int(c)] = true
+	for _, c := range ssdConfig.AvailableCounts {
+		// A count of 0 in the CRD means that local SSDs are optional for the
+		// machine type. CA's allowed counts are the counts to use when local
+		// SSD is requested, so 0 is not one of them. Omitting 0 keeps 0 local
+		// SSDs selectable as the default when local SSD is not requested (as
+		// long as automaticDiskCount is not set below).
+		if c == 0 {
+			continue
 		}
+		if ac == nil {
+			ac = make(map[int]bool)
+		}
+		ac[int(c)] = true
 	}
 
 	// The CRD DefaultCount mirrors GCE's *default* local SSD count
