@@ -80,6 +80,9 @@ func newScaleToZeroPodListProcessorWithNodeFilter(metricsFilter filter.MetricsFi
 // otherPendingPods are pending pods handled by other CA instances. They block
 // scale-to-0 the same way unschedulablePods do, but are never returned.
 func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, unschedulablePods, otherPendingPods []*apiv1.Pod) ([]*apiv1.Pod, error) {
+	filtered := false
+	defer func() { p.podsFilteredOut.Store(filtered) }()
+
 	nodeInfos, err := autoscalingCtx.ClusterSnapshot.ListNodeInfos()
 	if err != nil {
 		// This is the safe direction to fail (if in doubt don't take
@@ -93,7 +96,7 @@ func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCt
 	p.metricsFilter.ObserveScaleToZero(unschedulablePods, nodeInfos, p.ignoreNodeFn, false)
 
 	if p.blockingPodsPresent(nodeInfos, unschedulablePods, otherPendingPods) {
-		p.resetStatus()
+		p.emptySince = time.Time{}
 		klog.Info("User pods present")
 		return unschedulablePods, nil
 	}
@@ -108,14 +111,13 @@ func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCt
 		lookaheadPods, filteredOutPods := splitByLookahead(unschedulablePods)
 		// Pass true even when podsFilteredOut is false to keep dropped system pods out of unschedulable metrics.
 		p.metricsFilter.ObserveScaleToZero(filteredOutPods, nodeInfos, p.ignoreNodeFn, true)
-		p.podsFilteredOut.Store(len(lookaheadPods) == 0)
+		filtered = len(lookaheadPods) == 0
 		return lookaheadPods, nil
 	}
 
 	// At >0 non quick-remove nodes, lookahead and grace period holds the nodes.
 	if !p.allNodesQuickRemoveCandidates(nodeInfos) {
 		if p.lookaheadPodsPresent(nodeInfos, unschedulablePods) {
-			p.podsFilteredOut.Store(false)
 			klog.Info("Lookahead pods present, not filtering out system pods")
 			return unschedulablePods, nil
 		}
@@ -126,7 +128,8 @@ func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCt
 
 	p.metricsFilter.ObserveScaleToZero(unschedulablePods, nodeInfos, p.ignoreNodeFn, true)
 	klog.Info("Filtering out system pods to allow cluster scale-to-0")
-	if err := p.filterOutSystemPods(autoscalingCtx.ClusterSnapshot); err != nil {
+	filtered, err = p.filterOutSystemPods(autoscalingCtx.ClusterSnapshot)
+	if err != nil {
 		return []*apiv1.Pod{}, errors.ToAutoscalerError(errors.InternalError, err).AddPrefix("Failed when filtering system pods for clusters scale-to-0")
 	}
 	// Filtering out all pods from pending pods list.
@@ -179,10 +182,11 @@ func (p *ScaleToZeroPodListProcessor) blockingPodsPresent(nodeInfos []*framework
 	return false
 }
 
-// This function only returns error in case of snapshot commit/revert errors.
-// In this case the snapshot is in inconsistent state and there is probably
-// no way to recover the CA loop.
-func (p *ScaleToZeroPodListProcessor) filterOutSystemPods(snapshot clustersnapshot.ClusterSnapshot) error {
+// filterOutSystemPods removes non-DaemonSet system pods from snapshot and
+// reports whether the filtered snapshot was committed. It only returns an error
+// in case of snapshot commit errors, in which case the snapshot is in an
+// inconsistent state and there is probably no way to recover the CA loop.
+func (p *ScaleToZeroPodListProcessor) filterOutSystemPods(snapshot clustersnapshot.ClusterSnapshot) (bool, error) {
 	// Technically fork/commit is not really needed to modify snapshot here.
 	// The reasoning is to revert on failure, so in case of error CA can
 	// continue the loop with a consistent snapshot.
@@ -193,7 +197,7 @@ func (p *ScaleToZeroPodListProcessor) filterOutSystemPods(snapshot clustersnapsh
 	if err != nil {
 		klog.Errorf("Aborting cluster scale-to-0. Failed to list nodeinfos: %v", err)
 		snapshot.Revert()
-		return nil
+		return false, nil
 	}
 
 	// Avoid issues with modifying snapshot during iteration
@@ -218,24 +222,21 @@ func (p *ScaleToZeroPodListProcessor) filterOutSystemPods(snapshot clustersnapsh
 			if !p.systemPodsClassifier.IsSystemPod(podInfo.Pod) {
 				klog.Errorf("Aborting cluster scale-to-0. Encountered user pod %s/%s when filtering out pods", ns, name)
 				snapshot.Revert()
-				return nil
+				return false, nil
 			}
 			err := snapshot.ForceRemovePod(ns, name, ni.Node().Name)
 			if err != nil {
 				klog.Errorf("Aborting cluster scale-to-0. Failed to remove pod %s/%s: %s", ns, name, err)
 				snapshot.Revert()
-				return nil
+				return false, nil
 			}
 		}
 	}
 
-	p.podsFilteredOut.Store(true)
-	return snapshot.Commit()
-}
-
-func (p *ScaleToZeroPodListProcessor) resetStatus() {
-	p.emptySince = time.Time{}
-	p.podsFilteredOut.Store(false)
+	if err := snapshot.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (p *ScaleToZeroPodListProcessor) ignoreNode(ni *framework.NodeInfo) bool {
