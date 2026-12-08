@@ -19,7 +19,6 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/informers"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
@@ -27,6 +26,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/operationtracker"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	ekvmsutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/pkg/api/v1/pod"
 )
@@ -71,9 +71,9 @@ func newDynamicEvaluator(
 	}
 }
 
-// preemptibleNodes returns the set of node names on which CA should allow
+// preemptibleNodes returns a map of node names to the reason CA should allow
 // IPPR preemption for deferred pod resizes.
-func (d *dynamicEvaluator) preemptibleNodes(now time.Time) (sets.Set[string], error) {
+func (d *dynamicEvaluator) preemptibleNodes(now time.Time) (map[string]metrics.IpprPreemptionReason, error) {
 	pods, err := d.podLister.List(labels.Everything())
 	if err != nil {
 		return nil, err
@@ -109,10 +109,10 @@ func (d *dynamicEvaluator) preemptibleNodes(now time.Time) (sets.Set[string], er
 		all:       d.resizableNodes.FilteredNodesSnapshot(true, operationtracker.AllNodes),
 		resizable: d.resizableNodes.FilteredNodesSnapshot(false, operationtracker.ResizableOnly),
 	}
-	preemptible := sets.New[string]()
+	preemptible := make(map[string]metrics.IpprPreemptionReason)
 	for nodeName, demand := range demands {
-		if isPreemptible(nodeName, demand, snapshots, now) {
-			preemptible.Insert(nodeName)
+		if reason, ok := ipprReason(nodeName, demand, snapshots, now); ok {
+			preemptible[nodeName] = reason
 		}
 	}
 	return preemptible, nil
@@ -151,10 +151,10 @@ func deferredNodesDemands(pods []*apiv1.Pod) map[string]deferredNodeDemand {
 	return demands
 }
 
-// isPreemptible reports whether CA should allow IPPR preemption on the
-// node because CA cannot upsize it further to fit total requests and at least
-// one deferred pod can fit after eviction.
-func isPreemptible(nodeName string, demand deferredNodeDemand, snapshots nodeSnapshots, now time.Time) bool {
+// ipprReason returns the reason CA should allow IPPR preemption on the node
+// when CA cannot upsize it further to fit total requests and at least one
+// deferred pod can fit after eviction.
+func ipprReason(nodeName string, demand deferredNodeDemand, snapshots nodeSnapshots, now time.Time) (metrics.IpprPreemptionReason, bool) {
 	// Prefer the fresher resizable snapshot entry so a resizable node is
 	// evaluated from one consistent snapshot if a TTL refresh or setNodeSize
 	// runs between the two calls.
@@ -165,7 +165,7 @@ func isPreemptible(nodeName string, demand deferredNodeDemand, snapshots nodeSna
 	}
 	// Wait until CA tracks the node and its last resize settles.
 	if !tracked || now.Before(node.LastOperationTime.Add(resizeGracePeriod)) {
-		return false
+		return "", false
 	}
 	desired := node.DesiredSize
 	// Eviction cannot free space held by the system-node-critical balloon pod,
@@ -174,31 +174,31 @@ func isPreemptible(nodeName string, demand deferredNodeDemand, snapshots nodeSna
 	// unfulfilled dimension toward ReachableMaxSize).
 	if !anyFits(demand.deferred, desired) {
 		klog.V(4).Infof("Keeping disableResizePreemption on node %q: no deferred pod fits within current desired size %v", nodeName, desired)
-		return false
+		return "", false
 	}
 	// Node is unhealthy, backed off, or currently non-resizable (e.g. no size recommendation).
 	if !isResizable {
 		klog.V(4).Infof("Allowing IPPR preemption on node %q: node is not resizable", nodeName)
-		return true
+		return metrics.IpprPreemptionReasonNotResizable, true
 	}
 	reachableMax := node.ReachableMaxSize
 	if !desired.IsLessOrEqual(reachableMax) {
 		klog.V(4).Infof("Allowing IPPR preemption on node %q: desired size %v exceeds reachable max size %v", nodeName, desired, reachableMax)
-		return true
+		return metrics.IpprPreemptionReasonDesiredAboveMax, true
 	}
 	// If everything fits within reachableMax, CA can upsize without preemption.
 	if demand.total.IsLessOrEqual(reachableMax) {
-		return false
+		return "", false
 	}
 	// Requests exceed reachableMax: wait if CA can still grow CPU or memory
 	// toward what pods ask for; otherwise allow preemption.
 	canGrowCPU := demand.total.MilliCpus > desired.MilliCpus && desired.MilliCpus < reachableMax.MilliCpus
 	canGrowMem := demand.total.KBytes > desired.KBytes && desired.KBytes < reachableMax.KBytes
 	if canGrowCPU || canGrowMem {
-		return false
+		return "", false
 	}
 	klog.V(4).Infof("Allowing IPPR preemption on node %q: node cannot grow further (desired=%v, reachableMax=%v, requested=%v)", nodeName, desired, reachableMax, demand.total)
-	return true
+	return metrics.IpprPreemptionReasonMaxSizeReached, true
 }
 
 func anyFits(requests []size.Allocatable, maxSize size.Allocatable) bool {

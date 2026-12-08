@@ -133,6 +133,18 @@ const (
 	IpprFallbackReasonOther IpprFallbackReason = "other"
 )
 
+// IpprPreemptionReason describes why CA allowed IPPR preemption on a resizable node.
+type IpprPreemptionReason string
+
+const (
+	// IpprPreemptionReasonNotResizable indicates the node is unhealthy, backed off, or lacks a valid size recommendation.
+	IpprPreemptionReasonNotResizable IpprPreemptionReason = "not_resizable"
+	// IpprPreemptionReasonDesiredAboveMax indicates the node's desired size exceeds its reachable max size.
+	IpprPreemptionReasonDesiredAboveMax IpprPreemptionReason = "desired_above_max"
+	// IpprPreemptionReasonMaxSizeReached indicates total requests exceed the node's reachable max size and CA cannot grow it further.
+	IpprPreemptionReasonMaxSizeReached IpprPreemptionReason = "max_size_reached"
+)
+
 // OperationStatus says whether an operation succeeded or failed.
 type OperationStatus string
 
@@ -981,6 +993,15 @@ var (
 		[]string{"machine_family", "attempts_num", "status", "should_retry"},
 	)
 
+	resizableVmIpprPreemptionEnabledTotal = k8smetrics.NewCounterVec(
+		&k8smetrics.CounterOpts{
+			Namespace: caNamespace,
+			Name:      "resizable_vm_ippr_preemption_enabled_total",
+			Help:      "Number of times Cluster Autoscaler removed its disableResizePreemption owner entry on a resizable node to allow IPPR preemption.",
+		},
+		[]string{"machine_family", "reason"},
+	)
+
 	lookaheadLaunchStatus = k8smetrics.NewGaugeVec(
 		&k8smetrics.GaugeOpts{
 			Namespace: caNamespace,
@@ -1446,6 +1467,7 @@ var allMetrics = []k8smetrics.Registerable{
 	resizableVmFixerEvents,
 	reconcileNodeStateEvents,
 	resizableVmReconcileNodeStateEvents,
+	resizableVmIpprPreemptionEnabledTotal,
 	lookaheadLaunchStatus,
 	unscheduleableLookaheadPodsCount,
 	resizableVmUnschedulableLookaheadPodsCount,
@@ -2119,6 +2141,13 @@ func (pm *prometheusMetrics) RegisterResizableVmReconcileNodeStateEvents(machine
 	if machineFamily == machinetypes.EK.Name() {
 		reconcileNodeStateEvents.WithLabelValues(strconv.Itoa(attemptsNum), status, strconv.FormatBool(shouldRetry)).Inc()
 	}
+}
+
+// RegisterResizableVmIpprPreemptionEnabled increments the counter tracking when
+// CA removes its disableResizePreemption owner entry on a resizable node to
+// allow IPPR preemption.
+func (pm *prometheusMetrics) RegisterResizableVmIpprPreemptionEnabled(machineFamily string, reason IpprPreemptionReason) {
+	resizableVmIpprPreemptionEnabledTotal.WithLabelValues(machineFamily, string(reason)).Inc()
 }
 
 // IncreaseFilteredFalsePositiveSchedulablePodsEvents increments the metric tracking false positive schedulable pod events.
