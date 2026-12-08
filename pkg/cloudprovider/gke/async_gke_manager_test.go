@@ -27,6 +27,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/api/container/v1beta1"
+	"google.golang.org/genproto/googleapis/rpc/code"
 
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -232,6 +233,59 @@ func TestAsyncMgr_CreateNodePoolAsyncWithAsyncFailures(t *testing.T) {
 			wantError:            "node pool has error status",
 			wantNodePoolDeletion: true,
 		},
+		{
+			// Without the node pool status check, CA would wait for a main MIG until the registration timeout.
+			name: "node pool with error status and without MIGs",
+			setup: func(ctx *asyncGkeManagerTestContext) (*GkeMig, *gkeclient.NodePool) {
+				mig, nodePool := ctx.sampleMigWithNodePool()
+				nodePool.Status = NodePoolErrorStatus
+				nodePool.InstanceGroupUrls = nil
+				return mig, nodePool
+			},
+			wantError:            "node pool has error status",
+			wantNodePoolDeletion: true,
+		},
+		{
+			name: "create operation error and node pool with error status",
+			setup: func(ctx *asyncGkeManagerTestContext) (*GkeMig, *gkeclient.NodePool) {
+				mig, nodePool := ctx.sampleMigWithNodePool()
+				nodePool.Status = NodePoolErrorStatus
+				ctx.gkeManager.failNodePoolCreationOperation(mig.NodePoolName(), sampleCreateOperationError())
+				return mig, nodePool
+			},
+			wantError:            "node pool has error status: create operation failed: NOT_FOUND: network attachment not found",
+			wantNodePoolDeletion: true,
+		},
+		{
+			name: "create operation error and usable node pool",
+			setup: func(ctx *asyncGkeManagerTestContext) (*GkeMig, *gkeclient.NodePool) {
+				mig, nodePool := ctx.sampleMigWithNodePool()
+				nodePool.Status = "RUNNING_WITH_ERROR"
+				ctx.gkeManager.failNodePoolCreationOperation(mig.NodePoolName(), sampleCreateOperationError())
+				return mig, nodePool
+			},
+			wantNodePoolDeletion: false,
+		},
+		{
+			name: "create operation timeout and usable node pool",
+			setup: func(ctx *asyncGkeManagerTestContext) (*GkeMig, *gkeclient.NodePool) {
+				mig, nodePool := ctx.sampleMigWithNodePool()
+				ctx.gkeManager.failNodePoolCreationOperation(mig.NodePoolName(), caerrors.NewAutoscalerError(gkeclient.GkeOperationTimeoutError, "timeout while waiting for operation"))
+				return mig, nodePool
+			},
+			wantNodePoolDeletion: false,
+		},
+		{
+			// The existing node pool may not have been created by this request, so it must not be deleted.
+			name: "node pool already exists",
+			setup: func(ctx *asyncGkeManagerTestContext) (*GkeMig, *gkeclient.NodePool) {
+				mig, nodePool := ctx.sampleMigWithNodePool()
+				ctx.gkeManager.failNodePoolCreation(mig.NodePoolName(), caerrors.NewAutoscalerError(caerrors.CloudProviderError, "Node pool already exists."))
+				return mig, nodePool
+			},
+			wantError:            "Node pool already exists.",
+			wantNodePoolDeletion: false,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -244,7 +298,11 @@ func TestAsyncMgr_CreateNodePoolAsyncWithAsyncFailures(t *testing.T) {
 				ctx.gkeManager.finalizeNodePoolDeletion(nodePool.Name)
 				// then initializer is executed with proper error
 				asyncResult := initializer.AwaitResultOrFail()
-				assert.ErrorContains(t, asyncResult.Error, test.wantError)
+				if test.wantError == "" {
+					assert.NoError(t, asyncResult.Error)
+				} else {
+					assert.ErrorContains(t, asyncResult.Error, test.wantError)
+				}
 				// and node pool is cleaned up
 				ctx.awaitAsyncTasks()
 				assert.Equalf(t, test.wantNodePoolDeletion, ctx.gkeManager.attemptedDeletion(nodePool.Name), "Expected node pool deletion: %v", test.wantNodePoolDeletion)
@@ -1179,6 +1237,12 @@ func (c *asyncGkeManagerTestContext) assertNoOngoingNodePoolOps() {
 	assert.Emptyf(c.t, syncingNodePools, "Expected no syncing node pools, found: %v", syncingNodePools)
 }
 
+// sampleCreateOperationError returns an error of a GKE create operation that failed in a way that may still
+// have left a usable node pool behind.
+func sampleCreateOperationError() error {
+	return caerrors.ToAutoscalerError(gkeclient.GkeOperationError, &gkeclient.OperationStatusError{Code: code.Code_NOT_FOUND, Message: "network attachment not found"})
+}
+
 func (c *asyncGkeManagerTestContext) sampleMigWithNodePool() (*GkeMig, *gkeclient.NodePool) {
 	c.nodePoolIdx = c.nodePoolIdx + 1
 	c.migIdx = c.migIdx + 1
@@ -1453,14 +1517,17 @@ func createRepeatingError(err error, numberOfRepetitions int, followedBySuccess 
 
 type testExtendedGkeManager struct {
 	extendedGkeManager
-	mock                    *GkeManagerMock
-	t                       *testing.T
-	ctx                     context.Context
-	mutex                   sync.Mutex
-	domainUrl               string
-	nodePools               map[*gkeclient.NodePool][]*GkeMig
-	nodePoolSpecs           map[*GkeMig]*gkeclient.NodePoolSpec
-	nodePoolCreationErrs    map[string]repeatingError
+	mock                 *GkeManagerMock
+	t                    *testing.T
+	ctx                  context.Context
+	mutex                sync.Mutex
+	domainUrl            string
+	nodePools            map[*gkeclient.NodePool][]*GkeMig
+	nodePoolSpecs        map[*GkeMig]*gkeclient.NodePoolSpec
+	nodePoolCreationErrs map[string]repeatingError
+	// nodePoolOperationErrs are returned by node pool creation calls after the node pool is registered
+	// in the cluster, simulating a create operation that failed but left a node pool behind.
+	nodePoolOperationErrs   map[string]error
 	nodePoolDeletionErrs    map[string]repeatingError
 	nodePoolCreationSignal  map[string]chan *gkeclient.NodePool
 	nodePoolDeletionSignal  map[string]chan struct{}
@@ -1484,6 +1551,7 @@ func newTestExtendedGkeManager(t *testing.T, ctx context.Context) *testExtendedG
 		nodePools:               make(map[*gkeclient.NodePool][]*GkeMig),
 		nodePoolSpecs:           make(map[*GkeMig]*gkeclient.NodePoolSpec),
 		nodePoolCreationErrs:    make(map[string]repeatingError),
+		nodePoolOperationErrs:   make(map[string]error),
 		nodePoolDeletionErrs:    make(map[string]repeatingError),
 		nodePoolCreationSignal:  make(map[string]chan *gkeclient.NodePool),
 		nodePoolDeletionSignal:  make(map[string]chan struct{}),
@@ -1544,9 +1612,15 @@ func (c *testExtendedGkeManager) CreateNodePoolNoRefresh(nodePoolName string, no
 		AddMigsToNodePool(nodePool.Name, migs...)
 		assert.NoError(c.t, migsErr)
 		c.nodePools[nodePool] = migs
-		return nil
+		return c.nodePoolOperationErrs[nodePoolName]
 	}
 	return creationErr.error
+}
+
+func (c *testExtendedGkeManager) failNodePoolCreationOperation(nodePoolName string, err error) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.nodePoolOperationErrs[nodePoolName] = err
 }
 
 func (c *testExtendedGkeManager) failNodePoolCreation(nodePoolName string, err error) {

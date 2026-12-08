@@ -47,6 +47,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	"google.golang.org/api/googleapi"
+	"google.golang.org/genproto/googleapis/rpc/code"
 )
 
 const napMaxNodes = 1000
@@ -3246,11 +3247,136 @@ func TestWaitForGkeOp(t *testing.T) {
 
 	operation := &gke_api_beta.Operation{Name: "operation-1505728466148-d16f5197"}
 
-	errStatus := g.waitForGkeOp(operation, "test")
+	errStatus, timedOut := g.waitForGkeOp(operation, "test")
 	if errStatus != nil {
 		t.Errorf("Expected nil error, got: %+v", errStatus)
 	}
+	if timedOut {
+		t.Errorf("Expected no timeout")
+	}
 	mock.AssertExpectationsForObjects(t, server)
+}
+
+func TestWaitForGkeOpTimeout(t *testing.T) {
+	server := test_util.NewHttpServerMock()
+	defer server.Close()
+	g := newTestAutoscalingGkeClientV1beta1(t, "project1", "us-central1-b", "cluster-1", server.URL)
+
+	g.operationPollInterval = 1 * time.Millisecond
+	g.operationWaitTimeout = 20 * time.Millisecond
+
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/operations/operation-1505728466148-d16f5197").Return(operationRunningResponse)
+
+	operation := &gke_api_beta.Operation{Name: "operation-1505728466148-d16f5197"}
+
+	errStatus, timedOut := g.waitForGkeOp(operation, "test")
+	if !timedOut {
+		t.Errorf("Expected timeout")
+	}
+	if errStatus == nil || errStatus.Code != int64(code.Code_DEADLINE_EXCEEDED) {
+		t.Errorf("Expected DEADLINE_EXCEEDED status, got: %+v", errStatus)
+	}
+}
+
+func TestParseOperationError(t *testing.T) {
+	const incidentMessage = "Google Compute Engine: The resource 'projects/p/regions/r/networkAttachments/na' was not found."
+	testCases := []struct {
+		name        string
+		status      *gke_api_beta.Status
+		timedOut    bool
+		wantNil     bool
+		wantErrType caerrors.AutoscalerErrorType
+		// wantStatusErr is the expected *OperationStatusError reachable with errors.As, if any.
+		wantStatusErr *OperationStatusError
+	}{
+		{
+			name:    "no error",
+			status:  nil,
+			wantNil: true,
+		},
+		{
+			name:    "status with OK code",
+			status:  &gke_api_beta.Status{Code: int64(code.Code_OK), Message: "ok"},
+			wantNil: true,
+		},
+		{
+			name:        "permission denied is persistent",
+			status:      &gke_api_beta.Status{Code: int64(code.Code_PERMISSION_DENIED), Message: "permission denied"},
+			wantErrType: GkePersistentOperationError,
+		},
+		{
+			name:        "resource exhausted is persistent",
+			status:      &gke_api_beta.Status{Code: int64(code.Code_RESOURCE_EXHAUSTED), Message: "quota exceeded"},
+			wantErrType: GkePersistentOperationError,
+		},
+		{
+			name:        "unauthenticated is persistent",
+			status:      &gke_api_beta.Status{Code: int64(code.Code_UNAUTHENTICATED), Message: "unauthenticated"},
+			wantErrType: GkePersistentOperationError,
+		},
+		{
+			name:        "IP space exhausted is persistent regardless of code",
+			status:      &gke_api_beta.Status{Code: int64(code.Code_INTERNAL), Message: "The network \"default\" does not have available private IP space"},
+			wantErrType: GkePersistentOperationError,
+		},
+		{
+			// Scoped to a ComputeClass's candidate subnets, so it must not trigger the cluster-wide NAP backoff.
+			name:        "prioritized subnetworks IP exhaustion is a cloud provider error",
+			status:      &gke_api_beta.Status{Code: int64(code.Code_RESOURCE_EXHAUSTED), Message: `IP_SPACE_EXHAUSTED: nodepool "nap-e2-standard-2": none of the prioritized subnetworks [subnet-a/pods-a subnet-b] have enough IPs`},
+			wantErrType: caerrors.CloudProviderError,
+		},
+		{
+			name:        "already exists is a cloud provider error",
+			status:      &gke_api_beta.Status{Code: int64(code.Code_ALREADY_EXISTS), Message: "already exists"},
+			wantErrType: caerrors.CloudProviderError,
+		},
+		{
+			name:          "not found is an operation error",
+			status:        &gke_api_beta.Status{Code: int64(code.Code_NOT_FOUND), Message: incidentMessage},
+			wantErrType:   GkeOperationError,
+			wantStatusErr: &OperationStatusError{Code: code.Code_NOT_FOUND, Message: incidentMessage},
+		},
+		{
+			name:          "internal is an operation error",
+			status:        &gke_api_beta.Status{Code: int64(code.Code_INTERNAL), Message: "Internal error."},
+			wantErrType:   GkeOperationError,
+			wantStatusErr: &OperationStatusError{Code: code.Code_INTERNAL, Message: "Internal error."},
+		},
+		{
+			name:          "deadline exceeded reported by GKE is an operation error",
+			status:        &gke_api_beta.Status{Code: int64(code.Code_DEADLINE_EXCEEDED), Message: "health check failed"},
+			wantErrType:   GkeOperationError,
+			wantStatusErr: &OperationStatusError{Code: code.Code_DEADLINE_EXCEEDED, Message: "health check failed"},
+		},
+		{
+			name:        "CA-side timeout is a timeout error",
+			status:      &gke_api_beta.Status{Code: int64(code.Code_DEADLINE_EXCEEDED), Message: "timeout while waiting for operation"},
+			timedOut:    true,
+			wantErrType: GkeOperationTimeoutError,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := parseOperationError(tc.status, tc.timedOut)
+			if tc.wantNil {
+				assert.Nil(t, err)
+				return
+			}
+			if !assert.NotNil(t, err) {
+				return
+			}
+			assert.Equal(t, tc.wantErrType, err.Type())
+			assert.Contains(t, err.Error(), tc.status.Message)
+			var statusErr *OperationStatusError
+			if tc.wantStatusErr == nil {
+				assert.False(t, errors.As(err, &statusErr), "unexpected OperationStatusError in %v", err)
+				return
+			}
+			if assert.True(t, errors.As(err, &statusErr), "expected OperationStatusError in %v", err) {
+				assert.Equal(t, tc.wantStatusErr, statusErr)
+			}
+		})
+	}
 }
 
 func TestGetBlueGreenInfoV1Beta1(t *testing.T) {
@@ -6776,6 +6902,14 @@ func TestParseNodePoolCreationError(t *testing.T) {
 			creationError:           &googleapi.Error{Code: http.StatusInternalServerError},
 			wantAutoscalerErrorType: GkePersistentOperationError,
 		},
+		{
+			// A node pool that already exists may not have been created by this request, so the error must
+			// never be classified as persistent, which would trigger its clean-up.
+			description:             "already exists without compact placement -> cloudProviderError",
+			creationError:           &googleapi.Error{Code: http.StatusConflict},
+			placementPolicy:         &gke_api_beta.PlacementPolicy{},
+			wantAutoscalerErrorType: caerrors.CloudProviderError,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -6784,80 +6918,6 @@ func TestParseNodePoolCreationError(t *testing.T) {
 			if got, want := gotAutoscalerError.Type(), tc.wantAutoscalerErrorType; got != want {
 				t.Errorf("invalid autoscalerError type, want: %v, got: %v", want, got)
 			}
-		})
-	}
-}
-
-func TestParseOperationError(t *testing.T) {
-	testCases := []struct {
-		name    string
-		status  *gke_api_beta.Status
-		wantErr caerrors.AutoscalerError
-	}{
-		{
-			name:    "nil status returns nil",
-			status:  nil,
-			wantErr: nil,
-		},
-		{
-			name: "prioritized subnetworks IP exhaustion returns CloudProviderError",
-			status: &gke_api_beta.Status{
-				Code:    resourceExhausted,
-				Message: `IP_SPACE_EXHAUSTED: nodepool "nap-e2-standard-2": none of the prioritized subnetworks [subnet-a/pods-a subnet-b] have enough IPs`,
-			},
-			wantErr: caerrors.NewAutoscalerError(
-				caerrors.CloudProviderError,
-				`IP_SPACE_EXHAUSTED: nodepool "nap-e2-standard-2": none of the prioritized subnetworks [subnet-a/pods-a subnet-b] have enough IPs`,
-			),
-		},
-		{
-			name: "generic resourceExhausted returns GkePersistentOperationError",
-			status: &gke_api_beta.Status{
-				Code:    resourceExhausted,
-				Message: "Quota exceeded for project",
-			},
-			wantErr: caerrors.NewAutoscalerError(GkePersistentOperationError, "Quota exceeded for project"),
-		},
-		{
-			name: "permissionDenied returns GkePersistentOperationError",
-			status: &gke_api_beta.Status{
-				Code:    permissionDenied,
-				Message: "Permission denied",
-			},
-			wantErr: caerrors.NewAutoscalerError(GkePersistentOperationError, "Permission denied"),
-		},
-		{
-			name: "unauthenticated returns GkePersistentOperationError",
-			status: &gke_api_beta.Status{
-				Code:    unauthenticated,
-				Message: "Unauthenticated",
-			},
-			wantErr: caerrors.NewAutoscalerError(GkePersistentOperationError, "Unauthenticated"),
-		},
-		{
-			name: "cluster-wide network IP exhaustion message returns GkePersistentOperationError",
-			status: &gke_api_beta.Status{
-				Code:    13,
-				Message: `The network "projects/p/global/networks/default" does not have available private IP space`,
-			},
-			wantErr: caerrors.NewAutoscalerError(
-				GkePersistentOperationError,
-				`The network "projects/p/global/networks/default" does not have available private IP space`,
-			),
-		},
-		{
-			name: "other operation error returns nil",
-			status: &gke_api_beta.Status{
-				Code:    13,
-				Message: "internal error",
-			},
-			wantErr: nil,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.wantErr, parseOperationError(tc.status))
 		})
 	}
 }

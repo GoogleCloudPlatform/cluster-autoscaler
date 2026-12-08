@@ -447,10 +447,18 @@ func (m *asyncGkeManager) nodePoolCreationAsyncAction(upcoming *upcomingNodePool
 		klog.Infof("Requesting GKE to create node pool %s [provTime: %s, retries: %d]", upcoming.nodePoolName(), upcoming.sinceLastChange(), numberOfRetries)
 		// slow operation - calls GKE and waits for node pool creation to finish
 		err = m.extendedGkeManager.CreateNodePoolNoRefresh(upcoming.nodePoolName(), upcoming.spec)
-		if err == nil {
-			klog.Infof("GKE created node pool %s [provTime: %s]", upcoming.nodePoolName(), upcoming.sinceLastChange())
+		if err == nil || requiresNodePoolStateCheck(err) {
+			// opErr is set when the create operation failed, but the node pool may still exist and be usable
+			// (e.g. only some of its zones failed). The outcome is then decided during synchronization based on
+			// the node pool state, the same as for a successful operation.
+			opErr := err
+			if opErr != nil {
+				klog.Warningf("GKE create operation for node pool %s did not complete cleanly, checking node pool state [provTime: %s]: %v", upcoming.nodePoolName(), upcoming.sinceLastChange(), opErr)
+			} else {
+				klog.Infof("GKE created node pool %s [provTime: %s]", upcoming.nodePoolName(), upcoming.sinceLastChange())
+			}
 			m.changeUpcomingStatusSynced(upcoming, nodePoolCreationStatusSyncing)
-			go m.syncNodePool(upcoming)
+			go m.syncNodePool(upcoming, opErr)
 			return nil
 		}
 		if !m.isRetryableCreationError(err, numberOfRetries) {
@@ -484,10 +492,13 @@ func isErrorOfAutoscalerErrorType(err error, errorType errors.AutoscalerErrorTyp
 	return ok && autoscalerErr.Type() == errorType
 }
 
-func (m *asyncGkeManager) syncNodePool(upcoming *upcomingNodePool) {
+// syncNodePool waits until the created node pool is registered in the cluster and runs its initializer.
+// opErr is the error of the GKE create operation, if it failed in a way that may still have left a usable
+// node pool behind; it's reported together with the terminal error if the node pool turns out unusable.
+func (m *asyncGkeManager) syncNodePool(upcoming *upcomingNodePool, opErr error) {
 	nodePoolName := upcoming.nodePoolName()
 	handleError := func(err error) {
-		err = fmt.Errorf("node pool %s failed registering in the cluster: %v", nodePoolName, err)
+		err = nodePoolCreationError(fmt.Sprintf("node pool %s failed registering in the cluster: %v", nodePoolName, err), opErr)
 		upcoming.setError(err)
 		m.runNodePoolInitializer(upcoming)
 	}
@@ -511,11 +522,10 @@ func (m *asyncGkeManager) syncNodePool(upcoming *upcomingNodePool) {
 			return
 		}
 		creationResult := syncResult.creationResult
-		if creationResult.MainCreatedMig != nil && creationResult.MainCreatedMig.Status() == NodePoolErrorStatus {
-			handleError(fmt.Errorf("node pool has error status"))
-			return
-		}
 		klog.Infof("Node pool %s registered in the cluster [time: %s] created migs: %v", nodePoolName, upcoming.sinceLastChange(), nodeGroupIds(creationResult.AllCreatedMigs()))
+		if opErr != nil {
+			klog.Warningf("Node pool %s is usable (status: %s) despite create operation error: %v", nodePoolName, creationResult.MainCreatedMig.Status(), opErr)
+		}
 		upcoming.running(*creationResult)
 		m.runNodePoolInitializer(upcoming)
 	}

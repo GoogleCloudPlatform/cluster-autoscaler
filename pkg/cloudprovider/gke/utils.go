@@ -15,12 +15,16 @@
 package gke
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
+	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
+
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 )
 
 var (
@@ -152,4 +156,33 @@ func reservationName(affinityValue string) string {
 	}
 	parts := strings.Split(affinityValue, "/")
 	return parts[len(parts)-1]
+}
+
+// requiresNodePoolStateCheck returns true if the node pool creation request failed in a way that may still have
+// left a usable node pool behind, so the outcome must be decided based on the node pool state in the cluster.
+// This is the case when the GKE create operation finished with a non-persistent error (e.g. only some zones of
+// a multi-zonal node pool failed) or when CA stopped waiting for the operation before it finished.
+func requiresNodePoolStateCheck(err error) bool {
+	var autoscalerErr caerrors.AutoscalerError
+	if !errors.As(err, &autoscalerErr) {
+		return false
+	}
+	return autoscalerErr.Type() == gkeclient.GkeOperationError || autoscalerErr.Type() == gkeclient.GkeOperationTimeoutError
+}
+
+// nodePoolCreationError returns the error for a node pool that turned out to be unusable after the creation
+// request. If the create operation reported an error (opErr), it's appended so that the real cause is visible in
+// the returned error, events and logs. The *gkeclient.OperationStatusError, if any, stays reachable with errors.As.
+//
+// The returned error is intentionally not an AutoscalerError, so callers classify it the same way as before
+// the operation error was surfaced (e.g. it never triggers the persistent NAP backoff).
+func nodePoolCreationError(failure string, opErr error) error {
+	var statusErr *gkeclient.OperationStatusError
+	if errors.As(opErr, &statusErr) {
+		return fmt.Errorf("%s: create operation failed: %w", failure, statusErr)
+	}
+	if opErr != nil {
+		return fmt.Errorf("%s: %v", failure, opErr)
+	}
+	return errors.New(failure)
 }

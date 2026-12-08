@@ -27,6 +27,7 @@ import (
 
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	"google.golang.org/api/googleapi"
+	"google.golang.org/genproto/googleapis/rpc/code"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -71,10 +72,6 @@ const (
 	autopilotMaxNodesPerCluster = standardMaxNodesPerCluster
 
 	napMinNodes = 0
-	// Some of errors from google.golang.org/genproto/googleapis/rpc/code
-	permissionDenied  = 7
-	unauthenticated   = 16
-	resourceExhausted = 8
 
 	defaultMaxSurge = 1
 
@@ -87,7 +84,27 @@ const (
 	GkePersistentOperationError caerrors.AutoscalerErrorType = "GkePersistentOperationError"
 	// GkeTooManyRequestsError the type of error for creating too many operations at given time.
 	GkeTooManyRequestsError caerrors.AutoscalerErrorType = "GkeTooManyRequestsError"
+	// GkeOperationError signifies that a GKE operation finished with an error that is not classified as persistent.
+	// The resource targeted by the operation may still exist and be usable (e.g. a multi-zonal node pool in which
+	// only some zones failed), so callers should check its state before deciding how to proceed.
+	GkeOperationError caerrors.AutoscalerErrorType = "GkeOperationError"
+	// GkeOperationTimeoutError signifies that CA stopped waiting for a GKE operation before it finished.
+	// The operation may still be running and succeed later.
+	GkeOperationTimeoutError caerrors.AutoscalerErrorType = "GkeOperationTimeoutError"
 )
+
+// OperationStatusError describes a GKE operation that finished with an error status.
+type OperationStatusError struct {
+	// Code is the canonical code of the operation error.
+	Code code.Code
+	// Message is the operation error message.
+	Message string
+}
+
+// Error implements the error interface.
+func (e *OperationStatusError) Error() string {
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
 
 type autoscalingGkeClientV1beta1 struct {
 	apiClient         gkeapi.Client
@@ -768,7 +785,7 @@ func (m *autoscalingGkeClientV1beta1) DeleteNodePool(toBeRemoved string) error {
 	if err != nil {
 		return err
 	}
-	statusErr := m.waitForGkeOp(deleteOp, "delete")
+	statusErr, _ := m.waitForGkeOp(deleteOp, "delete")
 	if statusErr == nil || statusErr.Code == int64(0) {
 		return nil
 	}
@@ -783,7 +800,7 @@ func (m *autoscalingGkeClientV1beta1) UpdateNodePoolLabels(name string, labels m
 	if err != nil {
 		return parseNodePoolUpdateError(err)
 	}
-	statusErr := m.waitForGkeOp(op, "update")
+	statusErr, _ := m.waitForGkeOp(op, "update")
 	if statusErr == nil || statusErr.Code == int64(0) {
 		return nil
 	}
@@ -801,8 +818,8 @@ func (m *autoscalingGkeClientV1beta1) CreateNodePool(name string, spec *NodePool
 	if err != nil {
 		return parseNodePoolCreationError(err, createRequest.NodePool.PlacementPolicy, spec)
 	}
-	statusErr := m.waitForGkeOp(createOp, "create")
-	return parseOperationError(statusErr)
+	statusErr, timedOut := m.waitForGkeOp(createOp, "create")
+	return parseOperationError(statusErr, timedOut)
 }
 
 func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *NodePoolSpec) (gke_api_beta.CreateNodePoolRequest, error) {
@@ -1112,24 +1129,40 @@ func parseNodePoolCreationError(err error, placementPolicy *gke_api_beta.Placeme
 	return caerrors.NewAutoscalerError(caerrors.CloudProviderError, msg)
 }
 
-func parseOperationError(statusErr *gke_api_beta.Status) caerrors.AutoscalerError {
+// parseOperationError converts the final status of a node pool creation operation into an error.
+// timedOut means that CA stopped waiting for the operation before it finished.
+//
+// Only persistent errors and ALREADY_EXISTS are fully classified here. Any other operation error is returned
+// as GkeOperationError, because the node pool may still exist and be (partially) usable, e.g. when only some
+// of its zones failed. Callers are expected to check the node pool state before deciding on the outcome.
+func parseOperationError(statusErr *gke_api_beta.Status, timedOut bool) caerrors.AutoscalerError {
 	if statusErr == nil {
 		return nil
 	}
-	if statusErr.Code == resourceExhausted && strings.Contains(statusErr.Message, prioritizedSubnetsExhaustedError) {
+	if timedOut {
+		return caerrors.NewAutoscalerError(GkeOperationTimeoutError, statusErr.Message)
+	}
+	opCode := code.Code(statusErr.Code)
+	if opCode == code.Code_RESOURCE_EXHAUSTED && strings.Contains(statusErr.Message, prioritizedSubnetsExhaustedError) {
 		// Prioritized-subnet exhaustion is scoped to a ComputeClass's candidate
 		// list rather than cluster-wide IP space, so avoid
 		// GkePersistentOperationError (which triggers cluster-wide napBackoff).
 		return caerrors.NewAutoscalerError(caerrors.CloudProviderError, statusErr.Message)
 	}
-	if elementInList(statusErr.Code, []int{permissionDenied, unauthenticated, resourceExhausted}) {
-		return caerrors.NewAutoscalerError(GkePersistentOperationError, statusErr.Message)
-	}
 	if regexIPSpaceExhaustedError.MatchString(statusErr.Message) {
 		return caerrors.NewAutoscalerError(GkePersistentOperationError, statusErr.Message)
 	}
-	klog.Errorf("Node pool creation operation failed: %s", statusErr.Message)
-	return nil
+	switch opCode {
+	case code.Code_OK:
+		return nil
+	case code.Code_PERMISSION_DENIED, code.Code_UNAUTHENTICATED, code.Code_RESOURCE_EXHAUSTED:
+		return caerrors.NewAutoscalerError(GkePersistentOperationError, statusErr.Message)
+	case code.Code_ALREADY_EXISTS:
+		// The existing node pool may not have been created by this request, so it must never be cleaned up.
+		return caerrors.NewAutoscalerError(caerrors.CloudProviderError, statusErr.Message)
+	default:
+		return caerrors.ToAutoscalerError(GkeOperationError, &OperationStatusError{Code: opCode, Message: statusErr.Message})
+	}
 }
 
 func maxPodsConstraint(spec *NodePoolSpec) *gke_api_beta.MaxPodsConstraint {
@@ -1159,7 +1192,10 @@ func (m *autoscalingGkeClientV1beta1) applyDefaults(request *gke_api_beta.Create
 	}
 }
 
-func (m *autoscalingGkeClientV1beta1) waitForGkeOp(originalOp *gke_api_beta.Operation, opType string) *gke_api_beta.Status {
+// waitForGkeOp waits for the given operation to finish and returns its error status (nil on success)
+// and whether CA stopped waiting before the operation finished. On timeout, the returned status
+// describes the timeout rather than the outcome of the operation, which may still be running.
+func (m *autoscalingGkeClientV1beta1) waitForGkeOp(originalOp *gke_api_beta.Operation, opType string) (*gke_api_beta.Status, bool) {
 	klog.V(4).Infof("Waiting for operation %s %s %s", originalOp.OperationType, originalOp.TargetLink, originalOp.Name)
 	resource := "operations_node_pools_" + opType
 	start := time.Now()
@@ -1173,7 +1209,7 @@ func (m *autoscalingGkeClientV1beta1) waitForGkeOp(originalOp *gke_api_beta.Oper
 			klog.V(4).Infof("Operation %s %s status: %s", freshOp.TargetLink, freshOp.Name, freshOp.Status)
 			if freshOp.Status == "DONE" {
 				gke_metrics.EmitGkeLatency(resource, "get_polling", freshOp, err, start)
-				return freshOp.Error
+				return freshOp.Error, false
 			}
 		}
 
@@ -1181,18 +1217,9 @@ func (m *autoscalingGkeClientV1beta1) waitForGkeOp(originalOp *gke_api_beta.Oper
 	}
 	gke_metrics.EmitGkeLatency(resource, "get_polling", nil, context.DeadlineExceeded, start)
 	return &gke_api_beta.Status{
-		Code:    int64(4),
+		Code:    int64(code.Code_DEADLINE_EXCEEDED),
 		Message: fmt.Sprintf("timeout while waiting for operation %s on %s to complete.", originalOp.Name, originalOp.TargetLink),
-	}
-}
-
-func elementInList(code int64, list []int) bool {
-	for _, el := range list {
-		if int64(el) == code {
-			return true
-		}
-	}
-	return false
+	}, true
 }
 
 func buildLocalSSDConfigFromNodeConfig(config *gke_api_beta.NodeConfig) *LocalSSDConfig {
