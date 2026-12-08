@@ -1107,6 +1107,15 @@ var (
 		[]string{"machine_family", "tier"},
 	)
 
+	lookaheadWorkloadSeparationsPerDecayStage = k8smetrics.NewGaugeVec(
+		&k8smetrics.GaugeOpts{
+			Namespace: caNamespace,
+			Name:      "lookahead_workload_separations_count_per_decay_stage",
+			Help:      "Number of workload separations per machine family currently in each lookahead decay stage.",
+		},
+		[]string{"machine_family", "stage"},
+	)
+
 	// TODO(b/494558643): Move it to OSS.
 	capacityBuffersPodsMetric = k8smetrics.NewGaugeVec(
 		&k8smetrics.GaugeOpts{
@@ -1480,6 +1489,7 @@ var allMetrics = []k8smetrics.Registerable{
 	lookaheadChurnEvents,
 	lookaheadChurnBreakerLaunchStatus,
 	lookaheadBackedOffWorkloadSeparations,
+	lookaheadWorkloadSeparationsPerDecayStage,
 	capacityBuffersPodsMetric,
 	capacityBuffersNumberMetric,
 	csnEnabled,
@@ -2203,6 +2213,12 @@ func (*prometheusMetrics) UpdateLookaheadChurnBreakerLaunchStatus(enabled bool, 
 // lookahead is currently backed off with the given tier.
 func (*prometheusMetrics) UpdateLookaheadBackedOffWorkloadSeparations(machineFamily string, tier, count int) {
 	lookaheadBackedOffWorkloadSeparations.WithLabelValues(machineFamily, strconv.Itoa(tier)).Set(float64(count))
+}
+
+// UpdateLookaheadWorkloadSeparationsPerDecayStage sets the number of workload separations for
+// machineFamily currently in the given lookahead decay stage.
+func (*prometheusMetrics) UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int) {
+	lookaheadWorkloadSeparationsPerDecayStage.WithLabelValues(machineFamily, strconv.Itoa(stage)).Set(float64(count))
 }
 
 func (pm *prometheusMetrics) UpdateResizableVmTotalNodesLookaheadSpace(machineFamily string, val size.Allocatable) {

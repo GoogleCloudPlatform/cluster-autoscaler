@@ -396,7 +396,7 @@ func TestDecayControllerMultiplier(t *testing.T) {
 			tracker := &Tracker{
 				latestEvents: map[workloadKey]WorkloadState{},
 			}
-			ctrl := NewDecayController(tracker, fakeClusterInfo{createTime: tc.clusterCreateTime}, fakeClock)
+			ctrl := NewDecayController(tracker, fakeClusterInfo{createTime: tc.clusterCreateTime}, nil, fakeClock)
 
 			for i, step := range tc.steps {
 				fakeClock.SetTime(step.at)
@@ -432,7 +432,7 @@ func TestDecayControllerMultiplierNilTracker(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	laStrategy := enabledActivityStrategy()
 	fakeClock := fakeclock.NewFakePassiveClock(t0)
-	ctrl := NewDecayController(nil, nil, fakeClock)
+	ctrl := NewDecayController(nil, nil, nil, fakeClock)
 
 	if got := ctrl.Multiplier(ekFamily, "", laStrategy); got != 1.0 {
 		t.Errorf("ctrl.Multiplier(%q, %q, ...) at t0 = %v, want 1.0", ekFamily, "", got)
@@ -470,7 +470,7 @@ func TestDecayControllerReconcile(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			ctrl := NewDecayController(&Tracker{}, nil, fakeclock.NewFakePassiveClock(t0))
+			ctrl := NewDecayController(&Tracker{}, nil, nil, fakeclock.NewFakePassiveClock(t0))
 			ctrl.Multiplier(ekFamily, "", laStrategy)
 			ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
 			ctrl.Multiplier(e4aFamily, "", laStrategy)
@@ -491,7 +491,7 @@ func TestDecayControllerReconcile(t *testing.T) {
 func TestDecayControllerReconcileResetsFirstSeenWhenWorkloadReappears(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	fakeClock := fakeclock.NewFakePassiveClock(t0)
-	ctrl := NewDecayController(&Tracker{}, nil, fakeClock)
+	ctrl := NewDecayController(&Tracker{}, nil, nil, fakeClock)
 	laStrategy := enabledActivityStrategy()
 
 	ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
@@ -508,10 +508,266 @@ func TestDecayControllerReconcileNilController(t *testing.T) {
 	ctrl.Reconcile(nil)
 }
 
+func TestDecayControllerDecayStageMetrics(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	ekDefaultKey := workloadKey{machineFamily: ekFamily}
+	ekSepKey := workloadKey{machineFamily: ekFamily, workloadID: testWorkloadID}
+
+	v3Strategy := strategy.LookaheadPodStrategy{
+		Status: strategy.Enabled,
+		ActivityAwareConfig: &strategy.ActivityAwareConfig{
+			Enabled: true,
+			DecayStages: []strategy.DecayStage{
+				{InactivityHours: 24, Multiplier: 0.67},
+				{InactivityHours: 72, Multiplier: 0.33},
+				{InactivityHours: 144, Multiplier: 0.0},
+			},
+		},
+	}
+	v2Strategy := strategy.LookaheadPodStrategy{
+		Status: strategy.Enabled,
+	}
+
+	type workloadEval struct {
+		family     string
+		workloadID string
+		laStrategy strategy.LookaheadPodStrategy
+	}
+	type loopStep struct {
+		at          time.Time
+		setActivity map[workloadKey]WorkloadState
+		evals       []workloadEval
+		wantMetrics map[decayStageKey]int
+	}
+
+	for _, tc := range []struct {
+		desc  string
+		loops []loopStep
+	}{
+		{
+			desc: "disabled activityAwareConfig emits no stage metrics",
+			loops: []loopStep{
+				{
+					at:          t0,
+					evals:       []workloadEval{{family: ekFamily, laStrategy: v2Strategy}},
+					wantMetrics: map[decayStageKey]int{},
+				},
+			},
+		},
+		{
+			desc: "aggregates workload separations per (machineFamily, stage)",
+			loops: []loopStep{
+				{
+					at: t0,
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: ekFamily, workloadID: testWorkloadID, laStrategy: v3Strategy},
+						{family: e4aFamily, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}:  2,
+						{machineFamily: e4aFamily, stage: 0}: 1,
+					},
+				},
+			},
+		},
+		{
+			desc: "transitioning all workloads out of a stage emits explicit 0 for the previous stage",
+			loops: []loopStep{
+				{
+					at: t0,
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: ekFamily, workloadID: testWorkloadID, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 2,
+					},
+				},
+				{
+					at: t0.Add(24 * time.Hour),
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: ekFamily, workloadID: testWorkloadID, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 0,
+						{machineFamily: ekFamily, stage: 1}: 2,
+					},
+				},
+			},
+		},
+		{
+			desc: "fast ramp-up updates both old and new stage counts",
+			loops: []loopStep{
+				{
+					at: t0,
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: ekFamily, workloadID: testWorkloadID, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 2,
+					},
+				},
+				{
+					at: t0.Add(144 * time.Hour),
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: ekFamily, workloadID: testWorkloadID, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 0,
+						{machineFamily: ekFamily, stage: 3}: 2,
+					},
+				},
+				{
+					at:          t0.Add(145 * time.Hour),
+					setActivity: map[workloadKey]WorkloadState{ekSepKey: {LastActivityTime: t0.Add(145 * time.Hour), LastTrigger: TriggerCPUSpike}},
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: ekFamily, workloadID: testWorkloadID, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 1,
+						{machineFamily: ekFamily, stage: 3}: 1,
+					},
+				},
+			},
+		},
+		{
+			desc: "rolling back from V3 to V2 zeroes out previously reported stage",
+			loops: []loopStep{
+				{
+					at:          t0,
+					setActivity: map[workloadKey]WorkloadState{ekDefaultKey: {LastActivityTime: t0, LastTrigger: TriggerCPUSpike}},
+					evals:       []workloadEval{{family: ekFamily, laStrategy: v3Strategy}},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 1,
+					},
+				},
+				{
+					at:    t0.Add(time.Minute),
+					evals: []workloadEval{{family: ekFamily, laStrategy: v2Strategy}},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 0,
+					},
+				},
+			},
+		},
+		{
+			desc: "pruning disappeared workload updates and zeroes vacated stage",
+			loops: []loopStep{
+				{
+					at: t0,
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: ekFamily, workloadID: testWorkloadID, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 2,
+					},
+				},
+				{
+					at:    t0.Add(time.Minute),
+					evals: []workloadEval{{family: ekFamily, laStrategy: v3Strategy}},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 1,
+					},
+				},
+				{
+					at:    t0.Add(2 * time.Minute),
+					evals: nil,
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}: 0,
+					},
+				},
+			},
+		},
+		{
+			desc: "disabling lookahead globally zeroes out all previously reported stages",
+			loops: []loopStep{
+				{
+					at: t0,
+					evals: []workloadEval{
+						{family: ekFamily, laStrategy: v3Strategy},
+						{family: e4aFamily, laStrategy: v3Strategy},
+					},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}:  1,
+						{machineFamily: e4aFamily, stage: 0}: 1,
+					},
+				},
+				{
+					at:    t0.Add(24 * time.Hour),
+					evals: []workloadEval{{family: ekFamily, laStrategy: v3Strategy}},
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}:  0,
+						{machineFamily: ekFamily, stage: 1}:  1,
+						{machineFamily: e4aFamily, stage: 0}: 0,
+					},
+				},
+				{
+					at:    t0.Add(25 * time.Hour),
+					evals: nil,
+					wantMetrics: map[decayStageKey]int{
+						{machineFamily: ekFamily, stage: 0}:  0,
+						{machineFamily: ekFamily, stage: 1}:  0,
+						{machineFamily: e4aFamily, stage: 0}: 0,
+					},
+				},
+			},
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			tracker := &Tracker{
+				latestEvents: map[workloadKey]WorkloadState{},
+			}
+			metricsMock := &fakeDecayMetrics{}
+			ctrl := NewDecayController(tracker, nil, metricsMock, fakeClock)
+
+			for i, loop := range tc.loops {
+				fakeClock.SetTime(loop.at)
+				for k, act := range loop.setActivity {
+					tracker.latestEvents[k] = act
+				}
+				var activeRequests map[string]map[string]apiv1.ResourceList
+				if len(loop.evals) > 0 {
+					activeRequests = make(map[string]map[string]apiv1.ResourceList)
+					for _, e := range loop.evals {
+						ctrl.Multiplier(e.family, e.workloadID, e.laStrategy)
+						if activeRequests[e.family] == nil {
+							activeRequests[e.family] = make(map[string]apiv1.ResourceList)
+						}
+						activeRequests[e.family][e.workloadID] = apiv1.ResourceList{}
+					}
+				}
+				ctrl.Reconcile(activeRequests)
+
+				if diff := cmp.Diff(loop.wantMetrics, metricsMock.stages, cmpopts.EquateEmpty()); diff != "" {
+					t.Errorf("loop %d: DecayController.Reconcile() for %q stage metrics diff (-want +got):\n%s", i, tc.desc, diff)
+				}
+			}
+		})
+	}
+}
+
 type fakeClusterInfo struct {
 	createTime time.Time
 }
 
 func (f fakeClusterInfo) GetClusterCreateTime() time.Time {
 	return f.createTime
+}
+
+type fakeDecayMetrics struct {
+	stages map[decayStageKey]int
+}
+
+func (f *fakeDecayMetrics) UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int) {
+	if f.stages == nil {
+		f.stages = make(map[decayStageKey]int)
+	}
+	f.stages[decayStageKey{machineFamily: machineFamily, stage: stage}] = count
 }

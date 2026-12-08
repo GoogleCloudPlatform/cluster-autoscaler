@@ -18,6 +18,7 @@ import (
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
@@ -37,21 +38,25 @@ const (
 type DecayController struct {
 	tracker             *Tracker
 	clusterInfoProvider clusterInfoProvider
+	metrics             decayMetrics
 	clock               clock.PassiveClock
 
-	states map[workloadKey]*workloadDecayState
+	states         map[workloadKey]*workloadDecayState
+	reportedStages sets.Set[decayStageKey]
 }
 
 // NewDecayController returns a new initialized DecayController.
-func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, c clock.PassiveClock) *DecayController {
+func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metrics decayMetrics, c clock.PassiveClock) *DecayController {
 	if c == nil {
 		c = clock.RealClock{}
 	}
 	return &DecayController{
 		tracker:             tracker,
 		clusterInfoProvider: clusterInfo,
+		metrics:             metrics,
 		clock:               c,
 		states:              make(map[workloadKey]*workloadDecayState),
+		reportedStages:      sets.New[decayStageKey](),
 	}
 }
 
@@ -110,7 +115,7 @@ func (c *DecayController) Multiplier(machineFamily, workloadID string, laStrateg
 
 // Reconcile prunes tracked decay state for any (machineFamily, workloadID) not present in
 // activeRequests (e.g. workloads that scaled down or belong to a machine family with lookahead
-// disabled).
+// disabled) and emits per-stage workload separation gauges.
 func (c *DecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList) {
 	if c == nil {
 		return
@@ -120,10 +125,41 @@ func (c *DecayController) Reconcile(activeRequests map[string]map[string]apiv1.R
 			delete(c.states, key)
 		}
 	}
+	c.updateStageMetrics()
+}
+
+func (c *DecayController) updateStageMetrics() {
+	if c.metrics == nil || (len(c.states) == 0 && len(c.reportedStages) == 0) {
+		return
+	}
+	counts := make(map[decayStageKey]int)
+	for key, state := range c.states {
+		counts[decayStageKey{machineFamily: key.machineFamily, stage: state.stage}]++
+	}
+	for key := range c.reportedStages {
+		if _, found := counts[key]; !found {
+			c.metrics.UpdateLookaheadWorkloadSeparationsPerDecayStage(key.machineFamily, key.stage, 0)
+		}
+	}
+	reportedStages := sets.New[decayStageKey]()
+	for key, count := range counts {
+		c.metrics.UpdateLookaheadWorkloadSeparationsPerDecayStage(key.machineFamily, key.stage, count)
+		reportedStages.Insert(key)
+	}
+	c.reportedStages = reportedStages
 }
 
 type clusterInfoProvider interface {
 	GetClusterCreateTime() time.Time
+}
+
+type decayMetrics interface {
+	UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int)
+}
+
+type decayStageKey struct {
+	machineFamily string
+	stage         int
 }
 
 type workloadDecayState struct {
