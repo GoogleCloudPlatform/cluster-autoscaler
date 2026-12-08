@@ -1,0 +1,174 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package activity
+
+import (
+	"time"
+
+	apiv1 "k8s.io/api/core/v1"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
+	"k8s.io/klog/v2"
+	"k8s.io/utils/clock"
+)
+
+const (
+	decayLogPrefix = "[LA DecayController]"
+	// fullCapacityStage is Stage 0, where lookahead runs at 100% capacity (multiplier 1.0).
+	fullCapacityStage = 0
+	// fullCapacityMultiplier is the Stage 0 multiplier (100% of tier lookahead capacity).
+	fullCapacityMultiplier = 1.0
+)
+
+// DecayController evaluates the activity-aware lookahead decay stage and capacity multiplier per
+// (machineFamily, workloadID) using signals read from Tracker.
+// DecayController is expected to be called from the main autoscaler loop only.
+type DecayController struct {
+	tracker             *Tracker
+	clusterInfoProvider clusterInfoProvider
+	clock               clock.PassiveClock
+
+	states map[workloadKey]*workloadDecayState
+}
+
+// NewDecayController returns a new initialized DecayController.
+func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, c clock.PassiveClock) *DecayController {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	return &DecayController{
+		tracker:             tracker,
+		clusterInfoProvider: clusterInfo,
+		clock:               c,
+		states:              make(map[workloadKey]*workloadDecayState),
+	}
+}
+
+// Multiplier evaluates the current decay stage for (machineFamily, workloadID) and returns its
+// lookahead capacity multiplier in [0.0, 1.0]. It returns 1.0 (Stage 0) when the controller or
+// tracker is nil, when activityAwareConfig is disabled/absent in laStrategy, or when the cluster
+// is within the new-cluster window (Signal 3).
+//
+// Once the cluster is no longer considered new, inactivity is measured from the latest Signal 1 or
+// Signal 2 event:
+//   - If no activity events have been recorded, the time this workload separation was first seen
+//     is used as the reference point.
+//   - Otherwise, the latest activity timestamp is used as the reference point.
+func (c *DecayController) Multiplier(machineFamily, workloadID string, laStrategy strategy.LookaheadPodStrategy) float64 {
+	if c == nil || c.tracker == nil {
+		return fullCapacityMultiplier
+	}
+	key := workloadKey{machineFamily: machineFamily, workloadID: workloadID}
+	if !laStrategy.HasActivityAwareConfig() {
+		delete(c.states, key)
+		return fullCapacityMultiplier
+	}
+
+	now := c.clock.Now()
+	state, exists := c.states[key]
+	if !exists {
+		state = &workloadDecayState{
+			stage:     fullCapacityStage,
+			firstSeen: now,
+		}
+		c.states[key] = state
+	}
+
+	// For new clusters we return full-capacity lookahead right away. Activity is still tracked in
+	// the background for all workload separations, so a new cluster with very low activity may
+	// transition to Stage 1 shortly after the newClusterMaxAgeHours deadline passes.
+	if c.isNewCluster(laStrategy, now) {
+		c.updateStage(key, state, fullCapacityStage, fullCapacityMultiplier, TriggerNone)
+		return fullCapacityMultiplier
+	}
+
+	latestActivity, hadActivity := c.tracker.WorkloadState(machineFamily, workloadID)
+
+	idleSince := state.firstSeen
+	trigger := TriggerNone
+	if hadActivity && !latestActivity.LastActivityTime.IsZero() {
+		idleSince = latestActivity.LastActivityTime
+		trigger = latestActivity.LastTrigger
+	}
+	idleDuration := max(now.Sub(idleSince), 0)
+
+	targetStage, multiplier := evaluateDecayStage(idleDuration, laStrategy.ActivityAwareConfig.DecayStages)
+	c.updateStage(key, state, targetStage, multiplier, trigger)
+	return multiplier
+}
+
+// Reconcile prunes tracked decay state for any (machineFamily, workloadID) not present in
+// activeRequests (e.g. workloads that scaled down, were limited or backed off, or belong to a
+// machine family with lookahead disabled).
+func (c *DecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList) {
+	if c == nil {
+		return
+	}
+	for key := range c.states {
+		if _, active := activeRequests[key.machineFamily][key.workloadID]; !active {
+			delete(c.states, key)
+		}
+	}
+}
+
+type clusterInfoProvider interface {
+	GetClusterCreateTime() time.Time
+}
+
+type workloadDecayState struct {
+	stage int
+	// firstSeen anchors idle time when no activity event has been recorded yet for this workload
+	// separation (e.g., a steady idle cluster after CA startup).
+	firstSeen time.Time
+}
+
+func (c *DecayController) isNewCluster(laStrategy strategy.LookaheadPodStrategy, now time.Time) bool {
+	if c.clusterInfoProvider == nil {
+		return false
+	}
+	createTime := c.clusterInfoProvider.GetClusterCreateTime()
+	if createTime.IsZero() {
+		return false
+	}
+	return laStrategy.TieredStrategy.IsNewCluster(now.Sub(createTime))
+}
+
+func (c *DecayController) updateStage(key workloadKey, state *workloadDecayState, targetStage int, multiplier float64, trigger Trigger) {
+	if targetStage == state.stage {
+		return
+	}
+	prevStage := state.stage
+	state.stage = targetStage
+	if targetStage > prevStage {
+		trigger = TriggerInactivityTimeout
+	}
+	klog.V(4).Infof("%s Transitioned workload ID %q in machine family %q from stage %d to stage %d (multiplier=%.2f, trigger=%s)",
+		decayLogPrefix, key.workloadID, key.machineFamily, prevStage, targetStage, multiplier, trigger)
+}
+
+// evaluateDecayStage returns the 1-indexed decay stage and multiplier for idleDuration.
+// Stage 0 (multiplier 1.0) is returned when idleDuration is below the first stage's threshold or
+// when decayStages is empty. decayStages are assumed sorted by strictly increasing InactivityHours when we parse the LA config.
+func evaluateDecayStage(idleDuration time.Duration, decayStages []strategy.DecayStage) (int, float64) {
+	stage := fullCapacityStage
+	multiplier := fullCapacityMultiplier
+	for i, ds := range decayStages {
+		if idleDuration < time.Duration(ds.InactivityHours)*time.Hour {
+			break
+		}
+		stage = i + 1
+		multiplier = ds.Multiplier
+	}
+	return stage, multiplier
+}
