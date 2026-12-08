@@ -1954,6 +1954,67 @@ func TestCreateNodePool(t *testing.T) {
 	mock.AssertExpectationsForObjects(t, server)
 }
 
+// TestCreateNodePool_RetriesClusterRefreshErrors verifies that a failed cluster refresh while waiting for the
+// created node pool is retried instead of aborting the node pool state check.
+func TestCreateNodePool_RetriesClusterRefreshErrors(t *testing.T) {
+	server := NewHttpServerMock()
+	defer server.Close()
+	g := newTestGkeManager(t, server.URL, napEnabled, false, false, nil, false, nil)
+
+	addDefaultListMigsMocks(server, g.cache)
+
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/operations/operation-1505728466148-d16f5197").Return(createNodePoolOperationResponse).Once()
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1/nodePools").Return(createNodePoolResponse).Once()
+
+	cluster := fmt.Sprintf(getClusterResponseTemplate, allNodePools2, napEnabled, false, "")
+	// The first refresh fails, the second one succeeds.
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1").Return("not a cluster").Once()
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1").Return(cluster).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool").Return(getInstanceGroupManager(zoneB)).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-nodeautoprovisioning-323233232").Return(getInstanceGroupManager(zoneB)).Once()
+	server.On("handle", "/projects/project1/global/instanceTemplates/gke-cluster-1-default-pool").Return(instanceTemplate).Once()
+	server.On("handle", "/projects/project1/global/instanceTemplates/gke-cluster-1-default-pool").Return(instanceTemplate).Once()
+
+	mig := newTestMigSpec(g)
+	newMig, err := g.CreateNodePool(mig)
+	assert.NoError(t, err)
+	assert.NotNil(t, newMig.MainCreatedMig)
+	mock.AssertExpectationsForObjects(t, server)
+}
+
+// TestCreateNodePool_UsableNodePoolDespiteOperationError verifies that a node pool which is usable after
+// a failed create operation (e.g. only some of its zones failed) is kept and returned instead of deleted.
+func TestCreateNodePool_UsableNodePoolDespiteOperationError(t *testing.T) {
+	server := NewHttpServerMock()
+	defer server.Close()
+	g := newTestGkeManager(t, server.URL, napEnabled, false, false, nil, false, nil)
+
+	addDefaultListMigsMocks(server, g.cache)
+
+	failedOperation := strings.Replace(createNodePoolOperationResponse, `"error": {"code": 1}`, `"error": {"code": 5, "message": "network attachment not found"}`, 1)
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/operations/operation-1505728466148-d16f5197").Return(failedOperation).Once()
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1/nodePools").Return(createNodePoolResponse).Once()
+
+	// The created node pool is the last one in allNodePools2.
+	napStatusIdx := strings.LastIndex(allNodePools2, `"status": "RUNNING"`)
+	nodePools := allNodePools2[:napStatusIdx] + `"status": "RUNNING_WITH_ERROR"` + allNodePools2[napStatusIdx+len(`"status": "RUNNING"`):]
+	cluster := fmt.Sprintf(getClusterResponseTemplate, nodePools, napEnabled, false, "")
+	server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1").Return(cluster).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool").Return(getInstanceGroupManager(zoneB)).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-nodeautoprovisioning-323233232").Return(getInstanceGroupManager(zoneB)).Once()
+	server.On("handle", "/projects/project1/global/instanceTemplates/gke-cluster-1-default-pool").Return(instanceTemplate).Once()
+	server.On("handle", "/projects/project1/global/instanceTemplates/gke-cluster-1-default-pool").Return(instanceTemplate).Once()
+	// No DeleteNodePool mock is registered, so an attempted clean-up fails the test.
+
+	mig := newTestMigSpec(g)
+	newMig, err := g.CreateNodePool(mig)
+	assert.NoError(t, err)
+	if assert.NotNil(t, newMig.MainCreatedMig) {
+		assert.Equal(t, "RUNNING_WITH_ERROR", newMig.MainCreatedMig.Status())
+	}
+	mock.AssertExpectationsForObjects(t, server)
+}
+
 func TestCreateNodePool_TPUMultiHost_DifferentMainMigZone(t *testing.T) {
 	server := NewHttpServerMock()
 	defer server.Close()
@@ -2099,7 +2160,16 @@ func TestCreateNodePoolFail(t *testing.T) {
 		deleteNodePoolResponse          string
 		deleteNodePoolOperationResponse string
 		nodePools                       string
-		wantIsPersistentError           bool
+		// poolStatus is the status of the created node pool returned by GetCluster. Empty means that
+		// CA isn't expected to check the node pool state.
+		poolStatus string
+		// poolWithoutMigs means that the node pool returned by GetCluster lists no instance groups.
+		poolWithoutMigs bool
+		// wantCleanup means that CA is expected to delete the broken node pool.
+		wantCleanup           bool
+		wantIsPersistentError bool
+		wantErrContains       string
+		wantExactErr          string
 	}{
 		{
 			name: "Error during nodepool creation",
@@ -2141,7 +2211,9 @@ func TestCreateNodePoolFail(t *testing.T) {
 				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
 				"startTime": "2017-09-18T09:54:26.148507311Z"
 			}`,
+			wantCleanup:           true,
 			wantIsPersistentError: true,
+			wantErrContains:       "Permission error",
 		},
 		{
 			name: "Nodepool created but with error",
@@ -2183,7 +2255,129 @@ func TestCreateNodePoolFail(t *testing.T) {
 				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
 				"startTime": "2017-09-18T09:54:26.148507311Z"
 			}`,
+			poolStatus:            NodePoolErrorStatus,
+			wantCleanup:           true,
 			wantIsPersistentError: false,
+			wantErrContains:       "node pool nodeautoprovisioning-111111111 has error status: create operation failed: INTERNAL: Internal error.",
+		},
+		{
+			name: "Nodepool with error status and without MIGs",
+			createNodePoolResponse: `{
+				"name": "operation-1505728466148-d16f5198",
+				"zone": "us-central1-b",
+				"operationType": "CREATE_NODE_POOL",
+				"status": "RUNNING",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/operations/operation-1505728466148-d16f5198",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z"
+			}`,
+			createNodePoolOperationResponse: `{
+				"name": "operation-1505728466148-d16f5198",
+				"zone": "us-central1-b",
+				"operationType": "CREATE_NODE_POOL",
+				"status": "DONE",
+				"error": {"code": 13, "message": "Internal error."},
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/operations/operation-1505728466148-d16f5198",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z",
+				"endTime": "2017-09-18T09:54:35.124878859Z"
+			}`,
+			deleteNodePoolResponse: `{
+				"name": "operation-1505732351373-819ed94a",
+				"zone": "us-central1-b",
+				"operationType": "DELETE_NODE_POOL",
+				"status": "RUNNING",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/operations/operation-1505732351373-819ed94a",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z"
+			}`,
+			deleteNodePoolOperationResponse: `{
+				"name": "operation-1505732351373-819ed94a",
+				"zone": "us-central1-b",
+				"operationType": "DELETE_NODE_POOL",
+				"status": "DONE",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/operations/operation-1505732351373-819ed94a",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z"
+			}`,
+			poolStatus: NodePoolErrorStatus,
+			// Without the node pool status check, CA would wait migCreationWaitTimeout for a main MIG.
+			poolWithoutMigs:       true,
+			wantCleanup:           true,
+			wantIsPersistentError: false,
+			wantErrContains:       "node pool nodeautoprovisioning-111111111 has error status: create operation failed: INTERNAL: Internal error.",
+		},
+		{
+			name: "Nodepool already exists",
+			createNodePoolResponse: `{
+				"name": "operation-1505728466148-d16f5198",
+				"zone": "us-central1-b",
+				"operationType": "CREATE_NODE_POOL",
+				"status": "RUNNING",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/operations/operation-1505728466148-d16f5198",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z"
+			}`,
+			createNodePoolOperationResponse: `{
+				"name": "operation-1505728466148-d16f5198",
+				"zone": "us-central1-b",
+				"operationType": "CREATE_NODE_POOL",
+				"status": "DONE",
+				"error": {"code": 6, "message": "Node pool already exists."},
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/operations/operation-1505728466148-d16f5198",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z",
+				"endTime": "2017-09-18T09:54:35.124878859Z"
+			}`,
+			// The existing node pool may not have been created by this request, so it must not be deleted.
+			wantCleanup:           false,
+			wantIsPersistentError: false,
+			wantErrContains:       "Node pool already exists.",
+		},
+		{
+			name: "Nodepool created without operation error but with error status",
+			createNodePoolResponse: `{
+				"name": "operation-1505728466148-d16f5198",
+				"zone": "us-central1-b",
+				"operationType": "CREATE_NODE_POOL",
+				"status": "RUNNING",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/operations/operation-1505728466148-d16f5198",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z"
+			}`,
+			createNodePoolOperationResponse: `{
+				"name": "operation-1505728466148-d16f5198",
+				"zone": "us-central1-b",
+				"operationType": "CREATE_NODE_POOL",
+				"status": "DONE",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/operations/operation-1505728466148-d16f5198",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z",
+				"endTime": "2017-09-18T09:54:35.124878859Z"
+			}`,
+			deleteNodePoolResponse: `{
+				"name": "operation-1505732351373-819ed94a",
+				"zone": "us-central1-b",
+				"operationType": "DELETE_NODE_POOL",
+				"status": "RUNNING",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/operations/operation-1505732351373-819ed94a",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-a/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z"
+			}`,
+			deleteNodePoolOperationResponse: `{
+				"name": "operation-1505732351373-819ed94a",
+				"zone": "us-central1-b",
+				"operationType": "DELETE_NODE_POOL",
+				"status": "DONE",
+				"selfLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/operations/operation-1505732351373-819ed94a",
+				"targetLink": "https://container.googleapis.com/v1beta1/projects/601024681890/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
+				"startTime": "2017-09-18T09:54:26.148507311Z"
+			}`,
+			poolStatus:            NodePoolErrorStatus,
+			wantCleanup:           true,
+			wantIsPersistentError: false,
+			// Without an operation error, the error is the same as before operation errors were surfaced.
+			wantExactErr: "node pool nodeautoprovisioning-111111111 has error status",
 		},
 	}
 
@@ -2197,11 +2391,17 @@ func TestCreateNodePoolFail(t *testing.T) {
 
 			server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/operations/operation-1505728466148-d16f5198").Return(tc.createNodePoolOperationResponse).Once()
 			server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1/nodePools").Return(tc.createNodePoolResponse).Once()
-			server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1/nodePools/nodeautoprovisioning-111111111").Return(tc.deleteNodePoolResponse).Once()
-			server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/operations/operation-1505732351373-819ed94a").Return(tc.deleteNodePoolOperationResponse).Once()
+			if tc.wantCleanup {
+				server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1/nodePools/nodeautoprovisioning-111111111").Return(tc.deleteNodePoolResponse).Once()
+				server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/operations/operation-1505732351373-819ed94a").Return(tc.deleteNodePoolOperationResponse).Once()
+			}
 
-			if !tc.wantIsPersistentError {
-				nodePools := `
+			if tc.poolStatus != "" {
+				instanceGroupUrls := `"https://www.googleapis.com/compute/v1/projects/project1/zones/us-central1-b/instanceGroupManagers/nodeautoprovisioning-111111111"`
+				if tc.poolWithoutMigs {
+					instanceGroupUrls = ""
+				}
+				nodePools := fmt.Sprintf(`
 					"nodePools": [
 						{
 							"name": "nodeautoprovisioning-111111111",
@@ -2228,17 +2428,17 @@ func TestCreateNodePoolFail(t *testing.T) {
 							"management": {},
 							"selfLink": "https:///v1beta1/projects/project1/locations/us-central1-b/clusters/cluster-1/nodePools/nodeautoprovisioning-111111111",
 							"version": "1.8.0-gke.1",
-							"instanceGroupUrls": [
-							"https://www.googleapis.com/compute/v1/projects/project1/zones/us-central1-b/instanceGroupManagers/nodeautoprovisioning-111111111"
-							],
-							"status": "ERROR"
+							"instanceGroupUrls": [%s],
+							"status": %q
 						}
-					]`
+					]`, instanceGroupUrls, tc.poolStatus)
 
 				clusterResponse := fmt.Sprintf(getClusterResponseTemplate, nodePools, napEnabled, false, "")
 				server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster1").Return(clusterResponse)
-				server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers").Return(getInstanceGroupManager(zoneB))
-				server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/nodeautoprovisioning-111111111").Return("")
+				if !tc.poolWithoutMigs {
+					server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers").Return(getInstanceGroupManager(zoneB))
+					server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/nodeautoprovisioning-111111111").Return("")
+				}
 			}
 
 			mig := &GkeMig{
@@ -2275,6 +2475,12 @@ func TestCreateNodePoolFail(t *testing.T) {
 					wantErrorTypeForLogs = "NOT " + gkeclient.GkePersistentOperationError
 				}
 				t.Errorf("expected error during NodePoolCreate call of type %s, got: %v\nError: %v", wantErrorTypeForLogs, autoscalererrors.ToAutoscalerError(autoscalererrors.InternalError, err).Type(), err)
+			}
+			if tc.wantErrContains != "" {
+				assert.ErrorContains(t, err, tc.wantErrContains)
+			}
+			if tc.wantExactErr != "" {
+				assert.EqualError(t, err, tc.wantExactErr)
 			}
 			mock.AssertExpectationsForObjects(t, server)
 		})

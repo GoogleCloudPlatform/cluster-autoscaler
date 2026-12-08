@@ -16,7 +16,14 @@ package gke
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"google.golang.org/genproto/googleapis/rpc/code"
+	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
+
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 )
 
 func TestIsServiceAccountDeletedError(t *testing.T) {
@@ -285,6 +292,74 @@ func TestReservationName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := reservationName(tt.affinityValue); got != tt.want {
 				t.Errorf("reservationName(%q) = %q, want %q", tt.affinityValue, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRequiresNodePoolStateCheck(t *testing.T) {
+	testCases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "plain error", err: errors.New("plain"), want: false},
+		{name: "cloud provider error", err: caerrors.NewAutoscalerError(caerrors.CloudProviderError, "already exists"), want: false},
+		{name: "persistent error", err: caerrors.NewAutoscalerError(gkeclient.GkePersistentOperationError, "quota"), want: false},
+		{name: "too many requests", err: caerrors.NewAutoscalerError(gkeclient.GkeTooManyRequestsError, "429"), want: false},
+		{name: "operation error", err: caerrors.NewAutoscalerError(gkeclient.GkeOperationError, "not found"), want: true},
+		{name: "operation timeout", err: caerrors.NewAutoscalerError(gkeclient.GkeOperationTimeoutError, "timeout"), want: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, requiresNodePoolStateCheck(tc.err))
+		})
+	}
+}
+
+func TestNodePoolCreationError(t *testing.T) {
+	statusErr := &gkeclient.OperationStatusError{Code: code.Code_NOT_FOUND, Message: "network attachment not found"}
+	testCases := []struct {
+		name          string
+		opErr         error
+		wantErr       string
+		wantStatusErr *gkeclient.OperationStatusError
+	}{
+		{
+			name:    "no operation error",
+			opErr:   nil,
+			wantErr: "node pool has error status",
+		},
+		{
+			name:          "operation error",
+			opErr:         caerrors.ToAutoscalerError(gkeclient.GkeOperationError, statusErr),
+			wantErr:       "node pool has error status: create operation failed: NOT_FOUND: network attachment not found",
+			wantStatusErr: statusErr,
+		},
+		{
+			name:    "operation timeout",
+			opErr:   caerrors.NewAutoscalerError(gkeclient.GkeOperationTimeoutError, "timeout while waiting for operation"),
+			wantErr: "node pool has error status: timeout while waiting for operation",
+		},
+		{
+			name:    "plain error",
+			opErr:   fmt.Errorf("some error"),
+			wantErr: "node pool has error status: some error",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := nodePoolCreationError("node pool has error status", tc.opErr)
+			assert.EqualError(t, err, tc.wantErr)
+			// The error must not be an AutoscalerError, so callers classify it the same way as before.
+			var autoscalerErr caerrors.AutoscalerError
+			assert.False(t, errors.As(err, &autoscalerErr), "unexpected AutoscalerError in %v", err)
+			var gotStatusErr *gkeclient.OperationStatusError
+			if tc.wantStatusErr == nil {
+				assert.False(t, errors.As(err, &gotStatusErr))
+			} else if assert.True(t, errors.As(err, &gotStatusErr)) {
+				assert.Equal(t, tc.wantStatusErr, gotStatusErr)
 			}
 		})
 	}

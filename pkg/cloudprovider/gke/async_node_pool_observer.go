@@ -212,6 +212,11 @@ func (m *asyncNodePoolRegistrationObserver) syncWithCluster(cluster *gkeclient.C
 		if syncing == nil {
 			continue
 		}
+		// Check the status first: an ERROR node pool may have no main-zone MIG and would otherwise wait for the registration timeout.
+		if nodePool.Status == NodePoolErrorStatus {
+			m.sendSyncResultNoLock(nodePool.Name, nodePoolSyncResult{err: fmt.Errorf("node pool has error status")})
+			continue
+		}
 		creationResult, err := syncing.buildMigCreationResult(nodePool, m.domainURL)
 		if err != nil {
 			klog.Warningf("Node pool %s registered in the cluster but migs are not ready: %v. Skipping...", nodePool.Name, err)
@@ -259,6 +264,10 @@ func (m *syncingNodePool) buildMigCreationResult(nodePool gkeclient.NodePool, do
 		}
 	}
 	if result.MainCreatedMig == nil {
+		// The node pool is recognized only through its main-zone MIG. If the main zone failed in an otherwise usable
+		// multi-zonal (RUNNING_WITH_ERROR) node pool, no main-zone MIG is listed, so CA keeps waiting until the
+		// registration timeout and then deletes the node pool.
+		// TODO: fall back to a healthy zone's MIG when the main zone failed.
 		return nil, fmt.Errorf("no mig registered in zone %s", mainZone)
 	}
 	return &result, nil

@@ -831,6 +831,7 @@ func (m *gkeManagerImpl) refreshNodePools(nodePools []gkeclient.NodePool, allNod
 	existingMigs := map[gce.GceRef]struct{}{}
 	newOrModifiedMigs := map[*GkeMig]bool{}
 	nodePoolSpecs := make(map[string]*gkeclient.NodePoolSpec, len(nodePools))
+	nodePoolStatuses := make(map[string]string, len(nodePools))
 	// Invalidating the cache getting previously blocked migs
 	prevBlockedMigs := m.migLister.InvalidateIrretrievableMigsCacheIfExpired()
 	m.migLister.InvalidateOwnershipCache()
@@ -841,6 +842,7 @@ func (m *gkeManagerImpl) refreshNodePools(nodePools []gkeclient.NodePool, allNod
 	unownedMigs := map[gce.GceRef]bool{}
 
 	for _, nodePool := range nodePools {
+		nodePoolStatuses[nodePool.Name] = nodePool.Status
 		nodePoolMigs, err := nodePoolMIGs(m, m.domainUrl, nodePool)
 		unblockedMigs := make([]*GkeMig, 0, len(nodePoolMigs))
 
@@ -894,6 +896,7 @@ func (m *gkeManagerImpl) refreshNodePools(nodePools []gkeclient.NodePool, allNod
 	}
 	m.cache.InvalidateNodePoolSpecCache()
 	m.cache.RegisterNodePoolSpecs(nodePoolSpecs)
+	m.cache.SetNodePoolStatuses(nodePoolStatuses)
 	for mig := range newOrModifiedMigs {
 		m.validateMigTemplateNode(mig)
 	}
@@ -1359,26 +1362,48 @@ func (m *gkeManagerImpl) CreateNodePool(mig *GkeMig) (MigCreateNodePoolResult, e
 		return MigCreateNodePoolResult{}, err
 	}
 	err = m.CreateNodePoolNoRefresh(mig.NodePoolName(), nodePoolSpec)
-	if err != nil {
-		if caerrors.ToAutoscalerError(caerrors.InternalError, err).Type() == gkeclient.GkePersistentOperationError {
-			klog.V(2).Infof("Node pool creation has failed with err: %v, delete broken node pool: %s", err, mig.NodePoolName())
-			m.CleanUpBrokenNodePool(mig.NodePoolName())
-		} else {
-			klog.V(2).Infof("Node pool create request has failed, err: %v", err)
-		}
+	// opErr is set when the create operation failed, but the node pool may still exist and be usable
+	// (e.g. only some of its zones failed). The outcome is then decided below based on the node pool state.
+	var opErr error
+	switch {
+	case err == nil:
+	case requiresNodePoolStateCheck(err):
+		klog.Warningf("Node pool %s create operation did not complete cleanly, checking node pool state: %v", mig.NodePoolName(), err)
+		opErr = err
+	case caerrors.ToAutoscalerError(caerrors.InternalError, err).Type() == gkeclient.GkePersistentOperationError:
+		klog.V(2).Infof("Node pool creation has failed with err: %v, delete broken node pool: %s", err, mig.NodePoolName())
+		m.CleanUpBrokenNodePool(mig.NodePoolName())
+		return MigCreateNodePoolResult{}, err
+	default:
+		// The request was rejected, so no node pool was created, the existing one (ALREADY_EXISTS) may not be ours,
+		// or the error doesn't warrant clean-up (e.g. prioritized-subnet exhaustion).
+		klog.V(2).Infof("Node pool create request has failed, err: %v", err)
 		return MigCreateNodePoolResult{}, err
 	}
+
+	// The node pool counts as created only once a MIG is listed for the main zone. If only the main zone failed in a
+	// multi-zonal (RUNNING_WITH_ERROR) node pool, either no main-zone MIG is listed, so CA deletes the node pool after
+	// the timeout, or GKE still lists the never-created MIG, which CA then returns without checking it exists in GCE.
+	// TODO: fall back to a healthy zone's MIG when the main zone failed.
+
+	// lastRefreshErr is the error of the last cluster refresh, if it failed. Refresh errors are retried until the
+	// timeout, so that a broken node pool is still cleaned up and the create operation error isn't lost.
+	var lastRefreshErr error
 	for start := time.Now(); time.Since(start) < migCreationWaitTimeout; time.Sleep(migCreationCheckInterval) {
-		err := m.refreshGkeResources()
-		if err != nil {
-			return MigCreateNodePoolResult{}, err
+		if lastRefreshErr = m.refreshGkeResources(); lastRefreshErr != nil {
+			klog.Warningf("Failed to refresh GKE resources while waiting for node pool %s, retrying: %v", mig.NodePoolName(), lastRefreshErr)
+			continue
+		}
+		// Check the status first: an ERROR node pool may have no main-zone MIG and would otherwise be deleted only after the timeout.
+		if status, _ := m.cache.NodePoolStatus(mig.NodePoolName()); status == NodePoolErrorStatus {
+			klog.Warningf("Node pool creation has failed: node pool has error status, delete broken node pool: %s", mig.NodePoolName())
+			m.CleanUpBrokenNodePool(mig.NodePoolName())
+			return MigCreateNodePoolResult{}, nodePoolCreationError(fmt.Sprintf("node pool %s has error status", mig.NodePoolName()), opErr)
 		}
 		result := m.getNodePoolCreationResult(mig)
 		if result != nil && result.MainCreatedMig != nil {
-			if result.MainCreatedMig.Status() == NodePoolErrorStatus {
-				klog.Warningf("Node pool creation has failed: main MIG has error status, delete broken node pool: %s", mig.NodePoolName())
-				m.CleanUpBrokenNodePool(mig.NodePoolName())
-				return MigCreateNodePoolResult{}, fmt.Errorf("main MIG for node pool %s has error status", mig.NodePoolName())
+			if opErr != nil {
+				klog.Warningf("Node pool %s is usable (status: %s) despite create operation error: %v", mig.NodePoolName(), result.MainCreatedMig.Status(), opErr)
 			}
 			for _, createdMig := range result.AllCreatedMigs() {
 				m.SetInjectedMig(createdMig, mig)
@@ -1393,7 +1418,11 @@ func (m *gkeManagerImpl) CreateNodePool(mig *GkeMig) (MigCreateNodePoolResult, e
 	}
 	klog.V(2).Infof("Node pool creation has failed: main MIG wasn't found, delete broken node pool: %s", mig.NodePoolName())
 	m.CleanUpBrokenNodePool(mig.NodePoolName())
-	return MigCreateNodePoolResult{}, fmt.Errorf("could not find main MIG for node pool %s", mig.NodePoolName())
+	failure := fmt.Sprintf("could not find main MIG for node pool %s", mig.NodePoolName())
+	if lastRefreshErr != nil {
+		failure = fmt.Sprintf("%s (last refresh error: %v)", failure, lastRefreshErr)
+	}
+	return MigCreateNodePoolResult{}, nodePoolCreationError(failure, opErr)
 }
 
 // PlannedNodePoolLocations returns the locations that a node pool created from the given (not yet existing) MIG

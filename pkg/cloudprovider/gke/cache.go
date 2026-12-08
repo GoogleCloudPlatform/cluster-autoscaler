@@ -115,6 +115,8 @@ type GkeCache struct {
 	capacityCheckWaitTimes map[gce.GceRef]durationResult
 	nodePoolToMigs         map[string]map[gce.GceRef]*GkeMig
 	nodePoolSpecs          map[string]*gkeclient.NodePoolSpec
+	// nodePoolStatuses holds the GKE status (e.g. RUNNING, ERROR) of node pools returned by the last refresh.
+	nodePoolStatuses map[string]string
 	// machineTypeErrorCache caches errors from FetchMachineType to avoid spamming GCE API calls
 	// when a machine type is not found, malformed, or unavailable in the zone.
 	// Only some errors are cached based on machineTypeErrorCachePolicy.
@@ -594,6 +596,21 @@ func (g *GkeCache) GetNodePoolSpec(nodePoolName string) (*gkeclient.NodePoolSpec
 	defer g.mutex.Unlock()
 	spec, found := g.nodePoolSpecs[nodePoolName]
 	return spec, found
+}
+
+// SetNodePoolStatuses replaces the cached node pool statuses, keyed by node pool name.
+func (g *GkeCache) SetNodePoolStatuses(statuses map[string]string) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	g.nodePoolStatuses = statuses
+}
+
+// NodePoolStatus returns the cached GKE status of the given node pool.
+func (g *GkeCache) NodePoolStatus(nodePoolName string) (string, bool) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	status, found := g.nodePoolStatuses[nodePoolName]
+	return status, found
 }
 
 // AddMachineTypeError attempts to cache a machine type error.
