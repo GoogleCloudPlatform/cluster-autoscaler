@@ -2555,7 +2555,9 @@ func TestRegisterResizeSuccess(t *testing.T) {
 			testClock := clock.NewFakeClock(testStartTime)
 			nsm := NewNodeStateManager(newMockResizingProvider(func(string) bool { return true }), nil, nil, sizeCalc, testClock)
 			node := test.BuildTestNode("node1", 32000, 128*size.GiB)
-			nsm.setNode("node1", ResizableNode{Node: node, MachineFamily: family})
+			nsm.setNode("node1", ResizableNode{Node: node, MachineFamily: family, LastOperationTime: testStartTime})
+			completionTime := testStartTime.Add(30 * time.Second)
+			testClock.SetTime(completionTime)
 
 			ot := operationTracker{
 				metrics:          mockMetrics,
@@ -2574,6 +2576,9 @@ func TestRegisterResizeSuccess(t *testing.T) {
 			}
 
 			ot.registerResizeSuccess(downsizeOp)
+			got, ok := nsm.getNode("node1")
+			assert.True(t, ok)
+			assert.Equal(t, completionTime, got.LastOperationTime)
 			mockMetrics.AssertExpectations(t)
 		})
 	}

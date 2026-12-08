@@ -922,6 +922,7 @@ func (o *operationTracker) getMachineFamily(nodeName string) string {
 }
 
 func (o *operationTracker) registerResizeSuccess(operation ResizeOperation) {
+	o.nodeStateManager.recordCompletion(operation.NodeName)
 	machineFamily := o.getMachineFamily(operation.NodeName)
 	klog.V(4).Infof("[%s resize] Resized (%s) node %q to %+v", machineFamily, string(operation.direction()), operation.NodeName, operation.DesiredSize)
 	o.metrics.RegisterVmResizeOperation(machineFamily, string(operation.direction()), "", metrics.OperationSucceeded)
