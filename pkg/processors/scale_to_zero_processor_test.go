@@ -135,6 +135,7 @@ func TestNonSystemPodsPresent(t *testing.T) {
 		nodeInfos              []*framework.NodeInfo
 		unschedulablePods      []*apiv1.Pod
 		customSystemNamespaces []string
+		ignoreNodeFn           filter.IgnoreNodeFilter
 		wantUserPods           bool
 	}{
 		"empty cluster has no user pods": {},
@@ -209,12 +210,31 @@ func TestNonSystemPodsPresent(t *testing.T) {
 				namespaceDefault,
 			},
 		},
+		"user pod on ignored node doesn't count": {
+			nodeInfos: []*framework.NodeInfo{
+				workloadNoDsNode,
+				systemOnlyNode,
+			},
+			ignoreNodeFn: func(ni *framework.NodeInfo) bool {
+				return ni.Node().Name == workloadNoDsNode.Node().Name
+			},
+		},
+		"user pod on non-ignored node still counts": {
+			nodeInfos: []*framework.NodeInfo{
+				systemOnlyNode,
+				workloadNoDsNode,
+			},
+			ignoreNodeFn: func(ni *framework.NodeInfo) bool {
+				return ni.Node().Name == systemOnlyNode.Node().Name
+			},
+			wantUserPods: true,
+		},
 	}
 	for tn, tc := range testCases {
 		t.Run(tn, func(t *testing.T) {
 			ignoredNamespaces := []string{metav1.NamespaceSystem}
 			ignoredNamespaces = append(ignoredNamespaces, tc.customSystemNamespaces...)
-			p := NewScaleToZeroPodListProcessor(nil, time.Second, systempods.NewClassifier(ignoredNamespaces))
+			p := newScaleToZeroPodListProcessorWithNodeFilter(nil, time.Second, systempods.NewClassifier(ignoredNamespaces), tc.ignoreNodeFn)
 			assert.Equal(t, tc.wantUserPods, p.blockingPodsPresent(tc.nodeInfos, tc.unschedulablePods, nil))
 			// Pending pods handled by other CA instances block scale-to-0 the
 			// same way.

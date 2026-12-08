@@ -117,7 +117,7 @@ func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCt
 
 	// At >0 non quick-remove nodes, lookahead and grace period holds the nodes.
 	if !p.allNodesQuickRemoveCandidates(nodeInfos) {
-		if p.lookaheadPodsPresent(nodeInfos, unschedulablePods) {
+		if p.hasMatchingPod(nodeInfos, lookaheadbuffer.IsLookaheadPod, unschedulablePods) {
 			klog.Info("Lookahead pods present, not filtering out system pods")
 			return unschedulablePods, nil
 		}
@@ -142,31 +142,18 @@ func (p *ScaleToZeroPodListProcessor) Process(ctx context.Context, autoscalingCt
 	return []*apiv1.Pod{}, nil
 }
 
-// lookaheadPodsPresent reports whether any lookahead pod is pending or placed
-// in the cluster snapshot.
-func (p *ScaleToZeroPodListProcessor) lookaheadPodsPresent(nodeInfos []*framework.NodeInfo, unschedulablePods []*apiv1.Pod) bool {
-	if slices.ContainsFunc(unschedulablePods, lookaheadbuffer.IsLookaheadPod) {
-		return true
-	}
-	for _, ni := range nodeInfos {
-		if p.ignoreNode(ni) {
-			continue
-		}
-		for _, podInfo := range ni.Pods() {
-			if lookaheadbuffer.IsLookaheadPod(podInfo.Pod) {
-				return true
-			}
-		}
-	}
-	return false
+func (p *ScaleToZeroPodListProcessor) blockingPodsPresent(nodeInfos []*framework.NodeInfo, unschedulable, otherPending []*apiv1.Pod) bool {
+	return p.hasMatchingPod(nodeInfos, func(pod *apiv1.Pod) bool {
+		return systempods.IsUserWorkload(pod, p.systemPodsClassifier)
+	}, unschedulable, otherPending)
 }
 
-func (p *ScaleToZeroPodListProcessor) blockingPodsPresent(nodeInfos []*framework.NodeInfo, unschedulable, otherPending []*apiv1.Pod) bool {
-	for _, pods := range [][]*apiv1.Pod{unschedulable, otherPending} {
-		for _, pod := range pods {
-			if systempods.IsUserWorkload(pod, p.systemPodsClassifier) {
-				return true
-			}
+// hasMatchingPod reports whether any pod in podLists or on a non-ignored node
+// in nodeInfos satisfies match.
+func (p *ScaleToZeroPodListProcessor) hasMatchingPod(nodeInfos []*framework.NodeInfo, match func(*apiv1.Pod) bool, podLists ...[]*apiv1.Pod) bool {
+	for _, pods := range podLists {
+		if slices.ContainsFunc(pods, match) {
+			return true
 		}
 	}
 	for _, ni := range nodeInfos {
@@ -174,7 +161,7 @@ func (p *ScaleToZeroPodListProcessor) blockingPodsPresent(nodeInfos []*framework
 			continue
 		}
 		for _, podInfo := range ni.Pods() {
-			if systempods.IsUserWorkload(podInfo.Pod, p.systemPodsClassifier) {
+			if match(podInfo.Pod) {
 				return true
 			}
 		}
