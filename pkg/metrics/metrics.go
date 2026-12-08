@@ -1116,6 +1116,15 @@ var (
 		[]string{"machine_family", "stage"},
 	)
 
+	lookaheadDecayStageTransitions = k8smetrics.NewCounterVec(
+		&k8smetrics.CounterOpts{
+			Namespace: caNamespace,
+			Name:      "lookahead_decay_stage_transitions",
+			Help:      "Number of lookahead decay stage transitions per machine family, stage transition, and trigger.",
+		},
+		[]string{"machine_family", "from_stage", "to_stage", "trigger"},
+	)
+
 	// TODO(b/494558643): Move it to OSS.
 	capacityBuffersPodsMetric = k8smetrics.NewGaugeVec(
 		&k8smetrics.GaugeOpts{
@@ -1490,6 +1499,7 @@ var allMetrics = []k8smetrics.Registerable{
 	lookaheadChurnBreakerLaunchStatus,
 	lookaheadBackedOffWorkloadSeparations,
 	lookaheadWorkloadSeparationsPerDecayStage,
+	lookaheadDecayStageTransitions,
 	capacityBuffersPodsMetric,
 	capacityBuffersNumberMetric,
 	csnEnabled,
@@ -2219,6 +2229,12 @@ func (*prometheusMetrics) UpdateLookaheadBackedOffWorkloadSeparations(machineFam
 // machineFamily currently in the given lookahead decay stage.
 func (*prometheusMetrics) UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int) {
 	lookaheadWorkloadSeparationsPerDecayStage.WithLabelValues(machineFamily, strconv.Itoa(stage)).Set(float64(count))
+}
+
+// RegisterLookaheadDecayStageTransition increments the counter for a lookahead decay stage
+// transition for machineFamily from fromStage to toStage caused by trigger.
+func (*prometheusMetrics) RegisterLookaheadDecayStageTransition(machineFamily string, fromStage, toStage int, trigger string) {
+	lookaheadDecayStageTransitions.WithLabelValues(machineFamily, strconv.Itoa(fromStage), strconv.Itoa(toStage), trigger).Inc()
 }
 
 func (pm *prometheusMetrics) UpdateResizableVmTotalNodesLookaheadSpace(machineFamily string, val size.Allocatable) {

@@ -155,6 +155,7 @@ type clusterInfoProvider interface {
 
 type decayMetrics interface {
 	UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int)
+	RegisterLookaheadDecayStageTransition(machineFamily string, fromStage, toStage int, trigger string)
 }
 
 type decayStageKey struct {
@@ -188,6 +189,9 @@ func (c *DecayController) updateStage(key workloadKey, state *workloadDecayState
 	state.stage = targetStage
 	if targetStage > prevStage {
 		trigger = TriggerInactivityTimeout
+	}
+	if c.metrics != nil && trigger != TriggerNone {
+		c.metrics.RegisterLookaheadDecayStageTransition(key.machineFamily, prevStage, targetStage, string(trigger))
 	}
 	klog.V(4).Infof("%s Transitioned workload ID %q in machine family %q from stage %d to stage %d (multiplier=%.2f, trigger=%s)",
 		decayLogPrefix, key.workloadID, key.machineFamily, prevStage, targetStage, multiplier, trigger)

@@ -147,6 +147,7 @@ func TestDecayControllerMultiplier(t *testing.T) {
 		clusterCreateTime time.Time
 		steps             []evalStep
 		wantStages        map[workloadKey]int
+		wantTransitions   map[transitionMetricKey]int
 	}{
 		{
 			desc: "disabled strategy returns 1.0 without tracking state",
@@ -198,6 +199,9 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				{at: t0.Add(25 * time.Hour), family: ekFamily, laStrategy: strategy.LookaheadPodStrategy{Status: strategy.Enabled}, wantMultiplier: 1.0},
 			},
 			wantStages: map[workloadKey]int{},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 		{
 			desc: "steady idle workload decays through all stages",
@@ -209,6 +213,11 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				{at: t0.Add(144 * time.Hour), family: ekFamily, laStrategy: threeStageStrategy, wantMultiplier: 0.0},
 			},
 			wantStages: map[workloadKey]int{ekDefaultKey: 3},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 1,
+				{machineFamily: ekFamily, fromStage: 1, toStage: 2, trigger: string(TriggerInactivityTimeout)}: 1,
+				{machineFamily: ekFamily, fromStage: 2, toStage: 3, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 		{
 			desc: "repeated activity while in stage 0 refreshes idle timer",
@@ -241,6 +250,9 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				},
 			},
 			wantStages: map[workloadKey]int{ekDefaultKey: 1},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 		{
 			desc: "activity resets stage 3 back to stage 0",
@@ -256,6 +268,10 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				},
 			},
 			wantStages: map[workloadKey]int{ekDefaultKey: 0},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 3, trigger: string(TriggerInactivityTimeout)}: 1,
+				{machineFamily: ekFamily, fromStage: 3, toStage: 0, trigger: string(TriggerCPUSpike)}:          1,
+			},
 		},
 		{
 			desc: "Signal 2 cpu_spike instantly resets stage 2 back to stage 0",
@@ -271,6 +287,10 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				},
 			},
 			wantStages: map[workloadKey]int{ekDefaultKey: 0},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 2, trigger: string(TriggerInactivityTimeout)}: 1,
+				{machineFamily: ekFamily, fromStage: 2, toStage: 0, trigger: string(TriggerCPUSpike)}:          1,
+			},
 		},
 		{
 			desc:              "Signal 3 new cluster bypasses decay without resetting lastActivityTime",
@@ -297,6 +317,9 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				},
 			},
 			wantStages: map[workloadKey]int{ekDefaultKey: 1},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 		{
 			desc: "unknown cluster create time is treated as mature",
@@ -305,6 +328,9 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				{at: t0.Add(24 * time.Hour), family: ekFamily, laStrategy: newClusterStrategy, wantMultiplier: 0.67},
 			},
 			wantStages: map[workloadKey]int{ekDefaultKey: 1},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 		{
 			desc: "workloads and machine families decay independently",
@@ -357,6 +383,10 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				ekSepKey:      0,
 				e4aDefaultKey: 2,
 			},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}:  1,
+				{machineFamily: e4aFamily, fromStage: 0, toStage: 2, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 		{
 			desc: "activity timestamp slightly ahead of clock clamps idle duration to 0",
@@ -389,6 +419,9 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				},
 			},
 			wantStages: map[workloadKey]int{ekDefaultKey: 1},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
@@ -396,7 +429,8 @@ func TestDecayControllerMultiplier(t *testing.T) {
 			tracker := &Tracker{
 				latestEvents: map[workloadKey]WorkloadState{},
 			}
-			ctrl := NewDecayController(tracker, fakeClusterInfo{createTime: tc.clusterCreateTime}, nil, fakeClock)
+			metricsMock := &fakeDecayMetrics{}
+			ctrl := NewDecayController(tracker, fakeClusterInfo{createTime: tc.clusterCreateTime}, metricsMock, fakeClock)
 
 			for i, step := range tc.steps {
 				fakeClock.SetTime(step.at)
@@ -416,6 +450,9 @@ func TestDecayControllerMultiplier(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.wantStages, gotStages, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("ctrl.Multiplier(%q) states diff (-want +got):\n%s", tc.desc, diff)
+			}
+			if diff := cmp.Diff(tc.wantTransitions, metricsMock.transitions, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("ctrl.Multiplier(%q) transition metrics diff (-want +got):\n%s", tc.desc, diff)
 			}
 		})
 	}
@@ -541,8 +578,9 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		desc  string
-		loops []loopStep
+		desc            string
+		loops           []loopStep
+		wantTransitions map[transitionMetricKey]int
 	}{
 		{
 			desc: "disabled activityAwareConfig emits no stage metrics",
@@ -596,6 +634,9 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 					},
 				},
 			},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 2,
+			},
 		},
 		{
 			desc: "fast ramp-up updates both old and new stage counts",
@@ -633,6 +674,10 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 						{machineFamily: ekFamily, stage: 3}: 1,
 					},
 				},
+			},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 3, trigger: string(TriggerInactivityTimeout)}: 2,
+				{machineFamily: ekFamily, fromStage: 3, toStage: 0, trigger: string(TriggerCPUSpike)}:          1,
 			},
 		},
 		{
@@ -717,6 +762,9 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 					},
 				},
 			},
+			wantTransitions: map[transitionMetricKey]int{
+				{machineFamily: ekFamily, fromStage: 0, toStage: 1, trigger: string(TriggerInactivityTimeout)}: 1,
+			},
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
@@ -749,6 +797,9 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 					t.Errorf("loop %d: DecayController.Reconcile() for %q stage metrics diff (-want +got):\n%s", i, tc.desc, diff)
 				}
 			}
+			if diff := cmp.Diff(tc.wantTransitions, metricsMock.transitions, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("DecayController.Reconcile() for %q transition metrics diff (-want +got):\n%s", tc.desc, diff)
+			}
 		})
 	}
 }
@@ -761,8 +812,16 @@ func (f fakeClusterInfo) GetClusterCreateTime() time.Time {
 	return f.createTime
 }
 
+type transitionMetricKey struct {
+	machineFamily string
+	fromStage     int
+	toStage       int
+	trigger       string
+}
+
 type fakeDecayMetrics struct {
-	stages map[decayStageKey]int
+	stages      map[decayStageKey]int
+	transitions map[transitionMetricKey]int
 }
 
 func (f *fakeDecayMetrics) UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int) {
@@ -770,4 +829,16 @@ func (f *fakeDecayMetrics) UpdateLookaheadWorkloadSeparationsPerDecayStage(machi
 		f.stages = make(map[decayStageKey]int)
 	}
 	f.stages[decayStageKey{machineFamily: machineFamily, stage: stage}] = count
+}
+
+func (f *fakeDecayMetrics) RegisterLookaheadDecayStageTransition(machineFamily string, fromStage, toStage int, trigger string) {
+	if f.transitions == nil {
+		f.transitions = make(map[transitionMetricKey]int)
+	}
+	f.transitions[transitionMetricKey{
+		machineFamily: machineFamily,
+		fromStage:     fromStage,
+		toStage:       toStage,
+		trigger:       trigger,
+	}]++
 }

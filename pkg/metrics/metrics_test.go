@@ -681,3 +681,22 @@ func TestUpdateLookaheadWorkloadSeparationsPerDecayStage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, float64(1), e4aStage3)
 }
+
+func TestRegisterLookaheadDecayStageTransition(t *testing.T) {
+	registerOnce.Do(RegisterAll)
+	ResetAllForTest()
+
+	assert.Equal(t, "cluster_autoscaler_lookahead_decay_stage_transitions", lookaheadDecayStageTransitions.FQName())
+
+	Metrics.RegisterLookaheadDecayStageTransition("ek", 0, 1, "inactivity_timeout")
+	Metrics.RegisterLookaheadDecayStageTransition("ek", 0, 1, "inactivity_timeout")
+	Metrics.RegisterLookaheadDecayStageTransition("ek", 3, 0, "pod_scheduled")
+
+	decayCount, err := testutil.GetCounterMetricValue(lookaheadDecayStageTransitions.WithLabelValues("ek", "0", "1", "inactivity_timeout"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(2), decayCount)
+
+	rampUpCount, err := testutil.GetCounterMetricValue(lookaheadDecayStageTransitions.WithLabelValues("ek", "3", "0", "pod_scheduled"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(1), rampUpCount)
+}
