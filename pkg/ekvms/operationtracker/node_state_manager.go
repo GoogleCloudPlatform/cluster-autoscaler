@@ -101,6 +101,7 @@ type nodeStateManager interface {
 	setNode(string, ResizableNode)
 	updateNode(node *v1.Node) bool
 	setNodeSize(node *v1.Node, newSize size.Allocatable)
+	recordCompletion(nodeName string)
 	getUnhealthyNodesWithStatus(status UnhealthyResizableNodeStatus) []string
 	deleteNode(string)
 	nodesCount(machineFamily string) int
@@ -313,6 +314,18 @@ func (m *nodeStateManagerImpl) setNodeSize(node *v1.Node, newSize size.Allocatab
 	n.LastOperationTime = m.clock.Now()
 	m.nodes[node.Name] = n
 	klog.V(4).Infof("%s update completed for node %q. New desired size: %+v", nsmLogPrefix, node.Name, newSize)
+}
+
+// recordCompletion sets the node's LastOperationTime to now.
+func (m *nodeStateManagerImpl) recordCompletion(nodeName string) {
+	m.mux.Lock()
+	defer m.mux.Unlock()
+	node, exists := m.nodes[nodeName]
+	if !exists {
+		return
+	}
+	node.LastOperationTime = m.clock.Now()
+	m.nodes[nodeName] = node
 }
 
 // deleteNode deletes the ResizableNode for the given node name.

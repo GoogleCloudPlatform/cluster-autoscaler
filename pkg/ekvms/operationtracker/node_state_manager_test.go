@@ -232,6 +232,30 @@ func TestSetNodeSize(t *testing.T) {
 	}
 }
 
+func TestRecordCompletion(t *testing.T) {
+	testClock := clock.NewFakeClock(testStartTime)
+	node := ekvms_test.NewNodeBuilder("node-1", 32, 128).Build()
+	nsm := NewNodeStateManager(newMockResizingProvider(func(string) bool { return true }), nil, &mockBackoff{}, &identitySizeCalculator{}, testClock)
+	nsm.setNode(node.Name, ResizableNode{
+		Node:              node,
+		MachineFamily:     "ek",
+		LastOperationTime: testStartTime,
+	})
+
+	completionTime := testStartTime.Add(45 * time.Second)
+	testClock.SetTime(completionTime)
+	nsm.recordCompletion(node.Name)
+
+	got, ok := nsm.getNode(node.Name)
+	assert.True(t, ok)
+	assert.Equal(t, completionTime, got.LastOperationTime)
+
+	// Recording completion for an unknown node is a no-op.
+	nsm.recordCompletion("unknown-node")
+	_, ok = nsm.getNode("unknown-node")
+	assert.False(t, ok)
+}
+
 func TestFilteredNodesSnapshot(t *testing.T) {
 	for _, family := range []string{"ek", "e4a", "e4"} {
 		t.Run(family, func(t *testing.T) {
