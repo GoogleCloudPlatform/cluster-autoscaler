@@ -676,7 +676,7 @@ func (b *Builder) setUpProcessors(
 			PodProvider:             laPodProvider,
 			StrategyProvider:        lookaheadBufferStrategyProvider,
 			Limiter:                 lookaheadbuffer_processor.NewWorkloadSeparationLimiter(experimentsManager, laWorkloadSeparationsConfigFlags, laWorkloadSeparationsExperimentFlags, caVersion),
-			MachineConfigProvider:   provider.MachineConfigProvider(),
+			CloudProvider:           provider,
 			SystemPodsClassifier:    systemPodsClassifier,
 			CCCLister:               ccLister,
 			Calculator:              resizeCalculator,

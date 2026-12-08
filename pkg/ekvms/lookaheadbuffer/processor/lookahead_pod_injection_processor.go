@@ -76,6 +76,10 @@ type strategyProvider interface {
 	Strategy(machineFamily string) (lookaheadbuffer_strategy.LookaheadPodStrategy, error)
 }
 
+type cloudProvider interface {
+	MachineConfigProvider() *machinetypes.MachineConfigProvider
+}
+
 // lookaheadChurnTracker reports whether the lookahead of a workload separation of a machine family is backed off because
 // of lookahead churn.
 type lookaheadChurnTracker interface {
@@ -92,7 +96,7 @@ type EmptyClusterEligibility interface {
 type LookaheadPodInjectionProcessor struct {
 	laPodProvider        lookaheadbuffer.PodProvider
 	strategyProvider     strategyProvider
-	mcp                  *machinetypes.MachineConfigProvider
+	cloudProvider        cloudProvider
 	limiter              limiter
 	systemPodsClassifier systempods.Classifier
 	cccLister            lister.Lister
@@ -111,14 +115,14 @@ type LookaheadPodInjectionProcessor struct {
 
 // PodInjectionConfig holds dependencies for LookaheadPodInjectionProcessor.
 type PodInjectionConfig struct {
-	PodProvider           lookaheadbuffer.PodProvider
-	StrategyProvider      strategyProvider
-	Limiter               limiter
-	MachineConfigProvider *machinetypes.MachineConfigProvider
-	SystemPodsClassifier  systempods.Classifier
-	CCCLister             lister.Lister
-	Calculator            calculator.Calculator
-	Metrics               metrics
+	PodProvider          lookaheadbuffer.PodProvider
+	StrategyProvider     strategyProvider
+	Limiter              limiter
+	CloudProvider        cloudProvider
+	SystemPodsClassifier systempods.Classifier
+	CCCLister            lister.Lister
+	Calculator           calculator.Calculator
+	Metrics              metrics
 	// ChurnTracker reports whether lookahead for a workload separation is backed off because of
 	// lookahead churn. Optional; if nil, churn backoff is skipped.
 	ChurnTracker lookaheadChurnTracker
@@ -130,7 +134,7 @@ type PodInjectionConfig struct {
 // NewLookaheadPodInjectionProcessor returns an instance of LookaheadPodInjectionProcessor.
 func NewLookaheadPodInjectionProcessor(cfg PodInjectionConfig) *LookaheadPodInjectionProcessor {
 	sampleNodesPerMachineFamily := map[string]*apiv1.Node{}
-	for _, family := range cfg.MachineConfigProvider.ResizableFamilyNames() {
+	for _, family := range cfg.CloudProvider.MachineConfigProvider().ResizableFamilyNames() {
 		sampleNode, err := getSampleDefaultBiggestNode(cfg.Calculator, family)
 		if err != nil {
 			klog.Errorf("Failed to get sample node in LookaheadPodInjectionProcessor pod list processor: %v", err)
@@ -142,7 +146,7 @@ func NewLookaheadPodInjectionProcessor(cfg PodInjectionConfig) *LookaheadPodInje
 	return &LookaheadPodInjectionProcessor{
 		laPodProvider:               cfg.PodProvider,
 		strategyProvider:            cfg.StrategyProvider,
-		mcp:                         cfg.MachineConfigProvider,
+		cloudProvider:               cfg.CloudProvider,
 		limiter:                     cfg.Limiter,
 		systemPodsClassifier:        cfg.SystemPodsClassifier,
 		cccLister:                   cfg.CCCLister,
@@ -156,7 +160,7 @@ func NewLookaheadPodInjectionProcessor(cfg PodInjectionConfig) *LookaheadPodInje
 // Process updates unschedulablePods by injecting lookahead pods.
 func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, unschedulablePods []*apiv1.Pod) ([]*apiv1.Pod, error) {
 	machineFamiliesWithLAEnabled := map[string]bool{}
-	for _, family := range p.mcp.ResizableFamilyNames() {
+	for _, family := range p.cloudProvider.MachineConfigProvider().ResizableFamilyNames() {
 		status := p.launchStatus(family)
 		if status != lookaheadbuffer_strategy.Enabled {
 			klog.V(4).Infof("Skipping lookahead buffer for %s machine family. Status: %q", family, status)
@@ -234,6 +238,7 @@ func (p *LookaheadPodInjectionProcessor) launchStatus(machineFamily string) look
 }
 
 func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig, machineFamiliesWithLAEnabled map[string]bool) map[string]map[string]apiv1.ResourceList {
+	mcp := p.cloudProvider.MachineConfigProvider()
 	requests := map[string]map[string]apiv1.ResourceList{}
 	for _, ni := range nodeInfos {
 		machineFamily, err := utils.GetMachineFamilyName(ni.Node())
@@ -241,7 +246,7 @@ func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadI
 			continue
 		}
 
-		if !isEligibleForLookahead(ni.Node(), taintConfig, p.mcp, p.cccLister) {
+		if !isEligibleForLookahead(ni.Node(), taintConfig, mcp, p.cccLister) {
 			continue
 		}
 		podRequests := sumUserPodRequests(ni, p.systemPodsClassifier)
