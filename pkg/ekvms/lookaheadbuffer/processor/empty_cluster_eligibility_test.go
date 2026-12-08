@@ -249,6 +249,13 @@ func TestEmptyClusterEligibilityCheckerEligibleWorkloadID(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name: "nap_default_fallback_excludes_ek",
+			provider: ekProvider().
+				WithAutopilotNapDefaultFallbackEnabled(true).
+				WithGeneralPurposeMachineFamilies([]string{machinetypes.E2.Name()}),
+			wantOK: false,
+		},
+		{
 			name:           "standard_default_autopilot_cc_no_nodes",
 			provider:       standardEKProvider(),
 			cccLister:      defaultAutopilotLister,

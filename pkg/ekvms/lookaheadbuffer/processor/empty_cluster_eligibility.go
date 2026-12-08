@@ -15,8 +15,6 @@
 package processor
 
 import (
-	"slices"
-
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/machineselection"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
@@ -167,19 +165,18 @@ func (c *EmptyClusterEligibilityChecker) selectsEKFirst(labelReq podrequirements
 		klog.Warningf("Skipping lookahead pods for an empty cluster, failed to select machine families for its first workload: %v", err)
 		return false
 	}
+	families := spec.Families
+	var prioritizedFamilies []machinetypes.MachineFamily
 	if rule != nil {
-		families := machineselection.NewRuleFilter(rule).FilterFamilies(spec)
-		for _, family := range computeclass.PrioritizedFamiliesForRule(rule, c.machineSelector.CloudProvider) {
-			if slices.ContainsFunc(families, func(f machinetypes.MachineFamily) bool {
-				return f.Name() == family.Name()
-			}) {
-				return family.Name() == machinetypes.EK.Name()
-			}
-		}
-		return false
+		families = machineselection.NewRuleFilter(rule).FilterFamilies(spec)
+		prioritizedFamilies = computeclass.PrioritizedFamiliesForRule(rule, c.machineSelector.CloudProvider)
+	} else {
+		prioritizedFamilies = computeclass.DefaultPrioritizedFamilies(c.machineSelector.CloudProvider)
 	}
-	// Without a default ComputeClass, the organizer prioritizes EK first even when NAP default fallback lists E4 first.
-	return slices.ContainsFunc(spec.Families, func(f machinetypes.MachineFamily) bool {
-		return f.Name() == machinetypes.EK.Name()
-	})
+	for _, family := range prioritizedFamilies {
+		if family.In(families...) {
+			return family.Equal(machinetypes.EK)
+		}
+	}
+	return false
 }
