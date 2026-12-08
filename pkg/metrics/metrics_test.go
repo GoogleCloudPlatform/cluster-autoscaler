@@ -658,3 +658,26 @@ func TestObserveFleetEfficiencyScoreGaps(t *testing.T) {
 	assert.Equal(t, uint64(1), selectedCount)
 	assert.InDelta(t, 0.03, selectedSum, 1e-9)
 }
+
+func TestUpdateLookaheadWorkloadSeparationsPerDecayStage(t *testing.T) {
+	registerOnce.Do(RegisterAll)
+	ResetAllForTest()
+
+	assert.Equal(t, "cluster_autoscaler_lookahead_workload_separations_count_per_decay_stage", lookaheadWorkloadSeparationsPerDecayStage.FQName())
+
+	Metrics.UpdateLookaheadWorkloadSeparationsPerDecayStage("ek", 0, 2)
+	Metrics.UpdateLookaheadWorkloadSeparationsPerDecayStage("ek", 1, 1)
+	Metrics.UpdateLookaheadWorkloadSeparationsPerDecayStage("e4a", 3, 1)
+
+	ekStage0, err := testutil.GetGaugeMetricValue(lookaheadWorkloadSeparationsPerDecayStage.WithLabelValues("ek", "0"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(2), ekStage0)
+
+	ekStage1, err := testutil.GetGaugeMetricValue(lookaheadWorkloadSeparationsPerDecayStage.WithLabelValues("ek", "1"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(1), ekStage1)
+
+	e4aStage3, err := testutil.GetGaugeMetricValue(lookaheadWorkloadSeparationsPerDecayStage.WithLabelValues("e4a", "3"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(1), e4aStage3)
+}
