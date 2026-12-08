@@ -607,10 +607,7 @@ func (b *Builder) setUpProcessors(
 	var ekvmsProcessor *ekvms_processor.ScaleUpNodeProcessor
 	var resizableVmManager ekvms_operationtracker.Manager
 	var resizableMachineTypesProvider internalcfg.Provider[sets.Set[string]]
-	// laChurnTracker records per-node lookahead history (updated by the EK scale-up processor)
-	// and lookahead churn events (recorded by the churn scale-down status processor).
-	// Without the EK fixer no nodeHistory is tracked, so no workload separation is ever backed off.
-	laChurnTracker := ekvms_churntracker.NewChurnTracker(churnTrackerConfigProvider, provider.MachineConfigProvider(), internalmetrics.Metrics, clock.RealClock{})
+	var lookaheadPodsInjectionProcessor *lookaheadbuffer_processor.LookaheadPodInjectionProcessor
 
 	if options.EkvmsFixerEnabled {
 		resizableVmBackoffManager := ekvms_backoff.NewManager(provider, resizableVmCustomThresholdsProvider)
@@ -623,6 +620,9 @@ func (b *Builder) setUpProcessors(
 		// So we had to use a callback function to register the NodesCountProvider to ResizableVmAutoprovisioningProvider.
 		resizableVmAutoprovisioningProvider.RegisterNodesCountProvider(resizableVmManager)
 
+		// laChurnTracker records per-node lookahead history (updated by the EK scale-up processor)
+		// and lookahead churn events (recorded by the churn scale-down status processor).
+		laChurnTracker := ekvms_churntracker.NewChurnTracker(churnTrackerConfigProvider, provider.MachineConfigProvider(), internalmetrics.Metrics, clock.RealClock{})
 		scaleDownProcessorChain.AddProcessor(ekvms_churntracker.NewChurnScaleDownStatusProcessor(laChurnTracker))
 
 		// Scale Up and Scale Down processors will be added by default but will be executed only if resize is enabled
@@ -654,6 +654,36 @@ func (b *Builder) setUpProcessors(
 			machinetypes.E4.Name():  experiments.E4MachineTypesFlag,
 		}
 		resizableMachineTypesProvider = ekvms_providers.NewAllResizableMachineTypesProvider(provider.MachineConfigProvider(), experimentsManager, machineTypeFlags, experimentFlags)
+
+		laPodProvider := lookaheadbuffer.NewPodProvider(lookaheadBufferStrategyProvider, provider, clock.RealClock{})
+		laWorkloadSeparationsConfigFlags := map[string]int{
+			machinetypes.EK.Name():  options.EkLookaheadMaxWorkloadSeparations,
+			machinetypes.E4A.Name(): options.E4aLookaheadMaxWorkloadSeparations,
+			machinetypes.E4.Name():  options.E4LookaheadMaxWorkloadSeparations,
+		}
+		laWorkloadSeparationsExperimentFlags := map[string]string{
+			machinetypes.EK.Name():  experiments.EkLookaheadMaxWorkloadSeparationsFlag,
+			machinetypes.E4A.Name(): experiments.E4aLookaheadMaxWorkloadSeparationsFlag,
+			machinetypes.E4.Name():  experiments.E4LookaheadMaxWorkloadSeparationsFlag,
+		}
+		emptyClusterEligibility := lookaheadbuffer_processor.NewEmptyClusterEligibilityChecker(
+			machineselection.Selector{CloudProvider: provider, ExperimentsManager: experimentsManager},
+			systemPodsClassifier,
+			ccLister,
+			options.MultitenancyEnabled,
+		)
+		lookaheadPodsInjectionProcessor = lookaheadbuffer_processor.NewLookaheadPodInjectionProcessor(lookaheadbuffer_processor.PodInjectionConfig{
+			PodProvider:             laPodProvider,
+			StrategyProvider:        lookaheadBufferStrategyProvider,
+			Limiter:                 lookaheadbuffer_processor.NewWorkloadSeparationLimiter(experimentsManager, laWorkloadSeparationsConfigFlags, laWorkloadSeparationsExperimentFlags, caVersion),
+			MachineConfigProvider:   provider.MachineConfigProvider(),
+			SystemPodsClassifier:    systemPodsClassifier,
+			CCCLister:               ccLister,
+			Calculator:              resizeCalculator,
+			Metrics:                 internalmetrics.Metrics,
+			ChurnTracker:            laChurnTracker,
+			EmptyClusterEligibility: emptyClusterEligibility,
+		})
 
 		go resizableVmBackoffManager.Run(context)
 		go resizableVmManager.Run(context)
@@ -788,38 +818,6 @@ func (b *Builder) setUpProcessors(
 		podInjectionProcessor = podinjection.NewPodInjectionPodListProcessor(podInjectionBackoffRegistry)
 		enforceFakePodsLimitProcessor = podinjection.NewEnforceInjectedPodsLimitProcessor(options.PodInjectionLimit)
 	}
-	laPodProvider := lookaheadbuffer.NewPodProvider(lookaheadBufferStrategyProvider, provider, clock.RealClock{})
-	laWorkloadSeparationsConfigFlags := map[string]int{
-		machinetypes.EK.Name():  options.EkLookaheadMaxWorkloadSeparations,
-		machinetypes.E4A.Name(): options.E4aLookaheadMaxWorkloadSeparations,
-		machinetypes.E4.Name():  options.E4LookaheadMaxWorkloadSeparations,
-	}
-	experimentFlags := map[string]string{
-		machinetypes.EK.Name():  experiments.EkLookaheadMaxWorkloadSeparationsFlag,
-		machinetypes.E4A.Name(): experiments.E4aLookaheadMaxWorkloadSeparationsFlag,
-		machinetypes.E4.Name():  experiments.E4LookaheadMaxWorkloadSeparationsFlag,
-	}
-	var emptyClusterEligibility lookaheadbuffer_processor.EmptyClusterEligibility
-	if options.EkvmsFixerEnabled {
-		emptyClusterEligibility = lookaheadbuffer_processor.NewEmptyClusterEligibilityChecker(
-			machineselection.Selector{CloudProvider: provider, ExperimentsManager: experimentsManager},
-			systemPodsClassifier,
-			ccLister,
-			options.MultitenancyEnabled,
-		)
-	}
-	lookaheadPodsInjectionProcessor := lookaheadbuffer_processor.NewLookaheadPodInjectionProcessor(lookaheadbuffer_processor.PodInjectionConfig{
-		PodProvider:             laPodProvider,
-		StrategyProvider:        lookaheadBufferStrategyProvider,
-		Limiter:                 lookaheadbuffer_processor.NewWorkloadSeparationLimiter(experimentsManager, laWorkloadSeparationsConfigFlags, experimentFlags, caVersion),
-		MachineConfigProvider:   provider.MachineConfigProvider(),
-		SystemPodsClassifier:    systemPodsClassifier,
-		CCCLister:               ccLister,
-		Calculator:              resizeCalculator,
-		Metrics:                 internalmetrics.Metrics,
-		ChurnTracker:            laChurnTracker,
-		EmptyClusterEligibility: emptyClusterEligibility,
-	})
 
 	if options.MetricsPerCccEnabled && options.ScaleUpPerCccMetricsEnabled {
 		autoscalingProcessors.ScaleStateNotifier.Register(metricsccc.NewNodeGroupChangePerCCCMetricsProducer(ccLister))
