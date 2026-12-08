@@ -49,6 +49,20 @@
             "Fixes multi-zone node pools with total size limits repeatedly querying deleted or blocked zonal MIGs.",
             "Fixes multi-zone node pools with total size limits issuing extra FetchMig requests for a zonal MIG after it becomes blocked mid-loop."
           ]
+        },
+        "cluster-autoscaler-v37.262.0": {
+          "date": "2026-12-03T11:06:05Z",
+          "gerrit_commit": "1119fc767da77df3c370eb14adb8e48e6021d27b",
+          "github_commit": "50c3d7af51f00917272fabe3833b37058e49337a",
+          "release_notes": [
+            "Fixed CapacityBuffer creation failing for ComputeClass names longer than 30 characters with a dot at index 29."
+          ]
+        },
+        "cluster-autoscaler-v37.263.0": {
+          "date": "2026-12-04T16:06:46Z",
+          "gerrit_commit": "61c43f7b42a5ac76b28dfcadd8bcc4d8b18092aa",
+          "github_commit": "3a873e71ba66af103b8575d504c08304cb05615e",
+          "release_notes": []
         }
       }
     }
