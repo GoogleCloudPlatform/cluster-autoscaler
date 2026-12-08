@@ -201,6 +201,14 @@ func (lps *LookaheadPodStrategy) HasTieredStrategy() bool {
 	return false
 }
 
+// IsNewCluster reports whether clusterAge is strictly within NewClusterMaxAgeHours.
+func (ts *TieredStrategy) IsNewCluster(clusterAge time.Duration) bool {
+	if ts == nil || ts.NewClusterMaxAgeHours <= 0 {
+		return false
+	}
+	return clusterAge < time.Duration(ts.NewClusterMaxAgeHours)*time.Hour
+}
+
 // GetTier returns NewClusterTier if clusterAge is less than NewClusterMaxAgeHours and totalCores >=
 // its MinTargetNodesCPU. Otherwise, it returns the largest tier with MinTargetNodesCPU <= totalCores;
 // tiers are assumed sorted in descending order. Returns false if ts is nil or no tier matches.
@@ -208,9 +216,8 @@ func (ts *TieredStrategy) GetTier(totalCores int, clusterAge time.Duration) (Tie
 	if ts == nil {
 		return Tier{}, false
 	}
-	newClusterMaxAge := time.Duration(ts.NewClusterMaxAgeHours) * time.Hour
-	if ts.NewClusterTier != nil && clusterAge < newClusterMaxAge && totalCores >= ts.NewClusterTier.MinTargetNodesCPU {
-		klog.V(4).Infof("Using new-cluster lookahead tier: cluster age %v < %v", clusterAge, newClusterMaxAge)
+	if ts.NewClusterTier != nil && ts.IsNewCluster(clusterAge) && totalCores >= ts.NewClusterTier.MinTargetNodesCPU {
+		klog.V(4).Infof("Using new-cluster lookahead tier: cluster age %v < %v", clusterAge, time.Duration(ts.NewClusterMaxAgeHours)*time.Hour)
 		return *ts.NewClusterTier, true
 	}
 	for _, tier := range ts.Tiers {

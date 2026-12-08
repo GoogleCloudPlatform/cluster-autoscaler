@@ -1088,6 +1088,52 @@ func TestGetTierNewClusterTier(t *testing.T) {
 	}
 }
 
+func TestTieredStrategyIsNewCluster(t *testing.T) {
+	for _, tc := range []struct {
+		desc       string
+		ts         *TieredStrategy
+		clusterAge time.Duration
+		want       bool
+	}{
+		{
+			desc:       "nil tiered strategy",
+			ts:         nil,
+			clusterAge: time.Hour,
+			want:       false,
+		},
+		{
+			desc:       "zero newClusterMaxAgeHours",
+			ts:         &TieredStrategy{NewClusterMaxAgeHours: 0},
+			clusterAge: time.Hour,
+			want:       false,
+		},
+		{
+			desc:       "strictly younger than max age",
+			ts:         &TieredStrategy{NewClusterMaxAgeHours: 24},
+			clusterAge: 24*time.Hour - time.Second,
+			want:       true,
+		},
+		{
+			desc:       "at exact max age boundary",
+			ts:         &TieredStrategy{NewClusterMaxAgeHours: 24},
+			clusterAge: 24 * time.Hour,
+			want:       false,
+		},
+		{
+			desc:       "older than max age",
+			ts:         &TieredStrategy{NewClusterMaxAgeHours: 24},
+			clusterAge: 48 * time.Hour,
+			want:       false,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			if got := tc.ts.IsNewCluster(tc.clusterAge); got != tc.want {
+				t.Errorf("IsNewCluster(%v) [%s] = %v, want %v", tc.clusterAge, tc.desc, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHasTieredStrategy(t *testing.T) {
 	for _, tc := range []struct {
 		desc string
