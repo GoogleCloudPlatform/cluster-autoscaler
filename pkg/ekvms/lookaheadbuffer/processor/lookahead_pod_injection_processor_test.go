@@ -491,7 +491,7 @@ func TestPodRequestsPerWorkloadID(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			cccLister := lister.NewMockCrdListerWithLabel(tc.crds, gkelabels.ComputeClassLabel)
 			mcp := machinetypes.NewMachineConfigProvider(nil)
-			p := NewLookaheadPodInjectionProcessor(nil, nil, &mockWorkloadSeparationLimiter{limit: 10}, mcp, systempods.NewClassifier([]string{"kube-system"}), cccLister, calculator_test.NewWithProvider(mcp), nil, nil)
+			p := NewLookaheadPodInjectionProcessor(nil, nil, &mockWorkloadSeparationLimiter{limit: 10}, mcp, systempods.NewClassifier([]string{"kube-system"}), cccLister, calculator_test.NewWithProvider(mcp), nil, nil, nil)
 			taintsConfig := newTaintsConfig(tc.ignoredTaints)
 			cxWorkloadRequest := p.podRequestsPerMachineFamilyPerWorkloadID(tc.nodeInfos, &taintsConfig, tc.machineFamiliesWithLAEnabled)
 			assert.Equal(t, tc.expectedResourcesPerWID, cxWorkloadRequest)
@@ -904,7 +904,7 @@ func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
 
 			mcp := machinetypes.NewMachineConfigProvider(nil)
 			calculator := calculator_test.NewWithProvider(mcp)
-			p := NewLookaheadPodInjectionProcessor(&fakeLookaheadPodProvider{}, nil, nil, mcp, nil, nil, calculator, nil, nil)
+			p := NewLookaheadPodInjectionProcessor(&fakeLookaheadPodProvider{}, nil, nil, mcp, nil, nil, calculator, nil, nil, nil)
 			got, err := p.createLookaheadPodsForWorkloadID(tt.workloadID, tt.requests, machinetypes.EK.Name(), ctx)
 			if tt.wantErr {
 				assert.Error(t, err)
@@ -922,17 +922,19 @@ func TestProcess(t *testing.T) {
 	schedulermetrics.Register()
 
 	testCases := []struct {
-		desc                   string
-		launchStatus           lookaheadbuffer_strategy.Status
-		maxWorkloadSeparations int
-		crds                   []crd.CRD
-		nodeInfos              []*framework.NodeInfo
-		unschedulablePods      []*apiv1.Pod
-		daemonSets             []*appsv1.DaemonSet
-		fetchingDaemonSetsErr  error
-		lookaheadChurnTracker  lookaheadChurnTracker
-		expectedPods           []*apiv1.Pod
-		expectedErr            bool
+		desc                    string
+		launchStatus            lookaheadbuffer_strategy.Status
+		launchStatusByFamily    map[string]lookaheadbuffer_strategy.Status
+		maxWorkloadSeparations  int
+		crds                    []crd.CRD
+		nodeInfos               []*framework.NodeInfo
+		unschedulablePods       []*apiv1.Pod
+		daemonSets              []*appsv1.DaemonSet
+		fetchingDaemonSetsErr   error
+		lookaheadChurnTracker   lookaheadChurnTracker
+		emptyClusterEligibility EmptyClusterEligibility
+		expectedPods            []*apiv1.Pod
+		expectedErr             bool
 	}{
 		{
 			desc:                   "No nodes",
@@ -940,6 +942,63 @@ func TestProcess(t *testing.T) {
 			maxWorkloadSeparations: 10,
 			nodeInfos:              []*framework.NodeInfo{},
 			unschedulablePods:      []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			expectedPods: []*apiv1.Pod{
+				test.BuildTestPod("pod-1", 100, 100),
+			},
+		},
+		{
+			// maxWorkloadSeparations is left at 0 (CLI default) to verify default-workload ("") passes the limiter.
+			desc:                    "Empty cluster - eligible",
+			launchStatus:            lookaheadbuffer_strategy.Enabled,
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			expectedPods: []*apiv1.Pod{
+				lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, machinetypes.EK.Name()),
+				test.BuildTestPod("pod-1", 100, 100),
+			},
+		},
+		{
+			desc:                    "Empty cluster - ineligible",
+			launchStatus:            lookaheadbuffer_strategy.Enabled,
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: false},
+			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			expectedPods: []*apiv1.Pod{
+				test.BuildTestPod("pod-1", 100, 100),
+			},
+		},
+		{
+			desc:                    "Empty cluster - backed off by churn tracker",
+			launchStatus:            lookaheadbuffer_strategy.Enabled,
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			lookaheadChurnTracker:   &fakeLookaheadChurnTracker{backedOff: map[string]map[string]bool{machinetypes.EK.Name(): {"": true}}},
+			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			expectedPods: []*apiv1.Pod{
+				test.BuildTestPod("pod-1", 100, 100),
+			},
+		},
+		{
+			desc:                    "Empty cluster - existing user requests skip empty cluster injection",
+			launchStatus:            lookaheadbuffer_strategy.Enabled,
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			nodeInfos: []*framework.NodeInfo{
+				framework.NewTestNodeInfo(
+					node32WithWorkloadSeparation(machinetypes.EK.Name(), "node-1", 1000, 1000),
+					test.BuildTestPod("user-pod", 100, 100),
+				),
+			},
+			unschedulablePods: []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			expectedPods: []*apiv1.Pod{
+				test.BuildTestPod("pod-1", 100, 100),
+			},
+		},
+		{
+			desc:         "Empty cluster - EK lookahead disabled while E4 enabled",
+			launchStatus: lookaheadbuffer_strategy.Disabled,
+			launchStatusByFamily: map[string]lookaheadbuffer_strategy.Status{
+				machinetypes.E4.Name(): lookaheadbuffer_strategy.Enabled,
+			},
+			emptyClusterEligibility: &fakeEmptyClusterEligibility{eligible: true},
+			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 			expectedPods: []*apiv1.Pod{
 				test.BuildTestPod("pod-1", 100, 100),
 			},
@@ -1041,17 +1100,19 @@ func TestProcess(t *testing.T) {
 
 	for _, family := range []string{machinetypes.EK.Name(), machinetypes.E4A.Name(), machinetypes.E4.Name()} {
 		testCases = append(testCases, []struct {
-			desc                   string
-			launchStatus           lookaheadbuffer_strategy.Status
-			maxWorkloadSeparations int
-			crds                   []crd.CRD
-			nodeInfos              []*framework.NodeInfo
-			unschedulablePods      []*apiv1.Pod
-			daemonSets             []*appsv1.DaemonSet
-			fetchingDaemonSetsErr  error
-			lookaheadChurnTracker  lookaheadChurnTracker
-			expectedPods           []*apiv1.Pod
-			expectedErr            bool
+			desc                    string
+			launchStatus            lookaheadbuffer_strategy.Status
+			launchStatusByFamily    map[string]lookaheadbuffer_strategy.Status
+			maxWorkloadSeparations  int
+			crds                    []crd.CRD
+			nodeInfos               []*framework.NodeInfo
+			unschedulablePods       []*apiv1.Pod
+			daemonSets              []*appsv1.DaemonSet
+			fetchingDaemonSetsErr   error
+			lookaheadChurnTracker   lookaheadChurnTracker
+			emptyClusterEligibility EmptyClusterEligibility
+			expectedPods            []*apiv1.Pod
+			expectedErr             bool
 		}{
 			{
 				desc:                   fmt.Sprintf("%ss in one workload ID - Not enough %s pod requests for lookahead pods", family, family),
@@ -1488,8 +1549,11 @@ func TestProcess(t *testing.T) {
 				},
 			}
 
-			laPodProvider := fakeLookaheadPodProvider{}
+			laPodProvider := fakeLookaheadPodProvider{newClusterPods: 1}
 			strategyProvider := &mockStrategyProvider{}
+			for family, status := range tc.launchStatusByFamily {
+				strategyProvider.On("Strategy", family).Return(lookaheadbuffer_strategy.LookaheadPodStrategy{Status: status}, nil)
+			}
 			strategyProvider.On("Strategy", mock.Anything).Return(lookaheadbuffer_strategy.LookaheadPodStrategy{Status: tc.launchStatus}, nil)
 
 			metrics := &mockMetrics{}
@@ -1506,7 +1570,8 @@ func TestProcess(t *testing.T) {
 				cccLister,
 				calculator_test.NewWithProvider(mcp),
 				metrics,
-				tc.lookaheadChurnTracker)
+				tc.lookaheadChurnTracker,
+				tc.emptyClusterEligibility)
 
 			actualPods, actualErr := p.Process(context.TODO(), ctx, tc.unschedulablePods)
 			if tc.expectedErr {
@@ -1570,6 +1635,7 @@ func TestProcessMetricsOnErrors(t *testing.T) {
 				nil,
 				mockCalc,
 				metrics,
+				nil,
 				nil)
 
 			ctx := &ca_context.AutoscalingContext{}
@@ -1740,11 +1806,17 @@ func TestStringifyResourceList(t *testing.T) {
 	}
 }
 
-type fakeLookaheadPodProvider struct{}
+type fakeLookaheadPodProvider struct {
+	// newClusterPods is the number of lookahead pods for 0 CPUs, like a new-cluster tier can define for empty clusters.
+	newClusterPods int
+}
 
-// GetLookaheadPods returns lookahead pods number equal to floor(cpus/32).
+// GetLookaheadPods returns lookahead pods number equal to floor(cpus/32), or newClusterPods for 0 CPUs.
 func (s *fakeLookaheadPodProvider) GetLookaheadPods(cpus int, workloadID, machineFamily string) []*apiv1.Pod {
 	laNum := cpus / 32
+	if cpus == 0 {
+		laNum = s.newClusterPods
+	}
 	return lookaheadbuffer.GenerateLookaheadPods(laNum, *resource.NewMilliQuantity(1000, resource.DecimalSI), *resource.NewQuantity(1000, resource.BinarySI), workloadID, machineFamily)
 }
 
@@ -1975,4 +2047,12 @@ type fakeLookaheadChurnTracker struct {
 
 func (f *fakeLookaheadChurnTracker) IsBackedOff(machineFamily, workloadID string) bool {
 	return f.backedOff[machineFamily][workloadID]
+}
+
+type fakeEmptyClusterEligibility struct {
+	eligible bool
+}
+
+func (f *fakeEmptyClusterEligibility) IsEligible(_ []*framework.NodeInfo, _ *taintutils.TaintConfig) bool {
+	return f.eligible
 }

@@ -41,6 +41,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/asyncnodegroups"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/machineselection"
 	napprovider "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/napcloudprovider"
 	gke_backoff "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/backoff"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/bluegreen"
@@ -798,6 +799,15 @@ func (b *Builder) setUpProcessors(
 		machinetypes.E4A.Name(): experiments.E4aLookaheadMaxWorkloadSeparationsFlag,
 		machinetypes.E4.Name():  experiments.E4LookaheadMaxWorkloadSeparationsFlag,
 	}
+	var emptyClusterEligibility lookaheadbuffer_processor.EmptyClusterEligibility
+	if options.EkvmsFixerEnabled {
+		emptyClusterEligibility = lookaheadbuffer_processor.NewEmptyClusterEligibilityChecker(
+			machineselection.Selector{CloudProvider: provider, ExperimentsManager: experimentsManager},
+			systemPodsClassifier,
+			ccLister,
+			options.MultitenancyEnabled,
+		)
+	}
 	lookaheadPodsInjectionProcessor := lookaheadbuffer_processor.NewLookaheadPodInjectionProcessor(
 		laPodProvider,
 		lookaheadBufferStrategyProvider,
@@ -807,7 +817,8 @@ func (b *Builder) setUpProcessors(
 		ccLister,
 		resizeCalculator,
 		internalmetrics.Metrics,
-		laChurnTracker)
+		laChurnTracker,
+		emptyClusterEligibility)
 
 	if options.MetricsPerCccEnabled && options.ScaleUpPerCccMetricsEnabled {
 		autoscalingProcessors.ScaleStateNotifier.Register(metricsccc.NewNodeGroupChangePerCCCMetricsProducer(ccLister))
