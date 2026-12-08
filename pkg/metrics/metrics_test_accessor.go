@@ -150,3 +150,10 @@ func GetDemandFungibilityMissingIdCountForTest(source DemandFungibilitySource, r
 	counter := demandFungibilityMissingIdTotal.WithLabelValues(string(source), reason)
 	return testutil.GetCounterMetricValue(counter)
 }
+
+// GetResizableVmIpprPreemptionEnabledCountForTest returns the current count for
+// a given machine family and reason (only for tests).
+func GetResizableVmIpprPreemptionEnabledCountForTest(machineFamily string, reason IpprPreemptionReason) (float64, error) {
+	counter := resizableVmIpprPreemptionEnabledTotal.WithLabelValues(machineFamily, string(reason))
+	return testutil.GetCounterMetricValue(counter)
+}

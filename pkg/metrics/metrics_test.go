@@ -407,6 +407,32 @@ func TestRegisterReconcileNodeStateEvent(t *testing.T) {
 	assert.Equal(t, float64(1), val)
 }
 
+func TestRegisterResizableVmIpprPreemptionEnabled(t *testing.T) {
+	registerOnce.Do(RegisterAll)
+	ResetAllForTest()
+	pm := &prometheusMetrics{}
+
+	ekName := machinetypes.EK.Name()
+	e4aName := machinetypes.E4A.Name()
+
+	pm.RegisterResizableVmIpprPreemptionEnabled(ekName, IpprPreemptionReasonMaxSizeReached)
+	pm.RegisterResizableVmIpprPreemptionEnabled(ekName, IpprPreemptionReasonMaxSizeReached)
+	pm.RegisterResizableVmIpprPreemptionEnabled(ekName, IpprPreemptionReasonNotResizable)
+	pm.RegisterResizableVmIpprPreemptionEnabled(e4aName, IpprPreemptionReasonDesiredAboveMax)
+
+	val, err := testutil.GetCounterMetricValue(resizableVmIpprPreemptionEnabledTotal.WithLabelValues(ekName, string(IpprPreemptionReasonMaxSizeReached)))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(2), val)
+
+	val, err = testutil.GetCounterMetricValue(resizableVmIpprPreemptionEnabledTotal.WithLabelValues(ekName, string(IpprPreemptionReasonNotResizable)))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(1), val)
+
+	val, err = testutil.GetCounterMetricValue(resizableVmIpprPreemptionEnabledTotal.WithLabelValues(e4aName, string(IpprPreemptionReasonDesiredAboveMax)))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(1), val)
+}
+
 func TestUpdateTotalVmNodesLookaheadSpace(t *testing.T) {
 	registerOnce.Do(RegisterAll)
 	pm := &prometheusMetrics{}

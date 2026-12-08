@@ -17,6 +17,7 @@ package preemption
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,9 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/operationtracker"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	clock "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
@@ -434,6 +438,135 @@ func TestReconcileOnce_PerPassCap(t *testing.T) {
 		if diff := cmp.Diff(policyOf(DisableResizePreemptionOwner), env.policy(t, n.Name)); diff != "" {
 			t.Errorf("reconcileOnce(pass 2) %s.Spec.PodPreemptionPolicy mismatch (-want +got):\n%s", n.Name, diff)
 		}
+	}
+}
+
+var registerMetricsOnce sync.Once
+
+var allReasons = []metrics.IpprPreemptionReason{
+	metrics.IpprPreemptionReasonMaxSizeReached,
+	metrics.IpprPreemptionReasonNotResizable,
+	metrics.IpprPreemptionReasonDesiredAboveMax,
+}
+
+// maxSizeSnapshot returns a snapshot with node-1 at 16 CPUs / 64Gi desired and
+// the given reachable CPU max.
+func maxSizeSnapshot(reachableCPU int64) operationtracker.ResizableNodesSnapshot {
+	desired := size.Allocatable{MilliCpus: 16000, KBytes: 64 * size.GiBToKiB}
+	reachable := size.Allocatable{MilliCpus: reachableCPU, KBytes: 64 * size.GiBToKiB}
+	return operationtracker.ResizableNodesSnapshot{
+		"node-1": {MachineFamily: "ek", DesiredSize: desired, UpsizableMaxSize: reachable, ReachableMaxSize: reachable},
+	}
+}
+
+func newMetricTestEnv(t *testing.T, enabled bool, allNodes, resizable operationtracker.ResizableNodesSnapshot) *testEnv {
+	t.Helper()
+	registerMetricsOnce.Do(metrics.RegisterAll)
+	metrics.ResetAllForTest()
+	env := newTestEnv(t, enabled, map[string]bool{"ek": true}, makeTestNode("node-1", "ek-standard-32", DisableResizePreemptionOwner))
+	env.add(t, podsAboveMaxSize()...)
+	env.setDynamicEvaluator(&fakeResizableNodes{allNodes: allNodes, resizable: resizable})
+	return env
+}
+
+func mustReadEnabledMetrics(t *testing.T, env *testEnv) map[metrics.IpprPreemptionReason]float64 {
+	t.Helper()
+	env.r.reconcileOnce(t.Context())
+	// CA doesn't patch the node again once its entry is removed, so it
+	// records the metric only once.
+	env.syncInformer(t)
+	env.r.reconcileOnce(t.Context())
+
+	gotCounts := make(map[metrics.IpprPreemptionReason]float64, len(allReasons))
+	for _, reason := range allReasons {
+		got, err := metrics.GetResizableVmIpprPreemptionEnabledCountForTest("ek", reason)
+		if err != nil {
+			t.Fatalf("GetResizableVmIpprPreemptionEnabledCountForTest(%q, %q) failed: %v", "ek", reason, err)
+		}
+		gotCounts[reason] = got
+	}
+	return gotCounts
+}
+
+func metricCounts(want map[metrics.IpprPreemptionReason]float64) map[metrics.IpprPreemptionReason]float64 {
+	counts := make(map[metrics.IpprPreemptionReason]float64, len(allReasons))
+	for _, reason := range allReasons {
+		counts[reason] = want[reason]
+	}
+	return counts
+}
+
+func TestReconcileOnce_PreemptionEnabledMetric(t *testing.T) {
+	testCases := []struct {
+		name       string
+		allNodes   operationtracker.ResizableNodesSnapshot
+		resizable  operationtracker.ResizableNodesSnapshot
+		disabled   bool
+		wantCounts map[metrics.IpprPreemptionReason]float64
+	}{
+		{
+			name:       "max size reached recorded once",
+			allNodes:   maxSizeSnapshot(16000),
+			resizable:  maxSizeSnapshot(16000),
+			wantCounts: map[metrics.IpprPreemptionReason]float64{metrics.IpprPreemptionReasonMaxSizeReached: 1},
+		},
+		{
+			name:       "not resizable recorded once",
+			allNodes:   maxSizeSnapshot(16000),
+			wantCounts: map[metrics.IpprPreemptionReason]float64{metrics.IpprPreemptionReasonNotResizable: 1},
+		},
+		{
+			name:       "desired above max recorded once",
+			allNodes:   maxSizeSnapshot(12000),
+			resizable:  maxSizeSnapshot(12000),
+			wantCounts: map[metrics.IpprPreemptionReason]float64{metrics.IpprPreemptionReasonDesiredAboveMax: 1},
+		},
+		{
+			name:      "not recorded when feature is disabled",
+			allNodes:  maxSizeSnapshot(16000),
+			resizable: maxSizeSnapshot(16000),
+			disabled:  true,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newMetricTestEnv(t, !tc.disabled, tc.allNodes, tc.resizable)
+			gotCounts := mustReadEnabledMetrics(t, env)
+			if diff := cmp.Diff(metricCounts(tc.wantCounts), gotCounts); diff != "" {
+				t.Errorf("reconcileOnce(%q) metric counts mismatch (-want +got):\n%s", tc.name, diff)
+			}
+		})
+	}
+}
+
+func TestReconcileOnce_PreemptionEnabledMetric_PatchError(t *testing.T) {
+	env := newMetricTestEnv(t, true, maxSizeSnapshot(16000), maxSizeSnapshot(16000))
+	env.client.PrependReactor("patch", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.NewForbidden(apiv1.Resource("nodes"), "node-1", nil)
+	})
+	gotCounts := mustReadEnabledMetrics(t, env)
+	if diff := cmp.Diff(metricCounts(nil), gotCounts); diff != "" {
+		t.Errorf("reconcileOnce(patch error) metric counts mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestReconcileOnce_PreemptionEnabledMetric_NoOpConflict(t *testing.T) {
+	env := newMetricTestEnv(t, true, maxSizeSnapshot(16000), maxSizeSnapshot(16000))
+	// Simulate the entry already removed on the API server while the informer cache is stale.
+	if _, err := env.client.CoreV1().Nodes().Update(t.Context(), makeTestNode("node-1", "ek-standard-32"), metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("Nodes().Update() failed: %v", err)
+	}
+	conflicted := false
+	env.client.PrependReactor("patch", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if !conflicted {
+			conflicted = true
+			return true, nil, errors.NewConflict(apiv1.Resource("nodes"), "node-1", nil)
+		}
+		return false, nil, nil
+	})
+	gotCounts := mustReadEnabledMetrics(t, env)
+	if diff := cmp.Diff(metricCounts(nil), gotCounts); diff != "" {
+		t.Errorf("reconcileOnce(no-op conflict) metric counts mismatch (-want +got):\n%s", diff)
 	}
 }
 

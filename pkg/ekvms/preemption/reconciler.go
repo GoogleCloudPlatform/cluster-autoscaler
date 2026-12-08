@@ -28,7 +28,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -37,6 +36,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	ekvmsutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
@@ -142,7 +142,7 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) {
 	r.applyUpdates(ctx, nodes, preemptible)
 }
 
-func (r *Reconciler) applyUpdates(ctx context.Context, nodesToUpdate []*apiv1.Node, preemptible sets.Set[string]) {
+func (r *Reconciler) applyUpdates(ctx context.Context, nodesToUpdate []*apiv1.Node, preemptible map[string]metrics.IpprPreemptionReason) {
 	if len(nodesToUpdate) > maxPatchesPerPass {
 		klog.V(2).Infof("Truncating disableResizePreemption updates to %d of %d nodes", maxPatchesPerPass, len(nodesToUpdate))
 	}
@@ -152,7 +152,7 @@ func (r *Reconciler) applyUpdates(ctx context.Context, nodesToUpdate []*apiv1.No
 			return
 		}
 		addEntry := !hasCAOwnerEntry(node)
-		err := r.patchPolicy(ctx, node, addEntry)
+		patched, err := r.patchPolicy(ctx, node, addEntry)
 		if errors.Is(err, errFieldUnsupported) {
 			r.unsupportedUntil = r.clk.Now().Add(unsupportedBackoff)
 			klog.Warningf("Pausing disableResizePreemption reconciliation for %v: %v", unsupportedBackoff, err)
@@ -162,22 +162,31 @@ func (r *Reconciler) applyUpdates(ctx context.Context, nodesToUpdate []*apiv1.No
 			klog.Errorf("Failed to patch disableResizePreemption on node %q (addEntry=%v): %v", node.Name, addEntry, err)
 			continue
 		}
-		if preemptible.Has(node.Name) {
-			klog.V(2).Infof("Enabled IPPR preemption on node %q by removing disableResizePreemption", node.Name)
+		if !patched {
+			continue
+		}
+		if reason, ok := preemptible[node.Name]; ok {
+			klog.V(2).Infof("Enabled IPPR preemption on node %q by removing disableResizePreemption (reason=%s)", node.Name, reason)
+			family, err := ekvmsutils.GetMachineFamilyName(node)
+			if err != nil {
+				klog.Errorf("Failed to get machine family for node %q after enabling IPPR preemption: %v", node.Name, err)
+				continue
+			}
+			metrics.Metrics.RegisterResizableVmIpprPreemptionEnabled(family, reason)
 			continue
 		}
 		klog.V(4).Infof("Patched disableResizePreemption on node %q (addEntry=%v)", node.Name, addEntry)
 	}
 }
 
-func (r *Reconciler) nodesToUpdate() ([]*apiv1.Node, sets.Set[string], error) {
+func (r *Reconciler) nodesToUpdate() ([]*apiv1.Node, map[string]metrics.IpprPreemptionReason, error) {
 	nodes, err := r.nodeLister.List(labels.Everything())
 	if err != nil {
 		return nil, nil, err
 	}
 
 	enabled := r.optionsTracker != nil && r.optionsTracker.Options().ResizableVmUpsizeBeforeIpprPreemptionEnabled
-	var preemptible sets.Set[string]
+	var preemptible map[string]metrics.IpprPreemptionReason
 	if enabled && r.dynamic != nil && r.anyResizable(nodes) {
 		preemptible, err = r.dynamic.preemptibleNodes(r.clk.Now())
 		if err != nil {
@@ -188,7 +197,7 @@ func (r *Reconciler) nodesToUpdate() ([]*apiv1.Node, sets.Set[string], error) {
 	// starved by maxPatchesPerPass on large clusters.
 	var removals, additions []*apiv1.Node
 	for _, node := range nodes {
-		isPreemptible := preemptible.Has(node.Name)
+		_, isPreemptible := preemptible[node.Name]
 		// CA drops its owner entry from nodes that need IPPR preemption.
 		if r.needsPolicyUpdate(node, enabled && !isPreemptible) {
 			if isPreemptible {
@@ -225,9 +234,10 @@ func (r *Reconciler) needsPolicyUpdate(node *apiv1.Node, enabled bool) bool {
 	return wantEntry != hasCAOwnerEntry(node)
 }
 
-// patchPolicy patches a single node. It returns errFieldUnsupported when
-// the API server rejects or drops spec.podPreemptionPolicy.
-func (r *Reconciler) patchPolicy(ctx context.Context, node *apiv1.Node, addEntry bool) error {
+// patchPolicy patches a single node and reports whether a patch was sent. It
+// returns errFieldUnsupported when the API server rejects or drops
+// spec.podPreemptionPolicy.
+func (r *Reconciler) patchPolicy(ctx context.Context, node *apiv1.Node, addEntry bool) (bool, error) {
 	patchCtx, cancel := context.WithTimeout(ctx, patchTimeout)
 	defer cancel()
 
@@ -239,16 +249,16 @@ func (r *Reconciler) patchPolicy(ctx context.Context, node *apiv1.Node, addEntry
 	}, false)
 	if err != nil {
 		if isUnsupportedFieldError(err) {
-			return fmt.Errorf("%w: patch of node %q rejected: %v", errFieldUnsupported, node.Name, err)
+			return false, fmt.Errorf("%w: patch of node %q rejected: %v", errFieldUnsupported, node.Name, err)
 		}
-		return err
+		return false, err
 	}
 	if addEntry && patchedNode != nil && !hasCAOwnerEntry(patchedNode) {
 		// An API server that doesn't know the field drops it and returns
 		// 200 OK.
-		return fmt.Errorf("%w: field dropped from node %q", errFieldUnsupported, node.Name)
+		return false, fmt.Errorf("%w: field dropped from node %q", errFieldUnsupported, node.Name)
 	}
-	return nil
+	return patchedNode != nil, nil
 }
 
 func isFamilyResizable(provider resizingProvider, family string) bool {
