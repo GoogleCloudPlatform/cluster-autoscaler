@@ -132,12 +132,12 @@ type nodeStateManagerImpl struct {
 	backoffManager      backoff.Manager
 	sizeCalculator      calculator.Calculator
 	clock               clock.Clock
-	lastSnapshotLog     time.Time
 	provider            ResizingProvider
 
 	mux                 sync.Mutex
 	nodes               ResizableNodesSnapshot
 	snapshotLastUpdated time.Time
+	lastSnapshotLog     time.Time
 	unhealthyNodes      map[string]UnhealthyResizableNodeStatus
 	nodesWithNoRecom    map[string]time.Time
 	nodeCountByFamily   map[string]int
@@ -185,6 +185,19 @@ func (m *nodeStateManagerImpl) snapshot(forceRefresh bool) ResizableNodesSnapsho
 	return clone
 }
 
+// shouldLogSnapshot reports whether snapshotLogInterval passed since the last
+// snapshot log and, if so, resets the interval.
+func (m *nodeStateManagerImpl) shouldLogSnapshot() bool {
+	m.mux.Lock()
+	defer m.mux.Unlock()
+	now := m.clock.Now()
+	if !now.After(m.lastSnapshotLog.Add(snapshotLogInterval)) {
+		return false
+	}
+	m.lastSnapshotLog = now
+	return true
+}
+
 // filteredNodesSnapshot returns a copy of the snapshot filtered by resizability mode, health or backed-off status.
 // ResizableOnly includes resizable nodes only.
 // DownsizableOnly includes resizable and nonResizable nodes.
@@ -213,13 +226,12 @@ func (m *nodeStateManagerImpl) filteredNodesSnapshot(forceRefresh bool, mode Sna
 		}
 		resizableNodes[node.MachineFamily] = append(resizableNodes[node.MachineFamily], node)
 	}
-	if m.clock.Now().After(m.lastSnapshotLog.Add(snapshotLogInterval)) {
+	if m.shouldLogSnapshot() {
 		omittedNodesLogger(unknownStateOrFailedNodes, "Nodes with unknown or failed state")
 		omittedNodesLogger(backedOffNodes, "BackedOff nodes")
 		omittedNodesLogger(nonResizableNodes, "Non-resizable nodes")
 		omittedNodesLogger(resizableNodes, "Resizable nodes")
 		klog.V(4).Infof("%s resizable nodes snapshot (mode: %s): %+v", nsmLogPrefix, mode, snapshot)
-		m.lastSnapshotLog = m.clock.Now()
 	}
 	switch mode {
 	case ResizableOnly:

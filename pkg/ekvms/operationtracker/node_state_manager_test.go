@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -657,6 +658,61 @@ func TestFilteredNodesSnapshot(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFilteredNodesSnapshotConcurrent(t *testing.T) {
+	testClock := clock.NewFakeClock(testStartTime.Add(2 * snapshotLogInterval))
+	node := ekvms_test.NewNodeBuilder("node-1", 32, 128).Build()
+	fullSize := size.Allocatable{MilliCpus: 32000, KBytes: 128 * size.GiBToKiB}
+	rec := &mockNodeSizeRecommender{}
+	rec.On("MaxSize", node).Return(&nodesizerecommender.MaxSizeRecommendation{
+		VmSize:       size.VmSize(fullSize),
+		CreationTime: testClock.Now(),
+	})
+	bo := &mockBackoff{}
+	bo.On("IsBackedOff", "ek", node.Name).Return(false)
+	nsm := NewNodeStateManager(newMockResizingProvider(func(string) bool { return true }), rec, bo, &identitySizeCalculator{}, testClock)
+	nsm.setNode(node.Name, ResizableNode{
+		Node:             node,
+		MachineFamily:    "ek",
+		UpsizableMaxSize: fullSize,
+		ReachableMaxSize: fullSize,
+		PhysicalMaxSize:  fullSize,
+	})
+
+	var wg sync.WaitGroup
+	for _, mode := range []SnapshotFilterMode{AllNodes, ResizableOnly, DownsizableOnly} {
+		wg.Go(func() {
+			for range 20 {
+				testClock.Step(snapshotLogInterval + time.Second)
+				if _, ok := nsm.filteredNodesSnapshot(false, mode)[node.Name]; !ok {
+					t.Errorf("filteredNodesSnapshot(%v) missing %q", mode, node.Name)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestShouldLogSnapshot(t *testing.T) {
+	testClock := clock.NewFakeClock(testStartTime)
+	nsm := NewNodeStateManager(newMockResizingProvider(func(string) bool { return true }), nil, &mockBackoff{}, &identitySizeCalculator{}, testClock)
+
+	// Initial call logs when lastSnapshotLog is zero.
+	assert.True(t, nsm.shouldLogSnapshot())
+
+	// Subsequent call within snapshotLogInterval is throttled.
+	testClock.Step(snapshotLogInterval / 2)
+	assert.False(t, nsm.shouldLogSnapshot())
+
+	// Call at exact snapshotLogInterval boundary is still throttled.
+	testClock.SetTime(testStartTime.Add(snapshotLogInterval))
+	assert.False(t, nsm.shouldLogSnapshot())
+
+	// Call past snapshotLogInterval succeeds and resets the interval.
+	testClock.Step(time.Second)
+	assert.True(t, nsm.shouldLogSnapshot())
+	assert.False(t, nsm.shouldLogSnapshot())
 }
 
 func TestNodesCount(t *testing.T) {
