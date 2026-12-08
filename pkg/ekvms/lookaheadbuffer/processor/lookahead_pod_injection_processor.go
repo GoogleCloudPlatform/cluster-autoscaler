@@ -31,6 +31,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
@@ -82,6 +83,12 @@ type lookaheadChurnTracker interface {
 	IsBackedOff(machineFamily, workloadID string) bool
 }
 
+// EmptyClusterEligibility reports whether a cluster without scheduled user pods
+// is eligible for EK lookahead pods.
+type EmptyClusterEligibility interface {
+	IsEligible(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig) bool
+}
+
 // LookaheadPodInjectionProcessor injects lookahead pods to unschedulable pods.
 type LookaheadPodInjectionProcessor struct {
 	laPodProvider        lookaheadbuffer.PodProvider
@@ -98,10 +105,13 @@ type LookaheadPodInjectionProcessor struct {
 	// lookaheadChurnTracker is used to skip the workload separations whose lookahead is backed off because of lookahead
 	// churn. Optional, may be nil.
 	lookaheadChurnTracker lookaheadChurnTracker
+	// emptyClusterEligibility checks if a cluster without scheduled user pods can receive EK lookahead pods.
+	// Optional, may be nil: such clusters get no lookahead pods then.
+	emptyClusterEligibility EmptyClusterEligibility
 }
 
 // NewLookaheadPodInjectionProcessor return an instance of LookaheadPodInjectionProcessor.
-func NewLookaheadPodInjectionProcessor(laPodProvider lookaheadbuffer.PodProvider, strategyProvider strategyProvider, limiter limiter, mcp *machinetypes.MachineConfigProvider, systemPodsClassifier systempods.Classifier, cccLister lister.Lister, calc calculator.Calculator, metrics metrics, lookaheadChurnTracker lookaheadChurnTracker) *LookaheadPodInjectionProcessor {
+func NewLookaheadPodInjectionProcessor(laPodProvider lookaheadbuffer.PodProvider, strategyProvider strategyProvider, limiter limiter, mcp *machinetypes.MachineConfigProvider, systemPodsClassifier systempods.Classifier, cccLister lister.Lister, calc calculator.Calculator, metrics metrics, lookaheadChurnTracker lookaheadChurnTracker, emptyClusterEligibility EmptyClusterEligibility) *LookaheadPodInjectionProcessor {
 	sampleNodesPerMachineFamily := map[string]*apiv1.Node{}
 	for _, family := range mcp.ResizableFamilyNames() {
 		sampleNode, err := getSampleDefaultBiggestNode(calc, family)
@@ -122,6 +132,7 @@ func NewLookaheadPodInjectionProcessor(laPodProvider lookaheadbuffer.PodProvider
 		metrics:                     metrics,
 		sampleNodesPerMachineFamily: sampleNodesPerMachineFamily,
 		lookaheadChurnTracker:       lookaheadChurnTracker,
+		emptyClusterEligibility:     emptyClusterEligibility,
 	}
 }
 
@@ -154,6 +165,13 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 
 	taintConfig := taintutils.NewTaintConfig(autoscalingCtx.AutoscalingOptions)
 	requests := p.podRequestsPerMachineFamilyPerWorkloadID(nodeInfos, &taintConfig, machineFamiliesWithLAEnabled)
+	if len(requests) == 0 && machineFamiliesWithLAEnabled[machinetypes.EK.Name()] && p.emptyClusterEligibility != nil {
+		if p.emptyClusterEligibility.IsEligible(nodeInfos, &taintConfig) {
+			// Without user pods there are no requests. Inject 0 CPUs of EK demand and let the
+			// lookahead strategy decide if the cluster gets lookahead pods.
+			requests[machinetypes.EK.Name()] = map[string]apiv1.ResourceList{"": {}}
+		}
+	}
 	topRequests := p.limiter.Limit(requests)
 	// Backed off workload separations are filtered out after the limit on purpose: to be sure that we have less LA pods in the churny situations
 	// and they are not backfilled by smaller requests.
@@ -206,7 +224,7 @@ func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadI
 			continue
 		}
 
-		if !p.isNodeEligibleForLookahead(ni.Node(), taintConfig) {
+		if !isEligibleForLookahead(ni.Node(), taintConfig, p.mcp, p.cccLister) {
 			continue
 		}
 		podRequests := sumNonSystemPodRequests(ni, p.systemPodsClassifier)
@@ -385,14 +403,14 @@ func sumNonSystemPodRequests(nodeInfo *framework.NodeInfo, classifier systempods
 	return resources
 }
 
-// isNodeEligibleForLookahead checks if pods running on this node should be included in the calculation for lookahead buffer.
-func (p *LookaheadPodInjectionProcessor) isNodeEligibleForLookahead(n *apiv1.Node, taintConfig *taintutils.TaintConfig) bool {
-	isResizable, err := utils.IsResizableNode(n, p.mcp)
+// isEligibleForLookahead checks if pods running on this node should be included in the calculation for lookahead buffer.
+func isEligibleForLookahead(n *apiv1.Node, taintConfig *taintutils.TaintConfig, mcp *machinetypes.MachineConfigProvider, cccLister lister.Lister) bool {
+	isResizable, err := utils.IsResizableNode(n, mcp)
 	if err != nil || !isResizable {
 		return false
 	}
 
-	if _, usesCC := n.Labels[gkelabels.ComputeClassLabel]; usesCC && !hasEligibleComputeClass(n, p.cccLister) {
+	if _, usesCC := n.Labels[gkelabels.ComputeClassLabel]; usesCC && !hasEligibleComputeClass(n, cccLister) {
 		return false
 	}
 
@@ -418,18 +436,19 @@ func (p *LookaheadPodInjectionProcessor) isNodeEligibleForLookahead(n *apiv1.Nod
 // we decided to only support lookahead on pod-billed compute classes where on-demand
 // resizable VM nodes are the highest priority.
 func hasEligibleComputeClass(node *apiv1.Node, lister lister.Lister) bool {
-	crd, _, err := lister.NodeCrd(node)
+	c, _, err := lister.NodeCrd(node)
 	if err != nil {
 		klog.Errorf("Unexpected error while listing CCC CRD for node %q: %v", node.Name, err)
 		return false
 	}
-	if crd == nil {
+	if c == nil {
 		return true
 	}
-	if !crd.AutopilotManaged() {
-		return false
-	}
-	if len(crd.Rules()) == 0 {
+	return isEligibleComputeClass(c)
+}
+
+func isEligibleComputeClass(c crd.CRD) bool {
+	if !c.AutopilotManaged() || len(c.Rules()) == 0 {
 		return false
 	}
 	/*
@@ -437,10 +456,8 @@ func hasEligibleComputeClass(node *apiv1.Node, lister lister.Lister) bool {
 		* It makes little sense to support lookahead for any but the highest priority.
 		* Spot VMs don't warrant the same latency requirements.
 	*/
-	if topRule := crd.Rules()[0]; !rules.IsPodFamily(topRule.PodFamilyName()) || topRule.Spot() {
-		return false
-	}
-	return true
+	topRule := c.Rules()[0]
+	return rules.IsPodFamily(topRule.PodFamilyName()) && !topRule.Spot()
 }
 
 // hasSupportedTaints checks if the node only has taints either ignored by the taint config or those belonging to its
