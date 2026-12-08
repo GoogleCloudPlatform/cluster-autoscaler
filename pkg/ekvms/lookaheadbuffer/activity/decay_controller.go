@@ -109,8 +109,8 @@ func (c *DecayController) Multiplier(machineFamily, workloadID string, laStrateg
 }
 
 // Reconcile prunes tracked decay state for any (machineFamily, workloadID) not present in
-// activeRequests (e.g. workloads that scaled down, were limited or backed off, or belong to a
-// machine family with lookahead disabled).
+// activeRequests (e.g. workloads that scaled down or belong to a machine family with lookahead
+// disabled).
 func (c *DecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList) {
 	if c == nil {
 		return

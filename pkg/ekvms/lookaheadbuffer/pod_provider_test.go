@@ -15,29 +15,46 @@
 package lookaheadbuffer
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	clock "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
 )
 
 func TestGetLookaheadPods(t *testing.T) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	full6vCPU := apiv1.ResourceList{
+		apiv1.ResourceCPU:    *resource.NewMilliQuantity(6000, resource.DecimalSI),
+		apiv1.ResourceMemory: *resource.NewQuantity(20*size.GiB, resource.BinarySI),
+	}
+	strategyFor6vCPUPods := func(podCount int) strategy.LookaheadPodStrategy {
+		return strategy.LookaheadPodStrategy{
+			Status: strategy.Enabled,
+			TieredStrategy: &strategy.TieredStrategy{
+				Tiers: []strategy.Tier{
+					{
+						NumLookaheadPods:     podCount,
+						LookaheadPodMilliCPU: 6000,
+						LookaheadPodMemKib:   20 * 1024 * 1024,
+					},
+				},
+			},
+		}
+	}
 	for _, family := range []string{machinetypes.EK.Name(), machinetypes.E4A.Name(), machinetypes.E4.Name()} {
 		t.Run(family, func(t *testing.T) {
 			for _, tc := range []struct {
 				desc            string
 				laStrategy      strategy.LookaheadPodStrategy
-				laStrategyError error
 				targetNodesCPUs int
+				multiplier      *float64 // nil defaults to 1.0
 				want            []*apiv1.Pod
 			}{
 				{
@@ -93,12 +110,6 @@ func TestGetLookaheadPods(t *testing.T) {
 						},
 					},
 					want: nil,
-				},
-				{
-					desc:            "stragey provider returns error",
-					targetNodesCPUs: 100,
-					laStrategyError: errors.New("Some error"),
-					want:            nil,
 				},
 				{
 					desc:            "no tiered strategy",
@@ -183,12 +194,53 @@ func TestGetLookaheadPods(t *testing.T) {
 					},
 					want: GenerateLookaheadPods(2, *resource.NewMilliQuantity(32000, resource.DecimalSI), *resource.NewQuantity(128*size.GiB, resource.BinarySI), "", family),
 				},
+				{
+					desc:            "2-pod tier at 0.67 emits 1 full pod and 1 shrunk tail pod",
+					targetNodesCPUs: 10,
+					laStrategy:      strategyFor6vCPUPods(2),
+					multiplier:      ptr.To(0.67),
+					want: GenerateLookaheadPodsWithResources([]apiv1.ResourceList{
+						full6vCPU,
+						{
+							apiv1.ResourceCPU:    *resource.NewMilliQuantity(2040, resource.DecimalSI),
+							apiv1.ResourceMemory: *resource.NewQuantity(7130316*size.KiB, resource.BinarySI),
+						},
+					}, "", family),
+				},
+				{
+					desc:            "3-pod tier at 0.67 drops sub-1-vCPU ghost tail pod",
+					targetNodesCPUs: 10,
+					laStrategy:      strategyFor6vCPUPods(3),
+					multiplier:      ptr.To(0.67),
+					want:            GenerateLookaheadPodsWithResources([]apiv1.ResourceList{full6vCPU, full6vCPU}, "", family),
+				},
+				{
+					desc:            "2-pod tier at 0.33 emits single shrunk pod",
+					targetNodesCPUs: 10,
+					laStrategy:      strategyFor6vCPUPods(2),
+					multiplier:      ptr.To(0.33),
+					want: GenerateLookaheadPodsWithResources([]apiv1.ResourceList{
+						{
+							apiv1.ResourceCPU:    *resource.NewMilliQuantity(3960, resource.DecimalSI),
+							apiv1.ResourceMemory: *resource.NewQuantity(13841203*size.KiB, resource.BinarySI),
+						},
+					}, "", family),
+				},
+				{
+					desc:            "multiplier 0.0 (Stage 3) emits no lookahead pods",
+					targetNodesCPUs: 10,
+					laStrategy:      strategyFor6vCPUPods(3),
+					multiplier:      ptr.To(0.0),
+					want:            nil,
+				},
 			} {
 				t.Run(tc.desc, func(t *testing.T) {
-					mockStrategyProvider := &mockStrategyProvider{}
-					mockStrategyProvider.On("Strategy", family).Return(tc.laStrategy, tc.laStrategyError)
-					p := NewPodProvider(mockStrategyProvider, fakeClusterInfo{}, clock.NewFakePassiveClock(now))
-					got := p.GetLookaheadPods(tc.targetNodesCPUs, "", family)
+					p := NewPodProvider(fakeClusterInfo{}, clock.NewFakePassiveClock(now))
+					multiplier := 1.0
+					if tc.multiplier != nil {
+						multiplier = *tc.multiplier
+					}
+					got := p.GetLookaheadPods(tc.targetNodesCPUs, "", family, tc.laStrategy, multiplier)
 					assert.Equal(t, tc.want, got)
 				})
 			}
@@ -239,10 +291,9 @@ func TestGetLookaheadPodsNewClusterTier(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			mockStrategyProvider := &mockStrategyProvider{}
-			mockStrategyProvider.On("Strategy", family).Return(strategy.LookaheadPodStrategy{Status: strategy.Enabled, TieredStrategy: tieredStrategy}, nil)
-			p := NewPodProvider(mockStrategyProvider, fakeClusterInfo{createTime: tc.createTime}, clock.NewFakePassiveClock(now))
-			got := p.GetLookaheadPods(2, "", family)
+			laStrategy := strategy.LookaheadPodStrategy{Status: strategy.Enabled, TieredStrategy: tieredStrategy}
+			p := NewPodProvider(fakeClusterInfo{createTime: tc.createTime}, clock.NewFakePassiveClock(now))
+			got := p.GetLookaheadPods(2, "", family, laStrategy, 1.0)
 			assert.Equal(t, tc.want, got)
 		})
 	}
@@ -489,16 +540,6 @@ func TestCalculateDecayedPodSizes(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
-}
-
-// mockStrategyProvider is a mock implementation of strategyProvider.
-type mockStrategyProvider struct {
-	mock.Mock
-}
-
-func (m *mockStrategyProvider) Strategy(machineFamily string) (strategy.LookaheadPodStrategy, error) {
-	args := m.Called(machineFamily)
-	return args.Get(0).(strategy.LookaheadPodStrategy), args.Error(1)
 }
 
 // fakeClusterInfo is a fake implementation of clusterInfoProvider.

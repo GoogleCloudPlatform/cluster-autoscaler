@@ -31,12 +31,8 @@ import (
 // are dropped to avoid negligible rounding-artifact tail pods.
 const minTailPodFraction = 0.1
 
-type strategyProvider interface {
-	Strategy(machineFamily string) (strategy.LookaheadPodStrategy, error)
-}
-
 type PodProvider interface {
-	GetLookaheadPods(targetNodesCPU int, workloadIDHash, machineFamily string) []*apiv1.Pod
+	GetLookaheadPods(targetNodesCPU int, workloadIDHash, machineFamily string, laStrategy strategy.LookaheadPodStrategy, multiplier float64) []*apiv1.Pod
 }
 
 type clusterInfoProvider interface {
@@ -44,26 +40,19 @@ type clusterInfoProvider interface {
 }
 
 type podProviderImpl struct {
-	strategyProvider    strategyProvider
 	clusterInfoProvider clusterInfoProvider
 	clock               clock.PassiveClock
 }
 
-func NewPodProvider(strategyProvider strategyProvider, clusterInfoProvider clusterInfoProvider, clock clock.PassiveClock) *podProviderImpl {
+func NewPodProvider(clusterInfoProvider clusterInfoProvider, clock clock.PassiveClock) *podProviderImpl {
 	return &podProviderImpl{
-		strategyProvider:    strategyProvider,
 		clusterInfoProvider: clusterInfoProvider,
 		clock:               clock,
 	}
 }
 
-func (p *podProviderImpl) GetLookaheadPods(targetNodesCPU int, workloadIDHash, machineFamily string) []*apiv1.Pod {
+func (p *podProviderImpl) GetLookaheadPods(targetNodesCPU int, workloadIDHash, machineFamily string, laStrategy strategy.LookaheadPodStrategy, multiplier float64) []*apiv1.Pod {
 	if p == nil {
-		return nil
-	}
-	laStrategy, err := p.strategyProvider.Strategy(machineFamily)
-	if err != nil {
-		klog.Errorf("Error during getting lookahead pods, assuming no lookahead pods: %v", err)
 		return nil
 	}
 	if laStrategy.Status != strategy.Enabled {
@@ -78,9 +67,19 @@ func (p *podProviderImpl) GetLookaheadPods(targetNodesCPU int, workloadIDHash, m
 	if !ok {
 		return nil
 	}
+	baseCount := getLookaheadPodNumber(targetNodesCPU, tier)
+	if multiplier < 1.0 {
+		decayedSizes := calculateDecayedPodSizes(decayedPodSizesOptions{
+			baseCount:   baseCount,
+			podMilliCPU: tier.LookaheadPodMilliCPU,
+			podMemKib:   tier.LookaheadPodMemKib,
+			multiplier:  multiplier,
+		})
+		return GenerateLookaheadPodsWithResources(decayedSizes, workloadIDHash, machineFamily)
+	}
 	cpu := *resource.NewMilliQuantity(int64(tier.LookaheadPodMilliCPU), resource.DecimalSI)
 	memory := *resource.NewQuantity(int64(tier.LookaheadPodMemKib*size.KiB), resource.BinarySI)
-	return GenerateLookaheadPods(getLookaheadPodNumber(targetNodesCPU, tier), cpu, memory, workloadIDHash, machineFamily)
+	return GenerateLookaheadPods(baseCount, cpu, memory, workloadIDHash, machineFamily)
 }
 
 // clusterAge returns the time elapsed since the cluster was created. An unknown (zero) create time

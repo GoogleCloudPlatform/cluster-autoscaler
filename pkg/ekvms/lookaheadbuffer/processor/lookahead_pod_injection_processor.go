@@ -99,6 +99,13 @@ type activityTracker interface {
 	RecordRequestedCPU(requestsByFamily map[string]map[string]apiv1.ResourceList)
 }
 
+// decayController evaluates per-workload lookahead decay multipliers and prunes stale decay
+// state once per autoscaling loop.
+type decayController interface {
+	Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64
+	Reconcile(activeRequests map[string]map[string]apiv1.ResourceList)
+}
+
 // LookaheadPodInjectionProcessor injects lookahead pods to unschedulable pods.
 type LookaheadPodInjectionProcessor struct {
 	laPodProvider        lookaheadbuffer.PodProvider
@@ -123,6 +130,9 @@ type LookaheadPodInjectionProcessor struct {
 	// activityTracker records Signal 2 requested CPU per (machineFamily, workloadID) before limiting.
 	// Optional, may be nil.
 	activityTracker activityTracker
+	// decayController evaluates decay multipliers for eligible workload separations and prunes
+	// inactive workload separations after each loop. Optional, may be nil.
+	decayController decayController
 }
 
 // PodInjectionConfig holds dependencies for LookaheadPodInjectionProcessor.
@@ -146,6 +156,9 @@ type PodInjectionConfig struct {
 	// ActivityTracker records Signal 2 requested CPU per (machineFamily, workloadID) before limiting.
 	// Optional; if nil, Signal 2 activity tracking is skipped.
 	ActivityTracker activityTracker
+	// DecayController evaluates lookahead decay multipliers and prunes inactive workload
+	// separations after each loop. Optional; if nil, full lookahead capacity is used.
+	DecayController decayController
 }
 
 // NewLookaheadPodInjectionProcessor returns an instance of LookaheadPodInjectionProcessor.
@@ -173,29 +186,37 @@ func NewLookaheadPodInjectionProcessor(cfg PodInjectionConfig) *LookaheadPodInje
 		emptyClusterEligibility:     cfg.EmptyClusterEligibility,
 		optionsTracker:              cfg.OptionsTracker,
 		activityTracker:             cfg.ActivityTracker,
+		decayController:             cfg.DecayController,
 	}
 }
 
 // Process updates unschedulablePods by injecting lookahead pods.
 func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, unschedulablePods []*apiv1.Pod) ([]*apiv1.Pod, error) {
-	machineFamiliesWithLAEnabled := map[string]bool{}
+	enabledStrategies := map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{}
 	for _, family := range p.cloudProvider.MachineConfigProvider().ResizableFamilyNames() {
-		status := p.launchStatus(family)
-		if status != lookaheadbuffer_strategy.Enabled {
-			klog.V(4).Infof("Skipping lookahead buffer for %s machine family. Status: %q", family, status)
+		laStrategy, err := p.strategyProvider.Strategy(family)
+		if err != nil {
+			klog.Errorf("Error while fetching lookahead buffer strategy for %s machine family: %v", family, err)
 			continue
 		}
-		machineFamiliesWithLAEnabled[family] = true
+		if laStrategy.Status != lookaheadbuffer_strategy.Enabled {
+			klog.V(4).Infof("Skipping lookahead buffer for %s machine family. Status: %q", family, laStrategy.Status)
+			continue
+		}
+		enabledStrategies[family] = laStrategy
 
 		if p.sampleNodesPerMachineFamily[family] == nil {
 			p.emitLookaheadPodsCountMetric(nil)
 			return unschedulablePods, errors.New("sample node is nil in LookaheadPodInjectionProcessor pod list processor, it should be initialized correctly during the initialization of the processor")
 		}
 	}
-	if len(machineFamiliesWithLAEnabled) == 0 {
-		// Prune tracked activity state if lookahead was disabled at runtime.
+	if len(enabledStrategies) == 0 {
+		// Prune tracked activity and decay state and zero stage gauges if lookahead was disabled at runtime.
 		if p.activityTracker != nil {
 			p.activityTracker.RecordRequestedCPU(nil)
+		}
+		if p.decayController != nil {
+			p.decayController.Reconcile(nil)
 		}
 		p.emitLookaheadPodsCountMetric(nil)
 		return unschedulablePods, nil
@@ -208,8 +229,9 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 	}
 
 	taintConfig := taintutils.NewTaintConfig(autoscalingCtx.AutoscalingOptions)
-	requests := p.podRequestsPerMachineFamilyPerWorkloadID(nodeInfos, &taintConfig, machineFamiliesWithLAEnabled)
-	if len(requests) == 0 && machineFamiliesWithLAEnabled[machinetypes.EK.Name()] && p.emptyClusterEligibility != nil {
+	requests := p.podRequestsPerMachineFamilyPerWorkloadID(nodeInfos, &taintConfig, enabledStrategies)
+	_, ekEnabled := enabledStrategies[machinetypes.EK.Name()]
+	if len(requests) == 0 && ekEnabled && p.emptyClusterEligibility != nil {
 		if workloadID, ok := p.emptyClusterEligibility.EligibleWorkloadID(nodeInfos, &taintConfig); ok {
 			// Without user pods there are no requests. Inject 0 CPUs of EK demand before the limiter so
 			// Autopilot ("") stays exempt and Standard default-ComputeClass clusters obey the workload-separation limit.
@@ -223,7 +245,13 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 	// Backed off workload separations are filtered out after the limit on purpose: to be sure that we have less LA pods in the churny situations
 	// and they are not backfilled by smaller requests.
 	topRequests = p.filterBackedOffWorkloads(topRequests)
-	lookaheadPods := p.createLookaheadPods(autoscalingCtx, topRequests)
+	lookaheadPods := p.createLookaheadPods(autoscalingCtx, topRequests, enabledStrategies)
+	// Reconcile against full requests for activity-aware families (not topRequests) so temporarily
+	// limited or churn-backed-off workload separations keep their decay state (firstSeen and stage)
+	// until they leave the cluster, while families without activityAwareConfig are pruned immediately.
+	if p.decayController != nil {
+		p.decayController.Reconcile(filterOutNonActivityAware(requests, enabledStrategies))
+	}
 
 	p.emitLookaheadPodsCountMetric(lookaheadPods)
 
@@ -254,21 +282,30 @@ func (p *LookaheadPodInjectionProcessor) filterBackedOffWorkloads(requestsPerMac
 	return requestsPerMachineFamilyPerWorkloadID
 }
 
-func (p *LookaheadPodInjectionProcessor) launchStatus(machineFamily string) lookaheadbuffer_strategy.Status {
-	strategy, err := p.strategyProvider.Strategy(machineFamily)
-	if err != nil {
-		klog.Errorf("Error while fetching lookahead buffer strategy: %v", err)
-		return lookaheadbuffer_strategy.Unspecified
+func filterOutNonActivityAware(requests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) map[string]map[string]apiv1.ResourceList {
+	var filtered map[string]map[string]apiv1.ResourceList
+	for family, byWorkload := range requests {
+		laStrategy := enabledStrategies[family]
+		if !laStrategy.HasActivityAwareConfig() {
+			continue
+		}
+		if filtered == nil {
+			filtered = make(map[string]map[string]apiv1.ResourceList)
+		}
+		filtered[family] = byWorkload
 	}
-	return strategy.Status
+	return filtered
 }
 
-func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig, machineFamiliesWithLAEnabled map[string]bool) map[string]map[string]apiv1.ResourceList {
+func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) map[string]map[string]apiv1.ResourceList {
 	mcp := p.cloudProvider.MachineConfigProvider()
 	requests := map[string]map[string]apiv1.ResourceList{}
 	for _, ni := range nodeInfos {
 		machineFamily, err := utils.GetMachineFamilyName(ni.Node())
-		if err != nil || !machineFamiliesWithLAEnabled[machineFamily] {
+		if err != nil {
+			continue
+		}
+		if _, enabled := enabledStrategies[machineFamily]; !enabled {
 			continue
 		}
 
@@ -287,11 +324,22 @@ func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadI
 	return requests
 }
 
-func (p *LookaheadPodInjectionProcessor) createLookaheadPods(ctx *ca_context.AutoscalingContext, requestsPerMachineFamilyPerWorkloadID map[string]map[string]apiv1.ResourceList) []*apiv1.Pod {
+func (p *LookaheadPodInjectionProcessor) createLookaheadPods(ctx *ca_context.AutoscalingContext, requestsPerMachineFamilyPerWorkloadID map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) []*apiv1.Pod {
 	lookaheadPods := []*apiv1.Pod{}
 	for machineFamily, requestsPerWorkloadID := range requestsPerMachineFamilyPerWorkloadID {
+		laStrategy := enabledStrategies[machineFamily]
 		for id, requests := range requestsPerWorkloadID {
-			pods, err := p.createLookaheadPodsForWorkloadID(id, requests, machineFamily, ctx)
+			multiplier := 1.0
+			if p.decayController != nil {
+				multiplier = p.decayController.Multiplier(machineFamily, id, laStrategy)
+			}
+			pods, err := p.createLookaheadPodsForWorkloadID(ctx, podOptions{
+				workloadID:    id,
+				requests:      requests,
+				machineFamily: machineFamily,
+				laStrategy:    laStrategy,
+				multiplier:    multiplier,
+			})
 			if err != nil {
 				klog.Warningf("Couldn't create lookahead pods for workload ID %q and machine family %q: %v", id, machineFamily, err)
 				continue
@@ -305,10 +353,18 @@ func (p *LookaheadPodInjectionProcessor) createLookaheadPods(ctx *ca_context.Aut
 	return lookaheadPods
 }
 
+type podOptions struct {
+	workloadID    string
+	requests      apiv1.ResourceList
+	machineFamily string
+	laStrategy    lookaheadbuffer_strategy.LookaheadPodStrategy
+	multiplier    float64
+}
+
 // createLookaheadPodsForWorkloadID creates lookahead pods for single workload ID.
-func (p *LookaheadPodInjectionProcessor) createLookaheadPodsForWorkloadID(workloadID string, requests apiv1.ResourceList, machineFamily string, ctx *ca_context.AutoscalingContext) ([]*apiv1.Pod, error) {
-	pods := p.laPodProvider.GetLookaheadPods(int(requests.Cpu().Value()), workloadID, machineFamily)
-	return p.adjustForDaemonSets(ctx, pods, workloadID, machineFamily)
+func (p *LookaheadPodInjectionProcessor) createLookaheadPodsForWorkloadID(ctx *ca_context.AutoscalingContext, opts podOptions) ([]*apiv1.Pod, error) {
+	pods := p.laPodProvider.GetLookaheadPods(int(opts.requests.Cpu().Value()), opts.workloadID, opts.machineFamily, opts.laStrategy, opts.multiplier)
+	return p.adjustForDaemonSets(ctx, pods, opts.workloadID, opts.machineFamily)
 }
 
 // adjustForDaemonSets adjusts lookahead pod requests for DaemonSet overhead.

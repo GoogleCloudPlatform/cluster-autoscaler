@@ -505,7 +505,13 @@ func TestPodRequestsPerWorkloadID(t *testing.T) {
 			})
 			callsAfterInit := cp.calls
 			taintsConfig := newTaintsConfig(tc.ignoredTaints)
-			cxWorkloadRequest := p.podRequestsPerMachineFamilyPerWorkloadID(tc.nodeInfos, &taintsConfig, tc.machineFamiliesWithLAEnabled)
+			enabledStrategies := make(map[string]lookaheadbuffer_strategy.LookaheadPodStrategy, len(tc.machineFamiliesWithLAEnabled))
+			for family, enabled := range tc.machineFamiliesWithLAEnabled {
+				if enabled {
+					enabledStrategies[family] = lookaheadbuffer_strategy.LookaheadPodStrategy{Status: lookaheadbuffer_strategy.Enabled}
+				}
+			}
+			cxWorkloadRequest := p.podRequestsPerMachineFamilyPerWorkloadID(tc.nodeInfos, &taintsConfig, enabledStrategies)
 			assert.Equal(t, tc.expectedResourcesPerWID, cxWorkloadRequest)
 			assert.Greater(t, cp.calls, callsAfterInit)
 		})
@@ -1021,7 +1027,12 @@ func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
 				Calculator:     calculator,
 				OptionsTracker: optionsTracker,
 			})
-			got, err := p.createLookaheadPodsForWorkloadID(tt.workloadID, tt.requests, family, ctx)
+			got, err := p.createLookaheadPodsForWorkloadID(ctx, podOptions{
+				workloadID:    tt.workloadID,
+				requests:      tt.requests,
+				machineFamily: family,
+				multiplier:    1.0,
+			})
 			if tt.wantErr {
 				assert.Error(t, err)
 				return
@@ -1041,6 +1052,7 @@ func TestProcess(t *testing.T) {
 		desc                    string
 		launchStatus            lookaheadbuffer_strategy.Status
 		launchStatusByFamily    map[string]lookaheadbuffer_strategy.Status
+		activityAwareConfig     *lookaheadbuffer_strategy.ActivityAwareConfig
 		dsClampingEnabled       bool
 		maxWorkloadSeparations  int
 		crds                    []crd.CRD
@@ -1051,6 +1063,7 @@ func TestProcess(t *testing.T) {
 		lookaheadChurnTracker   lookaheadChurnTracker
 		emptyClusterEligibility EmptyClusterEligibility
 		wantActivityCalls       []map[string]map[string]apiv1.ResourceList
+		wantDecay               *decayExpectation
 		expectedPods            []*apiv1.Pod
 		expectedErr             bool
 	}{
@@ -1247,6 +1260,7 @@ func TestProcess(t *testing.T) {
 			desc                    string
 			launchStatus            lookaheadbuffer_strategy.Status
 			launchStatusByFamily    map[string]lookaheadbuffer_strategy.Status
+			activityAwareConfig     *lookaheadbuffer_strategy.ActivityAwareConfig
 			dsClampingEnabled       bool
 			maxWorkloadSeparations  int
 			crds                    []crd.CRD
@@ -1257,6 +1271,7 @@ func TestProcess(t *testing.T) {
 			lookaheadChurnTracker   lookaheadChurnTracker
 			emptyClusterEligibility EmptyClusterEligibility
 			wantActivityCalls       []map[string]map[string]apiv1.ResourceList
+			wantDecay               *decayExpectation
 			expectedPods            []*apiv1.Pod
 			expectedErr             bool
 		}{
@@ -1396,6 +1411,7 @@ func TestProcess(t *testing.T) {
 						test.BuildTestPod("pod-1", 32000, 100)),
 				},
 				lookaheadChurnTracker: &fakeLookaheadChurnTracker{backedOff: map[string]map[string]bool{family: {"NoSchedule:cloud.google.com/compute-class:autopilot": true}}},
+				activityAwareConfig:   &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true},
 				unschedulablePods:     []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 				wantActivityCalls: []map[string]map[string]apiv1.ResourceList{
 					{
@@ -1411,6 +1427,37 @@ func TestProcess(t *testing.T) {
 							"NoSchedule:cloud.google.com/compute-class:autopilot": {
 								apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
 								apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+							},
+						},
+					},
+				},
+				wantDecay: &decayExpectation{
+					multiplier: 0.67,
+					wantMultiplierCalls: []decayMultiplierCall{
+						{
+							machineFamily: family,
+							strategy: lookaheadbuffer_strategy.LookaheadPodStrategy{
+								Status:              lookaheadbuffer_strategy.Enabled,
+								ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true},
+							},
+						},
+					},
+					wantPodMultipliers: map[string]float64{"": 0.67},
+					wantReconcileCalls: []map[string]map[string]apiv1.ResourceList{
+						{
+							family: {
+								"": {
+									apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+									apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+								},
+								"NoSchedule:workload-separation:yes": {
+									apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+									apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+								},
+								"NoSchedule:cloud.google.com/compute-class:autopilot": {
+									apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+									apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+								},
 							},
 						},
 					},
@@ -1458,6 +1505,26 @@ func TestProcess(t *testing.T) {
 				},
 				lookaheadChurnTracker: &fakeLookaheadChurnTracker{backedOff: map[string]map[string]bool{family: {"NoSchedule:workload-separation:yes": true}}},
 				unschedulablePods:     []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+				wantDecay: &decayExpectation{
+					multiplier: 1.0,
+					wantMultiplierCalls: []decayMultiplierCall{
+						{
+							machineFamily: family,
+							strategy:      lookaheadbuffer_strategy.LookaheadPodStrategy{Status: lookaheadbuffer_strategy.Enabled},
+						},
+						{
+							machineFamily: family,
+							workloadID:    "NoSchedule:cloud.google.com/compute-class:autopilot",
+							strategy:      lookaheadbuffer_strategy.LookaheadPodStrategy{Status: lookaheadbuffer_strategy.Enabled},
+						},
+					},
+					wantPodMultipliers: map[string]float64{
+						"": 1.0,
+						"NoSchedule:cloud.google.com/compute-class:autopilot": 1.0,
+					},
+					// ActivityAwareConfig is nil (V2 strategy), so Reconcile receives nil to prune any stale decay state.
+					wantReconcileCalls: []map[string]map[string]apiv1.ResourceList{nil},
+				},
 				expectedPods: []*apiv1.Pod{
 					lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, family),
 					lookaheadbuffer.BuildTestLookaheadPod("NoSchedule:cloud.google.com/compute-class:autopilot", 1000, 1000, family, lookaheadbuffer.WithPosition(0)),
@@ -1561,6 +1628,10 @@ func TestProcess(t *testing.T) {
 				},
 				unschedulablePods: []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 				wantActivityCalls: []map[string]map[string]apiv1.ResourceList{{}},
+				wantDecay: &decayExpectation{
+					multiplier:         0.67,
+					wantReconcileCalls: []map[string]map[string]apiv1.ResourceList{nil},
+				},
 				expectedPods: []*apiv1.Pod{
 					test.BuildTestPod("pod-1", 100, 100),
 				},
@@ -1736,9 +1807,15 @@ func TestProcess(t *testing.T) {
 			laPodProvider := fakeLookaheadPodProvider{newClusterPods: 1}
 			strategyProvider := &mockStrategyProvider{}
 			for family, status := range tc.launchStatusByFamily {
-				strategyProvider.On("Strategy", family).Return(lookaheadbuffer_strategy.LookaheadPodStrategy{Status: status}, nil)
+				strategyProvider.On("Strategy", family).Return(lookaheadbuffer_strategy.LookaheadPodStrategy{
+					Status:              status,
+					ActivityAwareConfig: tc.activityAwareConfig,
+				}, nil)
 			}
-			strategyProvider.On("Strategy", mock.Anything).Return(lookaheadbuffer_strategy.LookaheadPodStrategy{Status: tc.launchStatus}, nil)
+			strategyProvider.On("Strategy", mock.Anything).Return(lookaheadbuffer_strategy.LookaheadPodStrategy{
+				Status:              tc.launchStatus,
+				ActivityAwareConfig: tc.activityAwareConfig,
+			}, nil)
 
 			metrics := &mockMetrics{}
 			metrics.On("UpdateLookaheadPodsCount", mock.Anything).Once()
@@ -1767,6 +1844,11 @@ func TestProcess(t *testing.T) {
 				tracker = &fakeActivityTracker{}
 				cfg.ActivityTracker = tracker
 			}
+			var decayCtrl *fakeDecayController
+			if tc.wantDecay != nil {
+				decayCtrl = &fakeDecayController{multiplier: tc.wantDecay.multiplier}
+				cfg.DecayController = decayCtrl
+			}
 			p := NewLookaheadPodInjectionProcessor(cfg)
 
 			callsAfterInit := cp.calls
@@ -1783,6 +1865,17 @@ func TestProcess(t *testing.T) {
 			if tracker != nil {
 				diff := cmp.Diff(tc.wantActivityCalls, tracker.calls, cmpopts.EquateEmpty())
 				assert.Emptyf(t, diff, "p.Process(%q) RecordRequestedCPU calls diff (-want +got):\n%s", tc.desc, diff)
+			}
+			if decayCtrl != nil {
+				assert.ElementsMatch(t, tc.wantDecay.wantMultiplierCalls, decayCtrl.multiplierCalls)
+				diff := cmp.Diff(tc.wantDecay.wantPodMultipliers, laPodProvider.multipliers, cmpopts.EquateEmpty())
+				assert.Emptyf(t, diff, "p.Process(%q) PodProvider multipliers diff (-want +got):\n%s", tc.desc, diff)
+				diff = cmp.Diff(tc.wantDecay.wantReconcileCalls, decayCtrl.reconcileCalls)
+				assert.Emptyf(t, diff, "p.Process(%q) Reconcile calls diff (-want +got):\n%s", tc.desc, diff)
+			} else {
+				for workloadID, mult := range laPodProvider.multipliers {
+					assert.Equal(t, 1.0, mult, "p.Process(%q) workloadID %q multiplier without DecayController", tc.desc, workloadID)
+				}
 			}
 		})
 	}
@@ -2008,10 +2101,16 @@ type fakeLookaheadPodProvider struct {
 	newClusterPods int
 	// podRequests overrides the default 1000m / 1000B lookahead pod size when non-nil.
 	podRequests apiv1.ResourceList
+	// multipliers records the multiplier passed per workloadID in GetLookaheadPods calls.
+	multipliers map[string]float64
 }
 
 // GetLookaheadPods returns lookahead pods number equal to floor(cpus/32), or newClusterPods for 0 CPUs.
-func (s *fakeLookaheadPodProvider) GetLookaheadPods(cpus int, workloadID, machineFamily string) []*apiv1.Pod {
+func (s *fakeLookaheadPodProvider) GetLookaheadPods(cpus int, workloadID, machineFamily string, _ lookaheadbuffer_strategy.LookaheadPodStrategy, multiplier float64) []*apiv1.Pod {
+	if s.multipliers == nil {
+		s.multipliers = map[string]float64{}
+	}
+	s.multipliers[workloadID] = multiplier
 	laNum := cpus / 32
 	if cpus == 0 {
 		laNum = s.newClusterPods
@@ -2287,4 +2386,47 @@ func (f *fakeActivityTracker) RecordRequestedCPU(requestsByFamily map[string]map
 		}
 	}
 	f.calls = append(f.calls, copied)
+}
+
+type decayExpectation struct {
+	multiplier          float64
+	wantMultiplierCalls []decayMultiplierCall
+	wantPodMultipliers  map[string]float64
+	wantReconcileCalls  []map[string]map[string]apiv1.ResourceList
+}
+
+type decayMultiplierCall struct {
+	machineFamily string
+	workloadID    string
+	strategy      lookaheadbuffer_strategy.LookaheadPodStrategy
+}
+
+type fakeDecayController struct {
+	multiplier      float64
+	multiplierCalls []decayMultiplierCall
+	reconcileCalls  []map[string]map[string]apiv1.ResourceList
+}
+
+func (f *fakeDecayController) Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64 {
+	f.multiplierCalls = append(f.multiplierCalls, decayMultiplierCall{
+		machineFamily: machineFamily,
+		workloadID:    workloadID,
+		strategy:      laStrategy,
+	})
+	return f.multiplier
+}
+
+func (f *fakeDecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList) {
+	if activeRequests == nil {
+		f.reconcileCalls = append(f.reconcileCalls, nil)
+		return
+	}
+	copied := make(map[string]map[string]apiv1.ResourceList, len(activeRequests))
+	for family, byWorkload := range activeRequests {
+		copied[family] = make(map[string]apiv1.ResourceList, len(byWorkload))
+		for workloadID, res := range byWorkload {
+			copied[family][workloadID] = res.DeepCopy()
+		}
+	}
+	f.reconcileCalls = append(f.reconcileCalls, copied)
 }
