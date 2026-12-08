@@ -93,10 +93,9 @@ func (o *organizer) OrganizeByCrds(nodeGroups []cloudprovider.NodeGroup, crds []
 		nodeGroups = nonMatchingNodeGroups
 	}
 	if len(nodeGroups) > 0 {
-		if o.provider.IsResizableVmEnabledInAutopilot(machinetypes.EK.Name()) {
-			// When EKs are enabled, prioritize EKs over E2s for NGs without CCC label.
-			organizedByFamily := o.organizeByMachineFamily(nodeGroups, machinetypes.EK)
-			organizedByCrd = append(organizedByCrd, organizedByFamily)
+		if prioritizedFamilies := DefaultPrioritizedFamilies(o.provider); len(prioritizedFamilies) > 0 {
+			organizedByFamilies := o.organizeByMachineFamily(nodeGroups, prioritizedFamilies...)
+			organizedByCrd = append(organizedByCrd, organizedByFamilies)
 		} else {
 			organizedByCrd = append(organizedByCrd, [][]cloudprovider.NodeGroup{nodeGroups})
 		}
@@ -183,6 +182,17 @@ func PrioritizedFamiliesForRule(rule rules.Rule, provider PodFamilyProvider) []m
 		if families, err := rule.PodFamilyMachineFamilies(); err == nil {
 			return slices.Clone(families)
 		}
+	}
+	return nil
+}
+
+// DefaultPrioritizedFamilies returns the ordered list of machine families that
+// should be prioritized for node groups without a matching ComputeClass, based
+// on the current provider configuration.
+func DefaultPrioritizedFamilies(provider PodFamilyProvider) []machinetypes.MachineFamily {
+	if provider != nil && provider.IsResizableVmEnabledInAutopilot(machinetypes.EK.Name()) {
+		// When EKs are enabled, prioritize EKs over E2s for NGs without CCC label.
+		return []machinetypes.MachineFamily{machinetypes.EK}
 	}
 	return nil
 }

@@ -2287,6 +2287,51 @@ func TestPrioritizedFamiliesForRule(t *testing.T) {
 	}
 }
 
+func TestDefaultPrioritizedFamilies(t *testing.T) {
+	testCases := []struct {
+		name         string
+		setupMock    func(*MockGKEProvider)
+		wantFamilies []machinetypes.MachineFamily
+	}{
+		{
+			name:         "nil provider returns nil",
+			wantFamilies: nil,
+		},
+		{
+			name:         "EK disabled returns nil",
+			setupMock:    func(*MockGKEProvider) {},
+			wantFamilies: nil,
+		},
+		{
+			name: "EK enabled only within pod family returns nil",
+			setupMock: func(m *MockGKEProvider) {
+				m.SetResizableVmWithinPodFamilyEnabled(machinetypes.EK.Name(), true)
+			},
+			wantFamilies: nil,
+		},
+		{
+			name: "EK enabled in Autopilot returns EK",
+			setupMock: func(m *MockGKEProvider) {
+				m.SetResizableVmInAutopilotEnabled(machinetypes.EK.Name(), true)
+			},
+			wantFamilies: []machinetypes.MachineFamily{machinetypes.EK},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var provider PodFamilyProvider
+			if tc.setupMock != nil {
+				mock := NewMockGKEProvider(nil, machinetypes.E2)
+				tc.setupMock(mock)
+				provider = mock
+			}
+			got := DefaultPrioritizedFamilies(provider)
+			assert.Equal(t, tc.wantFamilies, got)
+		})
+	}
+}
+
 func stringPtr(s string) *string {
 	return &s
 }
