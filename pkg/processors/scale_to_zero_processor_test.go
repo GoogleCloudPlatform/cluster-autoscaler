@@ -16,7 +16,9 @@ package processors
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -462,6 +464,8 @@ func TestScaleToZeroProcessor(t *testing.T) {
 			metricsFilter := filter.NewMetricsFilter()
 			proc := NewScaleToZeroPodListProcessor(metricsFilter, 5*time.Minute, systempods.NewClassifier([]string{metav1.NamespaceSystem}))
 			proc.emptySince = time.Now().Add(-1 * tc.emptyFor)
+			// Start from the opposite state so tests catch missing Store(true)/Store(false) updates.
+			proc.podsFilteredOut.Store(!tc.expectSystemPodsFiltered)
 
 			newUnschedulable, err := proc.Process(context.TODO(), autoscalingCtx, tc.unschedulablePods, tc.otherPendingPods)
 			assert.NoError(t, err)
@@ -592,5 +596,91 @@ func TestDrainableConcurrentWithProcess(t *testing.T) {
 
 	if got := proc.Drainable(nil, nil, nil).Outcome; got != drainability.SkipDrain {
 		t.Errorf("proc.Drainable().Outcome = %v, want %v", got, drainability.SkipDrain)
+	}
+}
+
+type errorClusterSnapshot struct {
+	clustersnapshot.ClusterSnapshot
+	listErr   error
+	commitErr error
+}
+
+func (s *errorClusterSnapshot) ListNodeInfos() ([]*framework.NodeInfo, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	return s.ClusterSnapshot.ListNodeInfos()
+}
+
+func (s *errorClusterSnapshot) Commit() error {
+	if s.commitErr != nil {
+		return s.commitErr
+	}
+	return s.ClusterSnapshot.Commit()
+}
+
+func TestFilterOutSystemPodsUserPodAbort(t *testing.T) {
+	snapshot := testsnapshot.NewTestSnapshotOrDie(t)
+	if err := snapshot.AddNodeInfo(mixedNode); err != nil {
+		t.Fatalf("snapshot.AddNodeInfo(%q) failed: %v", mixedNode.Node().Name, err)
+	}
+
+	proc := NewScaleToZeroPodListProcessor(filter.NewMetricsFilter(), 5*time.Minute, systempods.NewClassifier([]string{metav1.NamespaceSystem}))
+	filtered, err := proc.filterOutSystemPods(snapshot)
+	if err != nil {
+		t.Errorf("proc.filterOutSystemPods(%q) err = %v, want nil", mixedNode.Node().Name, err)
+	}
+	if filtered {
+		t.Errorf("proc.filterOutSystemPods(%q) filtered = true, want false", mixedNode.Node().Name)
+	}
+	validateSnapshotState(t, []*framework.NodeInfo{mixedNode}, snapshot, false)
+}
+
+func TestProcessClearsPodsFilteredOutOnSnapshotErrors(t *testing.T) {
+	pendingSystemPod := buildTestPod(metav1.NamespaceSystem, "kube-dns")
+	tests := []struct {
+		name      string
+		listErr   error
+		commitErr error
+		wantErr   bool
+		wantPods  []*apiv1.Pod
+	}{
+		{
+			name:     "list_node_infos_error",
+			listErr:  errors.New("list node infos failed"),
+			wantPods: []*apiv1.Pod{pendingSystemPod},
+		},
+		{
+			name:      "commit_error",
+			commitErr: errors.New("commit failed"),
+			wantErr:   true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			baseSnapshot := testsnapshot.NewTestSnapshotOrDie(t)
+			if err := baseSnapshot.AddNodeInfo(systemOnlyNode); err != nil {
+				t.Fatalf("baseSnapshot.AddNodeInfo(%q) failed: %v", systemOnlyNode.Node().Name, err)
+			}
+			snapshot := &errorClusterSnapshot{
+				ClusterSnapshot: baseSnapshot,
+				listErr:         tc.listErr,
+				commitErr:       tc.commitErr,
+			}
+			proc := NewScaleToZeroPodListProcessor(filter.NewMetricsFilter(), 5*time.Minute, systempods.NewClassifier([]string{metav1.NamespaceSystem}))
+			proc.emptySince = time.Now().Add(-time.Hour)
+			proc.podsFilteredOut.Store(true)
+
+			gotPods, err := proc.Process(t.Context(), &ca_context.AutoscalingContext{ClusterSnapshot: snapshot}, []*apiv1.Pod{pendingSystemPod}, nil)
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Errorf("proc.Process() [%s] err = %v, wantErr = %t", tc.name, err, tc.wantErr)
+			}
+			if !slices.Equal(gotPods, tc.wantPods) {
+				t.Errorf("proc.Process() [%s] pods = %v, want %v", tc.name, gotPods, tc.wantPods)
+			}
+			if got := proc.Drainable(nil, nil, systemOnlyNode).Outcome; got != drainability.UndefinedOutcome {
+				t.Errorf("proc.Drainable() [%s] Outcome = %v, want %v", tc.name, got, drainability.UndefinedOutcome)
+			}
+		})
 	}
 }
