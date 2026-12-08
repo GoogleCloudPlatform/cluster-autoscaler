@@ -248,6 +248,9 @@ func (p *LookaheadPodInjectionProcessor) createLookaheadPodsForWorkloadID(worklo
 
 // subtractDaemonSet subtracts DaemonSet resource usage from lookahead pods to avoid overprovisioning and avoid having unschedulable lookahead pod indefinitely.
 func (p *LookaheadPodInjectionProcessor) subtractDaemonSet(ctx *ca_context.AutoscalingContext, pods []*apiv1.Pod, workloadID, machineFamily string) ([]*apiv1.Pod, error) {
+	if len(pods) == 0 {
+		return nil, nil
+	}
 	dsSize, err := p.getTargetDaemonSetSize(ctx, podrequirements.WorkloadIDToTolerations(workloadID), machineFamily)
 	if err != nil {
 		return nil, err

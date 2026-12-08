@@ -118,6 +118,24 @@ func TestGetLookaheadPods(t *testing.T) {
 					want: nil,
 				},
 				{
+					desc:            "no matching tier",
+					targetNodesCPUs: 0,
+					laStrategy: strategy.LookaheadPodStrategy{
+						Status: strategy.Enabled,
+						TieredStrategy: &strategy.TieredStrategy{
+							Tiers: []strategy.Tier{
+								{
+									NumLookaheadPods:     1,
+									LookaheadPodMilliCPU: 8000,
+									LookaheadPodMemKib:   32 * 1024 * 1024,
+									MinTargetNodesCPU:    1,
+								},
+							},
+						},
+					},
+					want: nil,
+				},
+				{
 					desc:            "1 la pod in first tier",
 					targetNodesCPUs: 50,
 					laStrategy: strategy.LookaheadPodStrategy{
@@ -329,6 +347,15 @@ func TestGetLookaheadPodNumber(t *testing.T) {
 				MaxLookaheadCPU:        10,
 			},
 			want: 5,
+		},
+		{
+			desc: "lookaheadPodMilliCpu=0_zero_pods",
+			tier: strategy.Tier{
+				NumLookaheadPods:       0,
+				LookaheadPodPercentage: 0,
+				LookaheadPodMilliCPU:   0,
+			},
+			want: 0,
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {

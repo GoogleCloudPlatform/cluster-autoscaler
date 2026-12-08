@@ -784,6 +784,15 @@ func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
 			want:       []*apiv1.Pod{},
 		},
 		{
+			name:       "no lookahead pods - daemonsets are not listed",
+			workloadID: "",
+			requests: apiv1.ResourceList{
+				apiv1.ResourceCPU: *resource.NewMilliQuantity(0, resource.DecimalSI),
+			},
+			dsListErr: errors.New("error listing daemonsets"),
+			want:      []*apiv1.Pod{},
+		},
+		{
 			name:       "lookahead pod",
 			workloadID: "",
 			requests: apiv1.ResourceList{

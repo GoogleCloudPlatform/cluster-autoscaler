@@ -119,20 +119,21 @@ func (lps *LookaheadPodStrategy) HasTieredStrategy() bool {
 
 // GetTier returns NewClusterTier if clusterAge is less than NewClusterMaxAgeHours and totalCores >=
 // its MinTargetNodesCPU. Otherwise, it returns the largest tier with MinTargetNodesCPU <= totalCores;
-// tiers are assumed sorted in descending order.
-func (ts *TieredStrategy) GetTier(totalCores int, clusterAge time.Duration) (Tier, error) {
+// tiers are assumed sorted in descending order. Returns false if ts is nil or no tier matches.
+func (ts *TieredStrategy) GetTier(totalCores int, clusterAge time.Duration) (Tier, bool) {
 	if ts == nil {
-		return Tier{}, errors.New("TieredStrategy is nil. Use HasTieredStrategy before calling GetTier")
+		return Tier{}, false
 	}
 	newClusterMaxAge := time.Duration(ts.NewClusterMaxAgeHours) * time.Hour
 	if ts.NewClusterTier != nil && clusterAge < newClusterMaxAge && totalCores >= ts.NewClusterTier.MinTargetNodesCPU {
 		klog.V(4).Infof("Using new-cluster lookahead tier: cluster age %v < %v", clusterAge, newClusterMaxAge)
-		return *ts.NewClusterTier, nil
+		return *ts.NewClusterTier, true
 	}
 	for _, tier := range ts.Tiers {
 		if totalCores >= tier.MinTargetNodesCPU {
-			return tier, nil
+			return tier, true
 		}
 	}
-	return Tier{}, fmt.Errorf("no matching tier found for %d cores. The tier configuration is invalid", totalCores)
+	klog.V(4).Infof("No matching lookahead tier found for %d cores", totalCores)
+	return Tier{}, false
 }

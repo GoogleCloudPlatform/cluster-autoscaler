@@ -69,9 +69,8 @@ func (p *podProviderImpl) GetLookaheadPods(targetNodesCPU int, workloadIDHash, m
 		klog.Warning("Lookahead is enabled but no tiered strategy is defined. Skipping lookahead pods")
 		return nil
 	}
-	tier, err := laStrategy.TieredStrategy.GetTier(targetNodesCPU, p.clusterAge())
-	if err != nil {
-		klog.Errorf("Error during getting tier for lookahead pods tieredStrategy, assuming no lookahead pods: %v", err)
+	tier, ok := laStrategy.TieredStrategy.GetTier(targetNodesCPU, p.clusterAge())
+	if !ok {
 		return nil
 	}
 	cpu := *resource.NewMilliQuantity(int64(tier.LookaheadPodMilliCPU), resource.DecimalSI)
@@ -90,6 +89,10 @@ func (p *podProviderImpl) clusterAge() time.Duration {
 }
 
 func getLookaheadPodNumber(targetNodesCPU int, tier strategy.Tier) int {
+	// Tiers without lookahead pods, like the lowest tier that empty clusters get, don't need a pod size.
+	if tier.NumLookaheadPods <= 0 && tier.LookaheadPodPercentage <= 0 {
+		return 0
+	}
 	if tier.LookaheadPodMilliCPU == 0 {
 		klog.Warning("LookaheadPodMilliCpu is 0, cannot calculate lookahead pod number from CPU-based settings. Returning a fixed number of lookahead pods")
 		return tier.NumLookaheadPods
