@@ -395,13 +395,12 @@ func TestSelectTier(t *testing.T) {
 		lps             LookaheadPodStrategy
 		targetNodesCpus int
 		wantTier        Tier
-		wantErr         bool
+		wantOK          bool
 	}{
 		{
-			desc:     "calling SelectTiers on LPS with nil tiered strategy",
-			lps:      LookaheadPodStrategy{},
-			wantTier: Tier{},
-			wantErr:  true,
+			desc:   "calling SelectTiers on LPS with nil tiered strategy",
+			lps:    LookaheadPodStrategy{},
+			wantOK: false,
 		},
 		{
 			desc: "LPS with no tiers defined",
@@ -410,8 +409,7 @@ func TestSelectTier(t *testing.T) {
 					Tiers: []Tier{},
 				},
 			},
-			wantTier: Tier{},
-			wantErr:  true,
+			wantOK: false,
 		},
 		{
 			desc: "Selects small tier",
@@ -440,6 +438,7 @@ func TestSelectTier(t *testing.T) {
 				LookaheadPodMemKib:   32 * size.GiB / size.KiB,
 				MinTargetNodesCPU:    0,
 			},
+			wantOK: true,
 		},
 		{
 			desc: "Selects large tier",
@@ -468,6 +467,7 @@ func TestSelectTier(t *testing.T) {
 				LookaheadPodMemKib:   128 * size.GiB / size.KiB,
 				MinTargetNodesCPU:    400,
 			},
+			wantOK: true,
 		},
 		{
 			desc: "no matching tier",
@@ -484,17 +484,12 @@ func TestSelectTier(t *testing.T) {
 				},
 			},
 			targetNodesCpus: 0,
-			wantTier:        Tier{},
-			wantErr:         true,
+			wantOK:          false,
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			tier, err := tc.lps.TieredStrategy.GetTier(tc.targetNodesCpus, 0)
-			if tc.wantErr {
-				assert.Error(t, err)
-				return
-			}
-			assert.NoError(t, err)
+			tier, ok := tc.lps.TieredStrategy.GetTier(tc.targetNodesCpus, 0)
+			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.wantTier, tier)
 		})
 	}
@@ -586,8 +581,8 @@ func TestGetTierNewClusterTier(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			got, err := tc.tieredStrategy.GetTier(tc.targetNodesCPUs, tc.clusterAge)
-			assert.NoError(t, err)
+			got, ok := tc.tieredStrategy.GetTier(tc.targetNodesCPUs, tc.clusterAge)
+			assert.True(t, ok)
 			assert.Equal(t, tc.want, got)
 		})
 	}
