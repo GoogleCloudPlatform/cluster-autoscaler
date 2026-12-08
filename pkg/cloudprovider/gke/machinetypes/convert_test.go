@@ -2229,6 +2229,38 @@ func TestToMachineFamilyObject_MachineTypes(t *testing.T) {
 			},
 		},
 		{
+			name: "Machine type with optional local SSD gets only the non-zero count",
+			input: &mcv1.MachineFamily{
+				Name: "g2",
+				MachineTypes: []mcv1.MachineType{
+					{
+						Name: "g2-standard-8",
+						Resources: mcv1.MachineResources{
+							CPUs:   8,
+							Memory: 32,
+							LocalSSDConfig: &mcv1.LocalSSDConfig{
+								DefaultCount:    0,
+								AvailableCounts: []int64{0, 1},
+								DiskSize:        375,
+							},
+						},
+					},
+				},
+			},
+			want: MachineFamily{
+				name: "g2",
+				autoprovisionedMachineTypes: map[string]MachineType{
+					"g2-standard-8": func() MachineType {
+						mt := newTestMachineTypeInfo("g2-standard-8", 8, 32).
+							withAllowedEphemeralLocalSsdCounts(1)
+						mt.ephemeralLocalSsdCfg.diskSize = 375
+						return mt
+					}(),
+				},
+				supportedCpuPlatforms: noPlatformSupported,
+			},
+		},
+		{
 			name: "Machine types with properties assigned to other types due to NAP disabled",
 			input: &mcv1.MachineFamily{
 				Name: "c3",
@@ -2933,6 +2965,28 @@ func TestExtractSsdConfig(t *testing.T) {
 			name:  "default with no allowed counts is not fixed",
 			input: &mcv1.LocalSSDConfig{DefaultCount: 2, AvailableCounts: nil, DiskSize: 375},
 			want:  &ephemeralLocalSsdConfig{diskSize: 375},
+		},
+		{
+			name:  "zero count is skipped",
+			input: &mcv1.LocalSSDConfig{DefaultCount: 0, AvailableCounts: []int64{0, 2}, DiskSize: 375},
+			want:  &ephemeralLocalSsdConfig{allowedDiskCounts: map[int]bool{2: true}, diskSize: 375},
+		},
+		{
+			name:  "only zero count leaves no allowed counts",
+			input: &mcv1.LocalSSDConfig{DefaultCount: 0, AvailableCounts: []int64{0}, DiskSize: 375},
+			want:  &ephemeralLocalSsdConfig{diskSize: 375},
+		},
+		{
+			name:  "default with zero and one more allowed count is not fixed",
+			input: &mcv1.LocalSSDConfig{DefaultCount: 2, AvailableCounts: []int64{0, 2}, DiskSize: 375},
+			want:  &ephemeralLocalSsdConfig{allowedDiskCounts: map[int]bool{2: true}, diskSize: 375},
+		},
+		{
+			// A negative count is not a valid value. This case only pins that
+			// nothing other than 0 is filtered.
+			name:  "values other than zero are not filtered",
+			input: &mcv1.LocalSSDConfig{DefaultCount: 0, AvailableCounts: []int64{-1, 2}, DiskSize: 375},
+			want:  &ephemeralLocalSsdConfig{allowedDiskCounts: map[int]bool{-1: true, 2: true}, diskSize: 375},
 		},
 	}
 
