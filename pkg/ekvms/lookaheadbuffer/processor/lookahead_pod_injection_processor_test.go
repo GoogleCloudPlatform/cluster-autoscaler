@@ -491,16 +491,19 @@ func TestPodRequestsPerWorkloadID(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			cccLister := lister.NewMockCrdListerWithLabel(tc.crds, gkelabels.ComputeClassLabel)
 			mcp := machinetypes.NewMachineConfigProvider(nil)
+			cp := &fakeCloudProvider{mcp: mcp}
 			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
-				Limiter:               &mockWorkloadSeparationLimiter{limit: 10},
-				MachineConfigProvider: mcp,
-				SystemPodsClassifier:  systempods.NewClassifier([]string{"kube-system"}),
-				CCCLister:             cccLister,
-				Calculator:            calculator_test.NewWithProvider(mcp),
+				Limiter:              &mockWorkloadSeparationLimiter{limit: 10},
+				CloudProvider:        cp,
+				SystemPodsClassifier: systempods.NewClassifier([]string{"kube-system"}),
+				CCCLister:            cccLister,
+				Calculator:           calculator_test.NewWithProvider(mcp),
 			})
+			callsAfterInit := cp.calls
 			taintsConfig := newTaintsConfig(tc.ignoredTaints)
 			cxWorkloadRequest := p.podRequestsPerMachineFamilyPerWorkloadID(tc.nodeInfos, &taintsConfig, tc.machineFamiliesWithLAEnabled)
 			assert.Equal(t, tc.expectedResourcesPerWID, cxWorkloadRequest)
+			assert.Greater(t, cp.calls, callsAfterInit)
 		})
 	}
 }
@@ -911,9 +914,9 @@ func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
 			mcp := machinetypes.NewMachineConfigProvider(nil)
 			calculator := calculator_test.NewWithProvider(mcp)
 			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
-				PodProvider:           &fakeLookaheadPodProvider{},
-				MachineConfigProvider: mcp,
-				Calculator:            calculator,
+				PodProvider:   &fakeLookaheadPodProvider{},
+				CloudProvider: &fakeCloudProvider{mcp: mcp},
+				Calculator:    calculator,
 			})
 			got, err := p.createLookaheadPodsForWorkloadID(tt.workloadID, tt.requests, machinetypes.EK.Name(), ctx)
 			if tt.wantErr {
@@ -1593,11 +1596,12 @@ func TestProcess(t *testing.T) {
 
 			cccLister := lister.NewMockCrdListerWithLabel(tc.crds, gkelabels.ComputeClassLabel)
 			mcp := machinetypes.NewMachineConfigProvider(nil)
+			cp := &fakeCloudProvider{mcp: mcp}
 			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
 				PodProvider:             &laPodProvider,
 				StrategyProvider:        strategyProvider,
 				Limiter:                 &mockWorkloadSeparationLimiter{limit: tc.maxWorkloadSeparations},
-				MachineConfigProvider:   mcp,
+				CloudProvider:           cp,
 				SystemPodsClassifier:    systempods.NewClassifier([]string{"kube-system"}),
 				CCCLister:               cccLister,
 				Calculator:              calculator_test.NewWithProvider(mcp),
@@ -1606,6 +1610,7 @@ func TestProcess(t *testing.T) {
 				EmptyClusterEligibility: tc.emptyClusterEligibility,
 			})
 
+			callsAfterInit := cp.calls
 			actualPods, actualErr := p.Process(context.TODO(), ctx, tc.unschedulablePods)
 			if tc.expectedErr {
 				assert.Error(t, actualErr)
@@ -1614,6 +1619,7 @@ func TestProcess(t *testing.T) {
 			}
 
 			assert.ElementsMatch(t, actualPods, tc.expectedPods)
+			assert.Greater(t, cp.calls, callsAfterInit)
 			metrics.AssertExpectations(t)
 		})
 	}
@@ -1660,10 +1666,10 @@ func TestProcessMetricsOnErrors(t *testing.T) {
 				getMaxResizableVmSizeErr: tc.calculatorErr,
 			}
 			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
-				StrategyProvider:      strategyProvider,
-				MachineConfigProvider: mcp,
-				Calculator:            mockCalc,
-				Metrics:               metrics,
+				StrategyProvider: strategyProvider,
+				CloudProvider:    &fakeCloudProvider{mcp: mcp},
+				Calculator:       mockCalc,
+				Metrics:          metrics,
 			})
 
 			ctx := &ca_context.AutoscalingContext{}
@@ -2084,4 +2090,14 @@ type fakeEmptyClusterEligibility struct {
 
 func (f *fakeEmptyClusterEligibility) EligibleWorkloadID(_ []*framework.NodeInfo, _ *taintutils.TaintConfig) (string, bool) {
 	return f.workloadID, f.ok
+}
+
+type fakeCloudProvider struct {
+	mcp   *machinetypes.MachineConfigProvider
+	calls int
+}
+
+func (f *fakeCloudProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {
+	f.calls++
+	return f.mcp
 }
