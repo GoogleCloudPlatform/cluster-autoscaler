@@ -152,10 +152,8 @@ func (g *GkeDebuggingSnapshot) Cleanup() {
 	// the GKE Snapshot is cleaned without changing the pointer reference to the OSS snapshot object.
 	// OSS snapshotter continues to work with the older OSS snapshot pointer reference
 	ossDebugSnapshot := g.DebuggingSnapshotImpl
-	cacheTemplateNodesUsedByNAP := g.CacheTemplateNodesUsedByNAP
 	*g = GkeDebuggingSnapshot{}
 	g.DebuggingSnapshotImpl = ossDebugSnapshot
-	g.CacheTemplateNodesUsedByNAP = cacheTemplateNodesUsedByNAP
 	g.DebuggingSnapshotImpl.Cleanup()
 }
 

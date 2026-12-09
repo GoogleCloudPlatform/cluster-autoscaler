@@ -33,29 +33,22 @@ type GkeDebuggingSnapshotter struct {
 	gkeDebuggingSnapshot *GkeDebuggingSnapshot
 }
 
-// CacheTemplateNodeLastUsedByNAP caches the last used set of Template Nodes by NAP for scale up
+// CacheTemplateNodeLastUsedByNAP captures the template nodes used by NAP during active snapshot collection.
 func (g *GkeDebuggingSnapshotter) CacheTemplateNodeLastUsedByNAP(templates map[string]*framework.NodeInfo) {
 	g.Mutex.Lock()
 	defer g.Mutex.Unlock()
-	if g.isSnapshotterDisabledNoLock() {
+	if !g.IsDataCollectionAllowedNoLock() {
 		return
 	}
 
 	g.gkeDebuggingSnapshot.CacheTemplateNodeLastUsedByNAP(templates)
+	*g.State = debuggingsnapshot.DATA_COLLECTED
 }
 
 // isSnapshotterDisabledNoLock checked if the snapshotter is not in disabled state
 // This means it will be able to use captured data at some point
 func (g *GkeDebuggingSnapshotter) isSnapshotterDisabledNoLock() bool {
 	return *g.State == debuggingsnapshot.SNAPSHOTTER_DISABLED
-}
-
-// IsSnapshotterDisabled checked if the snapshotter is not in disabled state
-// This means it will be able to use captured data at some point
-func (g *GkeDebuggingSnapshotter) IsSnapshotterDisabled() bool {
-	g.Mutex.Lock()
-	defer g.Mutex.Unlock()
-	return g.isSnapshotterDisabledNoLock()
 }
 
 // SetUpdateInfoFetcher is the impl to capture UpdateInfoFetcher

@@ -115,3 +115,22 @@ func TestEmptyDataNoError(t *testing.T) {
 	assert.False(t, err)
 	assert.NotNil(t, op)
 }
+
+func TestCleanupClearsNAPTemplates(t *testing.T) {
+	ossSnapshot := &debuggingsnapshot.DebuggingSnapshotImpl{}
+	snapshot := &GkeDebuggingSnapshot{
+		DebuggingSnapshotImpl: ossSnapshot,
+	}
+	nodeInfo := framework.NewTestNodeInfo(&v1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "nap-template-node"},
+	})
+	snapshot.CacheTemplateNodeLastUsedByNAP(map[string]*framework.NodeInfo{
+		"nap-ng": nodeInfo,
+	})
+	assert.Len(t, snapshot.CacheTemplateNodesUsedByNAP, 1)
+
+	snapshot.Cleanup()
+
+	assert.Nil(t, snapshot.CacheTemplateNodesUsedByNAP)
+	assert.Same(t, ossSnapshot, snapshot.DebuggingSnapshotImpl)
+}

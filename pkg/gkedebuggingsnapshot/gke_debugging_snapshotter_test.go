@@ -16,6 +16,7 @@ package gkedebuggingsnapshot
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -164,4 +165,46 @@ func TestRejectParallelRequest(t *testing.T) {
 	wg.Wait()
 
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestCacheTemplateNodeLastUsedByNAPGatedOnCollection(t *testing.T) {
+	snapshotter, err := NewGkeDebuggingSnapshotter(true)
+	assert.NoError(t, err)
+
+	templates := map[string]*framework.NodeInfo{
+		"nap-ng": framework.NewTestNodeInfo(&v1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: "nap-template-node"},
+		}),
+	}
+
+	// Without an active snapshot request, templates must not be retained.
+	snapshotter.CacheTemplateNodeLastUsedByNAP(templates)
+	assert.Nil(t, snapshotter.gkeDebuggingSnapshot.CacheTemplateNodesUsedByNAP)
+
+	// During an active snapshot request, templates are captured in the response and cleared on cleanup.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	go func() {
+		snapshotter.ResponseHandler(w, req)
+		wg.Done()
+	}()
+
+	for !snapshotter.IsDataCollectionAllowed() {
+		snapshotter.StartDataCollection(t.Context())
+	}
+	snapshotter.CacheTemplateNodeLastUsedByNAP(templates)
+	snapshotter.Flush(t.Context())
+	wg.Wait()
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	var parsed map[string]any
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &parsed))
+	napTemplates, ok := parsed["TemplateNodesUsedByNAP"].(map[string]any)
+	assert.True(t, ok)
+	assert.Contains(t, napTemplates, "nap-ng")
+
+	// Templates must be cleared after the snapshot response completes.
+	assert.Nil(t, snapshotter.gkeDebuggingSnapshot.CacheTemplateNodesUsedByNAP)
 }

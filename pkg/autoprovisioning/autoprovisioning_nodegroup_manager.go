@@ -361,7 +361,7 @@ func (m *AutoprovisioningNodeGroupManager) Process(ctx context.Context, autoscal
 	}
 
 	snapshotter := autoscalingCtx.DebuggingSnapshotter.(*gkedebuggingsnapshot.GkeDebuggingSnapshotter)
-	if !snapshotter.IsSnapshotterDisabled() {
+	if snapshotter.IsDataCollectionAllowed() {
 		snapshotter.CacheTemplateNodeLastUsedByNAP(virtualNodeInfos(injectionCtx.allNodeGroups(), injectionCtx.nodeInfos))
 	}
 
