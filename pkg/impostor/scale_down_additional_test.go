@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/testutils"
+	"sigs.k8s.io/cluster-autoscaler/pkg/config"
 )
 
 const (
@@ -94,8 +95,7 @@ func basicScaleDown(p *SdTestParameters, testTimeout time.Duration) error {
 }
 
 func scaleDownWithRangeOfTerminationTime(p *SdTestParameters, maxTerminationTime, testTimeout time.Duration) error {
-	// TODO(b/517098458): use 10 minutes instead of DefaultMaxPodsTerminationSec.
-	s := SetUpDefaultSuite(p, scaleDownUnneededTime, scaleDownUtilThreshold, DefaultMaxPodsTerminationSec, "scaleDownWithRangeOfTerminationTime")
+	s := SetUpDefaultSuite(p, scaleDownUnneededTime, scaleDownUtilThreshold, config.DefaultMaxGracefulTerminationSec, "scaleDownWithRangeOfTerminationTime")
 	nodeGroupsName, labelsForNodeGroup := generateNodeGroupsAndLabels(p.numNodeGroups)
 	for i, name := range nodeGroupsName {
 		nodes := s.AddAndFillUpNodePool(name, machineType, p.nodesInNodeGroup, 10, 7, 7, "StatefulSet", defaultPodsTerminationTime, labelsForNodeGroup[i])
