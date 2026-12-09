@@ -206,3 +206,67 @@ func TestScoreTolerance(t *testing.T) {
 func TestScoreToleranceNilManager(t *testing.T) {
 	assert.Equal(t, 1e-6, scoreTolerance(nil))
 }
+
+func TestExistingNodeGroupScoreBonus(t *testing.T) {
+	tests := []struct {
+		name        string
+		stringFlags map[string]string
+		want        float64
+	}{
+		{
+			name: "flag not set uses default",
+			want: 0.0,
+		},
+		{
+			name:        "valid lower bound",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "0"},
+			want:        0.0,
+		},
+		{
+			name:        "valid fractional bonus",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "0.05"},
+			want:        0.05,
+		},
+		{
+			name:        "valid upper bound",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "1"},
+			want:        1.0,
+		},
+		{
+			name:        "negative value uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "-0.01"},
+			want:        0.0,
+		},
+		{
+			name:        "above upper bound uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "1.000001"},
+			want:        0.0,
+		},
+		{
+			name:        "value 2 above upper bound uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "2"},
+			want:        0.0,
+		},
+		{
+			name:        "invalid string uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "invalid"},
+			want:        0.0,
+		},
+		{
+			name:        "NaN string uses default",
+			stringFlags: map[string]string{experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: "NaN"},
+			want:        0.0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := experiments.NewMockManagerWithOptions(version.Version{}, nil, tc.stringFlags)
+			assert.Equal(t, tc.want, existingNodeGroupScoreBonus(manager))
+		})
+	}
+}
+
+func TestExistingNodeGroupScoreBonusNilManager(t *testing.T) {
+	assert.Equal(t, 0.0, existingNodeGroupScoreBonus(nil))
+}

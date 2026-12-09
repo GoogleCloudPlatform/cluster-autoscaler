@@ -1585,3 +1585,114 @@ func nodePoolTargetSize(t *testing.T, ctx context.Context, infra *integration.Te
 	}
 	return total
 }
+
+// TestFleetEfficiency_ExistingNodeGroupScoreBonus verifies FleetEfficiencyStrategy::ExistingNodeGroupScoreBonus.
+// pool-existing (n2-standard-4) scores 0.76 and the e2-standard-4 NAP candidate scores 0.80 in the same priority tier.
+// Without the bonus, NAP wins; with bonus 0.05, pool-existing scores 0.81 and is reused.
+func TestFleetEfficiency_ExistingNodeGroupScoreBonus(t *testing.T) {
+	fleetEfficiency := v1.AllocationStrategyFleetEfficiency
+
+	tests := []struct {
+		name              string
+		bonusFlag         string
+		wantNodeSubstring string
+		wantPoolCount     int
+	}{
+		{
+			name:              "default bonus 0 creates higher-scoring NAP node pool",
+			wantNodeSubstring: "e2-standard-4",
+			wantPoolCount:     2,
+		},
+		{
+			name:              "overridden bonus reuses existing node pool over higher-scoring NAP candidate",
+			bonusFlag:         "0.05",
+			wantNodeSubstring: "pool-existing",
+			wantPoolCount:     1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			existingPool := integration.EmptyNodePool("pool-existing").
+				WithMachineType("n2-standard-4").
+				WithLocations(ZoneA, ZoneB, ZoneC).
+				WithCCCLabel("test-ccc").
+				Build()
+
+			cccCrd := ccc.NewComputeClassBuilder("test-ccc").
+				WithNodePoolAutoCreation(true).
+				WithPriorities(
+					v1.Priority{
+						Nodepools:          []string{"pool-existing"},
+						PriorityScore:      ptr.To(100),
+						AllocationStrategy: &fleetEfficiency,
+					},
+					v1.Priority{
+						MachineType:        ptr.To("e2-standard-4"),
+						PriorityScore:      ptr.To(100),
+						AllocationStrategy: &fleetEfficiency,
+					},
+				).
+				Build()
+
+			var stringFlags map[string]string
+			if tc.bonusFlag != "" {
+				stringFlags = map[string]string{
+					experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag: tc.bonusFlag,
+				}
+			}
+
+			testConfig := integration.NewTestConfig().
+				WithNodePools(existingPool).
+				WithCccCrds(cccCrd).
+				WithExperimentOverrides(nil, stringFlags).
+				WithClusterOverrides(
+					integration.WithClusterAutoProvisioningEnabled(),
+					integration.WithAutoprovisioningLocations(ZoneA, ZoneB, ZoneC),
+				).
+				WithOverrides(
+					integration.WithMaxMemoryTotal(140*1024*1024*1024),
+					integration.WithAutoProvisioningEnabled(),
+					integration.WithFlexAdvisorEnabled(),
+					integration.WithBalanceSimilarNodeGroups(),
+				)
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				infra := integration.SetupInfrastructure(ctx, t)
+
+				infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(
+					fake.NewGuidance("n2-standard-4").WithZone(ZoneA).WithScore(0.76),
+					fake.NewGuidance("n2-standard-4").WithZone(ZoneB).WithScore(0.76),
+					fake.NewGuidance("n2-standard-4").WithZone(ZoneC).WithScore(0.76),
+					fake.NewGuidance("e2-standard-4").WithZone(ZoneA).WithScore(0.80),
+					fake.NewGuidance("e2-standard-4").WithZone(ZoneB).WithScore(0.80),
+					fake.NewGuidance("e2-standard-4").WithZone(ZoneC).WithScore(0.80),
+				)
+
+				autoscaler, err := integration.SetupAutoscaler(ctx, t, testConfig, infra)
+				assert.NoError(t, err)
+				defer integration_synctest.TearDown(cancel)
+
+				PrimeFlexAdvisorCache(ctx, t, autoscaler, infra, "test-ccc")
+
+				fePod := tu.BuildTestPod("fe-pod", 3000, 12000, pod.WithCCC("test-ccc"), tu.MarkUnschedulable())
+				infra.Fakes.K8s.AddPod(fePod)
+
+				integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, time.Second)
+				assert.Greater(t, infra.Fakes.FlexAdvisorClient.GetFetchCapacityCalls(), 0, "Expected FlexAdvisor to be queried")
+				infra.Fakes.RunScheduler(ctx, t)
+
+				updatedPod, err := infra.Fakes.KubeClient.CoreV1().Pods("default").Get(ctx, "fe-pod", metav1.GetOptions{})
+				assert.NoError(t, err)
+				assert.NotEmpty(t, updatedPod.Spec.NodeName, "Expected fe-pod to be scheduled")
+
+				cluster, err := infra.Fakes.GkeService.GetCluster("projects/test-project/locations/us-central1/clusters/test-cluster")
+				assert.NoError(t, err)
+
+				assert.Contains(t, updatedPod.Spec.NodeName, tc.wantNodeSubstring)
+				assert.Len(t, cluster.NodePools, tc.wantPoolCount)
+			})
+		})
+	}
+}

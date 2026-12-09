@@ -43,6 +43,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/reservations"
 	"k8s.io/klog/v2"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/expander"
 	ossmetrics "sigs.k8s.io/cluster-autoscaler/pkg/metrics"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
@@ -146,6 +147,7 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 	klog.V(4).Infof("FleetEfficiencyFilter: evaluating %d expansion options (CCC %s)", len(expansionOptions), crd.Name())
 
 	// Calculate the scores and filter out options backed off in all target zones.
+	bonus := existingNodeGroupScoreBonus(f.experimentsManager)
 	healthyOptions := make([]expander.Option, 0, len(expansionOptions))
 	healthyScores := make([]float64, 0, len(expansionOptions))
 	maxScore := 0.0
@@ -164,12 +166,17 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 			return f.fallbackAndRecordMetric(ctx, expansionOptions, nodeInfo, cccv1.AllocationStrategyFleetEfficiency, reason, effectiveSource)
 		}
 
-		klog.V(5).Infof("FleetEfficiencyFilter: fleet efficiency score for option %s (CCC %s) is %f", option.NodeGroup.Id(), crd.Name(), score)
+		appliedBonus := 0.0
+		if isExistingOrUpcoming(ctx, option.NodeGroup) {
+			appliedBonus = bonus
+		}
+		finalScore := score + appliedBonus
+		klog.V(5).Infof("FleetEfficiencyFilter: fleet efficiency score for option %s (CCC %s): %v (%v base + %v existing pool bonus)", option.NodeGroup.Id(), crd.Name(), finalScore, score, appliedBonus)
 
 		healthyOptions = append(healthyOptions, option)
-		healthyScores = append(healthyScores, score)
-		if score > maxScore {
-			maxScore = score
+		healthyScores = append(healthyScores, finalScore)
+		if finalScore > maxScore {
+			maxScore = finalScore
 		}
 	}
 
@@ -184,7 +191,7 @@ func (f *fleetEfficiencyFilter) BestOptions(ctx context.Context, expansionOption
 		for i := range bestOptions {
 			bestOptionIds[i] = bestOptions[i].NodeGroup.Id()
 		}
-		klog.V(5).Infof("FleetEfficiencyFilter: best options (CCC %s, best score %f): %v", crd.Name(), maxScore, bestOptionIds)
+		klog.V(5).Infof("FleetEfficiencyFilter: calculated bestOptions=%v for cccName=%v", bestOptionIds, crd.Name())
 	}
 
 	if len(bestOptions) == 1 {
@@ -274,6 +281,14 @@ func (f *fleetEfficiencyFilter) fallbackAndRecordMetric(ctx context.Context, exp
 	// If it does happen, it's safest to return all options, which will most likely result in fallback being called again (as the next expander).
 	klog.Error("FleetEfficiencyFilter: fallback failed to choose the best option.")
 	return expansionOptions
+}
+
+func isExistingOrUpcoming(ctx context.Context, nodeGroup cloudprovider.NodeGroup) bool {
+	if nodeGroup.Exist(ctx) {
+		return true
+	}
+	gkeNodeGroup, ok := nodeGroup.(gke.NodeGroup)
+	return ok && gkeNodeGroup.IsUpcoming()
 }
 
 func selectBest(candidates []expander.Option, scores []float64, maxScore, tolerance float64) []expander.Option {

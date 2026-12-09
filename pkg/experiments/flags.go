@@ -347,6 +347,11 @@ const FleetEfficiencyStrategyMinCAVersionFlag = "FleetEfficiencyStrategy::MinCAV
 // (default: 1e-6; values outside [1e-6, 0.1] log an error and use the default).
 const FleetEfficiencyStrategyScoreToleranceFlag = "FleetEfficiencyStrategy::ScoreTolerance"
 
+// FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag is the additive bonus applied to the
+// per-option GCE preference score of existing and upcoming node groups during selection
+// (default: 0; values outside [0, 1] log an error and use the default).
+const FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag = "FleetEfficiencyStrategy::ExistingNodeGroupScoreBonus"
+
 const ClusterDefaultAllocationStrategyFlag = "AllocationStrategy::DefaultStrategy"
 
 const DefaultAllocationStrategyEnabledFlag = "DefaultAllocationStrategy::Enabled"

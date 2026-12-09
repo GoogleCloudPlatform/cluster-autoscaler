@@ -24,6 +24,10 @@ const (
 	minScoreTolerance     = 0.000001
 	maxScoreTolerance     = 0.1
 	defaultScoreTolerance = minScoreTolerance
+
+	minExistingNodeGroupScoreBonus     = 0.0
+	maxExistingNodeGroupScoreBonus     = 1.0
+	defaultExistingNodeGroupScoreBonus = minExistingNodeGroupScoreBonus
 )
 
 // IsFleetEfficiencyEnabled checks if the fleet efficiency strategy is enabled.
@@ -61,4 +65,16 @@ func scoreTolerance(experimentsManager experiments.Manager) float64 {
 		return defaultScoreTolerance
 	}
 	return tolerance
+}
+
+func existingNodeGroupScoreBonus(experimentsManager experiments.Manager) float64 {
+	if experimentsManager == nil {
+		return defaultExistingNodeGroupScoreBonus
+	}
+	bonus := experimentsManager.EvaluateFloat64FlagOrFailsafe(experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag, defaultExistingNodeGroupScoreBonus)
+	if bonus < minExistingNodeGroupScoreBonus || bonus > maxExistingNodeGroupScoreBonus {
+		klog.Errorf("FleetEfficiencyFilter: invalid existing node group score bonus %v from flag %q (must be in [%v, %v]), using default: %v", bonus, experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag, minExistingNodeGroupScoreBonus, maxExistingNodeGroupScoreBonus, defaultExistingNodeGroupScoreBonus)
+		return defaultExistingNodeGroupScoreBonus
+	}
+	return bonus
 }
