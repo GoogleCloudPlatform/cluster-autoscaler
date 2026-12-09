@@ -33,6 +33,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/kubernetes"
 	update_infos_mock "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/updateinfos/client/listers/nodemanagement.gke.io/v1alpha1/mock"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	clock "k8s.io/utils/clock/testing"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/store"
@@ -206,6 +207,7 @@ func setupTestScaleDownProcessor(t *testing.T, node *v1.Node, pods []*v1.Pod, is
 		fetcher,
 		testDownsizeConfigProvider,
 		calculator_test.New(),
+		systempods.NewClassifier([]string{metav1.NamespaceSystem}),
 		&mockScaleDownMetrics{},
 		testClock,
 	)

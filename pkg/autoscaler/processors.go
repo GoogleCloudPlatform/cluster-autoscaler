@@ -622,7 +622,7 @@ func (b *Builder) setUpProcessors(
 
 		// laChurnTracker records per-node lookahead history (updated by the EK scale-up processor)
 		// and lookahead churn events (recorded by the churn scale-down status processor).
-		laChurnTracker := ekvms_churntracker.NewChurnTracker(churnTrackerConfigProvider, provider.MachineConfigProvider(), internalmetrics.Metrics, clock.RealClock{})
+		laChurnTracker := ekvms_churntracker.NewChurnTracker(churnTrackerConfigProvider, provider.MachineConfigProvider(), systemPodsClassifier, internalmetrics.Metrics, clock.RealClock{})
 		scaleDownProcessorChain.AddProcessor(ekvms_churntracker.NewChurnScaleDownStatusProcessor(laChurnTracker))
 
 		// Scale Up and Scale Down processors will be added by default but will be executed only if resize is enabled
@@ -640,7 +640,7 @@ func (b *Builder) setUpProcessors(
 			machinetypes.E4.Name():  experiments.E4DownsizeConfigFlag,
 		}
 		configProvider := ekvms_processor.NewDownsizeConfigProvider(provider.MachineConfigProvider(), experimentsManager, downsizeConfigFlags, downsizeExperimentFlags)
-		scaleDownNodeProcessors = append(scaleDownNodeProcessors, ekvms_processor.NewScaleDownNodeProcessor(provider.MachineConfigProvider(), resizableVmManager, experimentsManager, fetcher, configProvider, resizeCalculator, internalmetrics.Metrics, clock.RealClock{}))
+		scaleDownNodeProcessors = append(scaleDownNodeProcessors, ekvms_processor.NewScaleDownNodeProcessor(provider.MachineConfigProvider(), resizableVmManager, experimentsManager, fetcher, configProvider, resizeCalculator, systemPodsClassifier, internalmetrics.Metrics, clock.RealClock{}))
 		scaleDownNodeProcessors = append(scaleDownNodeProcessors, lookaheadbuffer_processor.NewScaleDownNodeProcessor(provider.MachineConfigProvider(), experimentsManager))
 
 		machineTypeFlags := map[string]string{

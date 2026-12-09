@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	v1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/pod"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
@@ -82,21 +83,37 @@ func TestIsUserWorkload(t *testing.T) {
 			want:       false,
 		},
 		{
+			name:       "daemonset_annotation_true",
+			classifier: singleTenant,
+			pod: test.BuildTestPod("p5", 200, 2, test.WithNamespace("default"), func(p *v1.Pod) {
+				p.Annotations = map[string]string{pod.DaemonSetPodAnnotationKey: "true"}
+			}),
+			want: false,
+		},
+		{
+			name:       "daemonset_annotation_false",
+			classifier: singleTenant,
+			pod: test.BuildTestPod("p6", 200, 2, test.WithNamespace("default"), func(p *v1.Pod) {
+				p.Annotations = map[string]string{pod.DaemonSetPodAnnotationKey: "false"}
+			}),
+			want: true,
+		},
+		{
 			name:       "tenant_user_pod",
 			classifier: multitenant,
-			pod:        test.BuildTestPod("p5", 200, 2, test.WithNamespace("t1234-abc-workloads")),
+			pod:        test.BuildTestPod("p7", 200, 2, test.WithNamespace("t1234-abc-workloads")),
 			want:       true,
 		},
 		{
 			name:       "tenant_system_pod",
 			classifier: multitenant,
-			pod:        test.BuildTestPod("p6", 200, 2, test.WithNamespace("t1234-abc-system")),
+			pod:        test.BuildTestPod("p8", 200, 2, test.WithNamespace("t1234-abc-system")),
 			want:       false,
 		},
 		{
 			name:       "tenant_user_daemonset_pod",
 			classifier: multitenant,
-			pod:        test.BuildTestPod("p7", 200, 2, test.WithNamespace("t1234-abc-workloads"), test.WithDSController()),
+			pod:        test.BuildTestPod("p9", 200, 2, test.WithNamespace("t1234-abc-workloads"), test.WithDSController()),
 			want:       false,
 		},
 	}

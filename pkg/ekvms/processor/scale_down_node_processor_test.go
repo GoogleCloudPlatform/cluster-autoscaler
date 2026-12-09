@@ -53,6 +53,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/updateinfos/apis/nodemanagement.gke.io/v1alpha1"
 
 	update_infos_mock "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/updateinfos/client/listers/nodemanagement.gke.io/v1alpha1/mock"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 
 	clock "k8s.io/utils/clock/testing"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
@@ -1860,7 +1861,7 @@ func TestScaleDownProcess(t *testing.T) {
 			}
 
 			gm := experiments.NewMockManager(experimentFlags...)
-			scaleDownProcessor := NewScaleDownNodeProcessor(machinetypes.NewMachineConfigProvider(nil), resizableVmManager, gm, fetcher, testDownsizeConfigProvider, calc, metrics, testClock)
+			scaleDownProcessor := NewScaleDownNodeProcessor(machinetypes.NewMachineConfigProvider(nil), resizableVmManager, gm, fetcher, testDownsizeConfigProvider, calc, systempods.NewClassifier([]string{metav1.NamespaceSystem}), metrics, testClock)
 			if tc.maxWindowsSamples != nil {
 				for name, samples := range tc.maxWindowsSamples {
 					scaleDownProcessor.requestedResourcesMaxWindows[name] = utils.NewTtlMaxWindow(testClock, testDownsizeConfig.SmoothingWindowLength.AsDuration())
@@ -2147,7 +2148,7 @@ func TestScaleDownProcess_DownsizeDelay(t *testing.T) {
 			assert.NoError(t, fetcher.Refresh())
 			calc := calculator_test.New()
 			gm := experiments.NewMockManager()
-			scaleDownProcessor := NewScaleDownNodeProcessor(machinetypes.NewMachineConfigProvider(nil), resizableVmManager, gm, fetcher, testDownsizeConfigProvider, calc, metrics, testClock)
+			scaleDownProcessor := NewScaleDownNodeProcessor(machinetypes.NewMachineConfigProvider(nil), resizableVmManager, gm, fetcher, testDownsizeConfigProvider, calc, systempods.NewClassifier([]string{metav1.NamespaceSystem}), metrics, testClock)
 
 			snapshot := testsnapshot.NewCustomTestSnapshotOrDie(t, store.NewDeltaSnapshotStore())
 			migSpec := &gkeclient.NodePoolSpec{}
@@ -2348,6 +2349,30 @@ func TestEmitMetrics(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "system_and_daemonset_pods_excluded",
+			nodeInfos: []*framework.NodeInfo{
+				framework.NewTestNodeInfo(ekvms_test.EkNode32("node1", 8000, 32*size.GiB),
+					userPod("pod1", 1000, 6*size.GiB),
+					systemPod("sys-pod", 500, 1*size.GiB),
+					test.BuildTestPod("gmp-pod", 500, 1*size.GiB, test.WithNamespace("gmp-system")),
+					daemonsetPod("ds-pod", 500, 1*size.GiB),
+					lookaheadPod("la-pod1", 2000, 10*size.GiB)),
+			},
+			resizableNodesSnapshot: operationtracker.ResizableNodesSnapshot{
+				"node1": {
+					MachineFamily: machinetypes.EK.Name(),
+					DesiredSize:   size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+				},
+			},
+			expectedToCall: true,
+			expectedShape: []metrics.LAPodNodeShape{
+				{
+					NodeSizeAllocatable:   size.Allocatable{MilliCpus: 8000, KBytes: 32 * giBToKiB},
+					UserWorkloadPodsCount: 1,
+				},
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -2372,8 +2397,9 @@ func TestEmitMetrics(t *testing.T) {
 			}
 
 			processor := ScaleDownNodeProcessor{
-				resizableVmManager: resizableVmManager,
-				metrics:            mockMetrics,
+				resizableVmManager:   resizableVmManager,
+				systemPodsClassifier: systempods.NewClassifier([]string{metav1.NamespaceSystem, "gmp-system"}),
+				metrics:              mockMetrics,
 			}
 			processor.emitLookaheadMetrics(ctx)
 

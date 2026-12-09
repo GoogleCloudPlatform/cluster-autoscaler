@@ -24,6 +24,7 @@ import (
 	ekvms_utils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
@@ -69,9 +70,10 @@ type ChurnTracker struct {
 	// configProvider provides the churn tracker configuration. The tracker is a no-op if it is nil or the experiment is disabled.
 	configProvider ConfigProvider
 	// mcp is used to filter out the nodes of non-resizable machine families, which are not tracked.
-	mcp     *machinetypes.MachineConfigProvider
-	metrics churnMetrics
-	clock   clock.PassiveClock
+	mcp                  *machinetypes.MachineConfigProvider
+	systemPodsClassifier systempods.Classifier
+	metrics              churnMetrics
+	clock                clock.PassiveClock
 	// backoffManager decides which workload separations have their lookahead backed off, based on the churn events.
 	backoffManager *BackoffManager
 
@@ -80,18 +82,19 @@ type ChurnTracker struct {
 }
 
 // NewChurnTracker returns a new initialized ChurnTracker.
-func NewChurnTracker(configProvider ConfigProvider, mcp *machinetypes.MachineConfigProvider, metrics churnMetrics, c clock.PassiveClock) *ChurnTracker {
+func NewChurnTracker(configProvider ConfigProvider, mcp *machinetypes.MachineConfigProvider, systemPodsClassifier systempods.Classifier, metrics churnMetrics, c clock.PassiveClock) *ChurnTracker {
 	if c == nil {
 		c = clock.RealClock{}
 	}
 	return &ChurnTracker{
-		configProvider: configProvider,
-		mcp:            mcp,
-		metrics:        metrics,
-		clock:          c,
-		backoffManager: NewBackoffManager(c, configProvider, metrics),
-		nodes:          make(map[types.UID]*nodeHistory),
-		events:         make(churnEvents),
+		configProvider:       configProvider,
+		mcp:                  mcp,
+		systemPodsClassifier: systemPodsClassifier,
+		metrics:              metrics,
+		clock:                c,
+		backoffManager:       NewBackoffManager(c, configProvider, metrics),
+		nodes:                make(map[types.UID]*nodeHistory),
+		events:               make(churnEvents),
 	}
 }
 
@@ -113,7 +116,7 @@ func (t *ChurnTracker) ProcessNodeInfos(nodeInfos []*framework.NodeInfo) {
 			continue
 		}
 		laWorkloadID, hasLookahead := lookaheadWorkloadID(ni)
-		hasRunningCustomerPod := ekvms_utils.HasRunningCustomerPods(ni)
+		hasRunningCustomerPod := ekvms_utils.HasRunningCustomerPods(ni, t.systemPodsClassifier)
 
 		uid := ni.Node().UID
 		history, exists := t.nodes[uid]
