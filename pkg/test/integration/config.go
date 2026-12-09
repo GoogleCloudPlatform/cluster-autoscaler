@@ -722,6 +722,22 @@ func WithScaleDownDelayAfterAdd(delay time.Duration) Option[*config.AutoscalingO
 	}
 }
 
+// WithNodeDeletionBatcherInterval overrides the NodeDeletionBatcherInterval setting.
+func WithNodeDeletionBatcherInterval(d time.Duration) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.NodeDeletionBatcherInterval = d
+		return o
+	}
+}
+
+// WithEnforceNodeGroupMinSize overrides the EnforceNodeGroupMinSize setting.
+func WithEnforceNodeGroupMinSize(enabled bool) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.EnforceNodeGroupMinSize = enabled
+		return o
+	}
+}
+
 // WithScaleDownUnneededTime overrides the ScaleDownUnneededTime in NodeGroupDefaults.
 func WithScaleDownUnneededTime(d time.Duration) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
