@@ -64,7 +64,8 @@ func SetUpDefaultSuite(p *SdTestParameters, scaleDownUnneededTime time.Duration,
 		ListerRegistry: mockListers.newKubernetesRegistry(),
 		LogRecorder:    rec,
 	}
-	opts := CreateAutoscalingOptions(maxGracefulTerminationSec, defaultScaleDownSimulationTimeout, 100*time.Second, p.maxScaleDownParallelism, p.maxDrainParallelism)
+	maxPodEvictionTime := time.Duration(maxGracefulTerminationSec)*time.Second + actuation.DefaultPodEvictionHeadroom
+	opts := CreateAutoscalingOptions(maxGracefulTerminationSec, defaultScaleDownSimulationTimeout, maxPodEvictionTime, p.maxScaleDownParallelism, p.maxDrainParallelism)
 	caContext := CreateAutoscalingContext(opts, cloudProvider, autoscalingKubeClients)
 	processors := CreateAutoscalingProcessors(opts, caContext, cloudProvider, caContext.ClusterSnapshot)
 	clusterState := clusterstate.NewNotifiedClusterStateRegistry(cloudProvider, rec, nil, processors.NodeGroupConfigProcessor, nil, clusterstate.WithAsyncNodeGroupStateChecker(processors.AsyncNodeGroupStateChecker))
