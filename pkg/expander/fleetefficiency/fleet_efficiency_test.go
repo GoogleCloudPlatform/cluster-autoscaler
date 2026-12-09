@@ -3136,3 +3136,209 @@ func TestFleetEfficiencyFilter_ScoreTolerance(t *testing.T) {
 		})
 	}
 }
+
+func TestFleetEfficiencyFilter_ExistingNodeGroupScoreBonus(t *testing.T) {
+	registerMetricsOnce.Do(metrics.RegisterAll)
+	fixture := newTestFixture()
+
+	optExisting1 := fixture.optFleet1
+	optExisting1.NodeCount = 1
+	optExisting2 := fixture.optFleet2
+	optExisting2.NodeCount = 1
+	optUpcoming := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().
+			SetUpcoming().
+			SetNodePoolName("pool-upcoming").
+			SetGceRefZone("us-central1-a").
+			SetAutoprovisioned(true).
+			SetSpec(&gkeclient.NodePoolSpec{MachineType: "n1-standard-4"}).
+			Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+	optNew := expander.Option{
+		NodeGroup: gke.NewTestGkeMigBuilder().
+			SetNodePoolName("pool-new").
+			SetGceRefZone("us-central1-a").
+			SetExist(false).
+			SetAutoprovisioned(true).
+			SetSpec(&gkeclient.NodePoolSpec{MachineType: "n2-standard-2"}).
+			Build(),
+		Pods:      []*v1.Pod{fixture.pod},
+		NodeCount: 1,
+	}
+
+	tests := []struct {
+		name               string
+		bonusFlag          string
+		toleranceFlag      string
+		options            []expander.Option
+		backoff            base_backoff.Backoff
+		flexAdvisorSetup   func(*instanceavailability.MockProvider)
+		wantFallbackCalled bool
+		wantFallbackInput  []expander.Option
+		wantBestOptions    []expander.Option
+		wantReason         metrics.AllocationStrategyFallbackReason
+	}{
+		{
+			name:    "flag unset uses default 0 and picks higher-scoring new node group",
+			options: []expander.Option{optExisting1, optNew},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.76})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantFallbackCalled: false,
+			wantBestOptions:    []expander.Option{optNew},
+			wantReason:         metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name:      "bonus lets existing node group beat higher-scoring new node group",
+			bonusFlag: "0.05",
+			options:   []expander.Option{optExisting1, optNew},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.76})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantFallbackCalled: false,
+			wantBestOptions:    []expander.Option{optExisting1},
+			wantReason:         metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name:      "bonus lets upcoming node group beat higher-scoring new node group",
+			bonusFlag: "0.05",
+			options:   []expander.Option{optUpcoming, optNew},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-4", map[string]float64{"us-central1-a": 0.76})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantFallbackCalled: false,
+			wantBestOptions:    []expander.Option{optUpcoming},
+			wantReason:         metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name:      "new node group still wins when raw gap exceeds bonus",
+			bonusFlag: "0.05",
+			options:   []expander.Option{optExisting1, optNew},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.74})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantFallbackCalled: false,
+			wantBestOptions:    []expander.Option{optNew},
+			wantReason:         metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name:      "bonus is not capped at 1.0 and preserves ordering between existing node groups",
+			bonusFlag: "0.05",
+			options:   []expander.Option{optExisting1, optExisting2},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.95})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.99})
+			},
+			wantFallbackCalled: false,
+			wantBestOptions:    []expander.Option{optExisting2},
+			wantReason:         metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name:      "backed-off upcoming option is excluded even with bonus enabled",
+			bonusFlag: "0.05",
+			options:   []expander.Option{optUpcoming, optNew},
+			backoff:   newFakeBackoff().withBackedOffUncreated("n1-standard-4", "us-central1-a"),
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-4", map[string]float64{"us-central1-a": 0.90})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.04})
+			},
+			wantFallbackCalled: false,
+			wantBestOptions:    []expander.Option{optNew},
+			wantReason:         metrics.AllocationStrategyFallbackNone,
+		},
+		{
+			name:          "bonus combines with score tolerance for tie-break fallback",
+			bonusFlag:     "0.05",
+			toleranceFlag: "0.03",
+			options:       []expander.Option{optExisting1, optNew},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.73})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantFallbackCalled: true,
+			wantFallbackInput:  []expander.Option{optExisting1, optNew},
+			wantBestOptions:    []expander.Option{optExisting1},
+			wantReason:         metrics.AllocationStrategyFallbackTieBreak,
+		},
+		{
+			name:      "out-of-range bonus falls back to default 0",
+			bonusFlag: "1.5",
+			options:   []expander.Option{optExisting1, optNew},
+			flexAdvisorSetup: func(m *instanceavailability.MockProvider) {
+				setupMockSnapshot(m, "n1-standard-1", map[string]float64{"us-central1-a": 0.76})
+				setupMockSnapshot(m, "n2-standard-2", map[string]float64{"us-central1-a": 0.80})
+			},
+			wantFallbackCalled: false,
+			wantBestOptions:    []expander.Option{optNew},
+			wantReason:         metrics.AllocationStrategyFallbackNone,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics.ResetAllForTest()
+
+			flexAdvisor := &instanceavailability.MockProvider{}
+			tc.flexAdvisorSetup(flexAdvisor)
+
+			lister := listerutils.NewMockCrdListerWithLabel([]crd.CRD{fixture.crdRuleFleet}, gkelabels.ComputeClassLabel)
+			lister.SetDefaultCrdName(fixture.crdRuleFleet.Name())
+
+			cloudProvider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
+				WithAutoprovisioningLocations("us-central1-a").
+				Build()
+
+			var stringFlags map[string]string
+			if tc.bonusFlag != "" || tc.toleranceFlag != "" {
+				stringFlags = map[string]string{}
+				if tc.bonusFlag != "" {
+					stringFlags[experiments.FleetEfficiencyStrategyExistingNodeGroupScoreBonusFlag] = tc.bonusFlag
+				}
+				if tc.toleranceFlag != "" {
+					stringFlags[experiments.FleetEfficiencyStrategyScoreToleranceFlag] = tc.toleranceFlag
+				}
+			}
+			em := experiments.NewMockManagerWithOptions(version.Version{}, nil, stringFlags)
+			optionsTracker := optstracking.NewOptionsTracker(options.AutoscalingOptions{}, em)
+			fallback := &recordingFallback{}
+
+			filter := NewFilter(
+				flexAdvisor,
+				lister,
+				nil,
+				fallback,
+				cloudProvider,
+				localssdsize.NewSimpleLocalSSDProvider(),
+				options.ClusterDefaultAllocationStrategyLowestCost,
+				true,
+				em,
+				tc.backoff,
+				optionsTracker,
+				nil,
+			)
+
+			got := filter.BestOptions(t.Context(), tc.options, map[string]*framework.NodeInfo{})
+			assert.ElementsMatch(t, tc.wantBestOptions, got)
+			assert.Equal(t, tc.wantFallbackCalled, fallback.called)
+			if tc.wantFallbackCalled {
+				assert.ElementsMatch(t, tc.wantFallbackInput, fallback.received)
+			}
+
+			scaleupCount, err := metrics.GetScaleupsWithAllocationStrategyCountForTest(
+				string(cccv1.AllocationStrategyFleetEfficiency),
+				tc.wantReason,
+				metrics.AllocationStrategySourceCustomComputeClass,
+			)
+			assert.NoError(t, err)
+			assert.Equal(t, float64(1), scaleupCount)
+			flexAdvisor.AssertExpectations(t)
+		})
+	}
+}
