@@ -29,6 +29,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	ekvms_test "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/test"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	fakeclock "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/annotations"
@@ -38,10 +39,11 @@ import (
 const testWorkloadID = "NoSchedule:group:one"
 
 var (
-	nodeHistoryCmpOpts = []cmp.Option{cmp.AllowUnexported(nodeHistory{}), cmpopts.EquateEmpty()}
-	testMcp            = machinetypes.NewMachineConfigProvider(nil)
-	ekFamily           = machinetypes.EK.Name()
-	e4aFamily          = machinetypes.E4A.Name()
+	nodeHistoryCmpOpts       = []cmp.Option{cmp.AllowUnexported(nodeHistory{}), cmpopts.EquateEmpty()}
+	testMcp                  = machinetypes.NewMachineConfigProvider(nil)
+	testSystemPodsClassifier = systempods.NewClassifier([]string{metav1.NamespaceSystem, "gmp-system"})
+	ekFamily                 = machinetypes.EK.Name()
+	e4aFamily                = machinetypes.E4A.Name()
 )
 
 func TestProcessNodeInfos(t *testing.T) {
@@ -55,9 +57,11 @@ func TestProcessNodeInfos(t *testing.T) {
 	scheduledCxPod := bindTo(userPod("user-pod", 100, 100), nodeName)
 	notScheduledCxPod := userPod("user-pod", 100, 100)
 	sysPod := systemPod("system-pod", 100, 100)
+	gmpPod := bindTo(test.BuildTestPod("gmp-pod", 100, 100, test.WithNamespace("gmp-system")), nodeName)
 	dsPod := daemonsetPod("ds-pod", 100, 100)
 
 	emptyNode := ekNodeInfo(nodeName, sysPod)
+	nodeWithGMPPod := ekNodeInfo(nodeName, gmpPod)
 	nodeWithLA := ekNodeInfo(nodeName, laPod)
 	separatedNodeWithSeparatedLA := framework.NewTestNodeInfo(separatedEkNode(nodeName), separatedLAPod)
 	nodeWithSeparatedLA := ekNodeInfo(nodeName, separatedLAPod)
@@ -163,6 +167,18 @@ func TestProcessNodeInfos(t *testing.T) {
 			},
 			nodeInfos: []*framework.NodeInfo{
 				nodeWithDaemonSetPod,
+			},
+			wantNodesAfter: map[types.UID]*nodeHistory{
+				nodeUID: {creationTime: tMinus5m},
+			},
+		},
+		{
+			desc: "empty node gets a configured system namespace pod, which is not counted as customer pod",
+			nodesBefore: map[types.UID]*nodeHistory{
+				nodeUID: {creationTime: tMinus5m},
+			},
+			nodeInfos: []*framework.NodeInfo{
+				nodeWithGMPPod,
 			},
 			wantNodesAfter: map[types.UID]*nodeHistory{
 				nodeUID: {creationTime: tMinus5m},
@@ -291,7 +307,7 @@ func TestProcessNodeInfos(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, nil, fakeclock.NewFakePassiveClock(now))
+			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, testSystemPodsClassifier, nil, fakeclock.NewFakePassiveClock(now))
 			tracker.nodes = tc.nodesBefore
 
 			tracker.ProcessNodeInfos(tc.nodeInfos)
@@ -385,7 +401,7 @@ func TestCleanExpiredEvents(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, nil, fakeclock.NewFakePassiveClock(now))
+			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, testSystemPodsClassifier, nil, fakeclock.NewFakePassiveClock(now))
 			tracker.events = tc.events
 
 			tracker.cleanExpiredEvents(now)
@@ -597,7 +613,7 @@ func TestRecordScaledDownNodes(t *testing.T) {
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			metrics := &fakeChurnMetrics{}
-			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, metrics, fakeclock.NewFakePassiveClock(now))
+			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, testSystemPodsClassifier, metrics, fakeclock.NewFakePassiveClock(now))
 			tracker.nodes = tc.nodesBefore
 			if tc.eventsBefore != nil {
 				tracker.events = tc.eventsBefore
@@ -661,7 +677,7 @@ func TestRecordScaledDownNodesUpdatesBackoffs(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, nil, fakeclock.NewFakePassiveClock(now))
+			tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, testSystemPodsClassifier, nil, fakeclock.NewFakePassiveClock(now))
 			nodes, history := scaledDownNodes(tc.nodesCount, tc.nodeCreationTime)
 			tracker.nodes = history
 
@@ -745,7 +761,7 @@ func TestProcessNodeInfosUpdatesBackoffs(t *testing.T) {
 				configProvider = enabledChurnTrackerProvider()
 			}
 			metrics := &fakeChurnMetrics{}
-			tracker := NewChurnTracker(configProvider, testMcp, metrics, fakeclock.NewFakePassiveClock(now))
+			tracker := NewChurnTracker(configProvider, testMcp, testSystemPodsClassifier, metrics, fakeclock.NewFakePassiveClock(now))
 			tracker.backoffManager.backoffs = tc.backoffsBefore
 			if tc.eventsBefore != nil {
 				tracker.events = tc.eventsBefore
@@ -771,7 +787,7 @@ func TestChurnTrackerIsBackedOff(t *testing.T) {
 	nowMinus5m := now.Add(-5 * time.Minute)
 	nowPlus15m := now.Add(15 * time.Minute)
 
-	tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, nil, fakeclock.NewFakePassiveClock(now))
+	tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, testSystemPodsClassifier, nil, fakeclock.NewFakePassiveClock(now))
 	tracker.backoffManager.backoffs = backoffEvents{
 		{machineFamily: ekFamily, workloadID: testWorkloadID}: {tier: 1, endTime: nowPlus15m},
 		{machineFamily: e4aFamily, workloadID: ""}:            {tier: 1, endTime: nowMinus5m},
@@ -807,7 +823,7 @@ func TestChurnTrackerDisabled(t *testing.T) {
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			metrics := &fakeChurnMetrics{}
-			tracker := NewChurnTracker(tc.configProvider, testMcp, metrics, nil)
+			tracker := NewChurnTracker(tc.configProvider, testMcp, testSystemPodsClassifier, metrics, nil)
 
 			tracker.ProcessNodeInfos([]*framework.NodeInfo{nodeInfo})
 			if len(tracker.nodes) != 0 {
@@ -829,7 +845,7 @@ func TestChurnTrackerDisabled(t *testing.T) {
 func TestRecordScaledDownNodesNilMetrics(t *testing.T) {
 	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	node := ekNodeInfo("node").Node()
-	tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, nil, fakeclock.NewFakePassiveClock(now))
+	tracker := NewChurnTracker(enabledChurnTrackerProvider(), testMcp, testSystemPodsClassifier, nil, fakeclock.NewFakePassiveClock(now))
 	tracker.nodes = map[types.UID]*nodeHistory{
 		node.UID: {creationTime: now, machineFamily: ekFamily, everHostedLookahead: true, lookaheadWorkloadID: ""},
 	}

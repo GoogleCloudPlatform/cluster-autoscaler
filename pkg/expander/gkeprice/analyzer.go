@@ -42,8 +42,6 @@ const (
 	pendingResourcesRatioWeight = 2
 	// Conversion ratio from CPU to memory based on highmem instances
 	cpuToMemoryConversionRatio = (13 * units.GiB) / 2000
-
-	daemonSetType = "DaemonSet"
 )
 
 // ClusterAnalyzer creates ClusterAnalysis object based on snapshot of the cluster state
@@ -174,7 +172,7 @@ func (ca *groupingClusterAnalyzer) AnalyzeUserWorkloadUse() (UserWorkloadCluster
 			klog.Warningf("Node \"%v\" not found for pod \"%v\"", pod.Spec.NodeName, pod.Name)
 			continue
 		}
-		if isNonIgnoredNonDSPod(pod, ca.systemPodsClassifier) {
+		if systempods.IsUserWorkload(pod, ca.systemPodsClassifier) {
 			userUsed := userWorkloadUse[workloadId]
 			userUsed.AddPodsRequests(pod)
 			userWorkloadUse[workloadId] = userUsed
@@ -243,7 +241,7 @@ func (cs *groupingClusterAnalysis) GetPodResourceRequestApproximation(nodeInfos 
 			// to not take into account resource requests of "future daemon set pods".
 			// Current logic injecting those doesn't set the owner - we should change that.
 			// However, this pods can be distinguished from others by having non empty node name.
-			if !isNonIgnoredNonDSPod(podInfo.Pod, cs.systemPodsClassifier) || podInfo.Spec.NodeName != "" {
+			if !systempods.IsUserWorkload(podInfo.Pod, cs.systemPodsClassifier) || podInfo.Spec.NodeName != "" {
 				continue
 			}
 			newPodsResource.AddPodsRequests(podInfo.Pod)
@@ -264,22 +262,6 @@ func (cs *groupingClusterAnalysis) GetPodResourceRequestApproximation(nodeInfos 
 		EphemeralStorage: (existingResource.EphemeralStorage + pendingResourcesRatioWeight*newPodsResource.EphemeralStorage) /
 			int64(existingWorkloadCount+pendingResourcesRatioWeight*newPodsCount),
 	}, nil
-}
-
-func isNonIgnoredNonDSPod(pod *apiv1.Pod, classifier systempods.Classifier) bool {
-	if classifier.IsSystemPod(pod) {
-		return false
-	}
-	return !isPodOwnerDaemonSet(pod)
-}
-
-func isPodOwnerDaemonSet(pod *apiv1.Pod) bool {
-	for _, owner := range pod.OwnerReferences {
-		if owner.Kind == daemonSetType {
-			return true
-		}
-	}
-	return false
 }
 
 // sumPodRequests sums pending pods containers requests

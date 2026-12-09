@@ -24,7 +24,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	expanderutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/expander/test"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
@@ -33,6 +32,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/gpu"
 	kube_util "sigs.k8s.io/cluster-autoscaler/pkg/utils/kubernetes"
+	osspodutils "sigs.k8s.io/cluster-autoscaler/pkg/utils/pod"
 	. "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/units"
 )
@@ -978,7 +978,7 @@ func TestPodApproximateResources(t *testing.T) {
 					pod := BuildTestPodWithEphemeralStorage(podName, tc.existingDSPodResource.MilliCPU, tc.existingDSPodResource.Memory, tc.existingDSPodResource.EphemeralStorage)
 					provider.AddNode(nodeGroupName, node)
 					pod.Spec.NodeName = nodeName
-					pod.OwnerReferences = []metav1.OwnerReference{{Kind: "DaemonSet"}}
+					WithDSController()(pod)
 					pods = append(pods, pod)
 				}
 				nodes = append(nodes, node)
@@ -1009,7 +1009,7 @@ func TestPodApproximateResources(t *testing.T) {
 				if tc.newDSPodResource != nil {
 					pod := BuildTestPodWithEphemeralStorage(podName, tc.newDSPodResource.MilliCPU, tc.newDSPodResource.Memory, tc.newDSPodResource.EphemeralStorage)
 					provider.AddNode(nodeGroupName, node)
-					pod.OwnerReferences = []metav1.OwnerReference{{Kind: "DaemonSet"}}
+					WithDSController()(pod)
 					newPods = append(newPods, pod)
 				}
 				info := framework.NewTestNodeInfo(node, newPods...)
@@ -1087,5 +1087,43 @@ func TestLimitReusableResources(t *testing.T) {
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("%s: limitReusableResources(%d, %+v, %+v, %+v) mismatch diff (-want +got):\n%s", test.name, test.nodeCount, reusableResources, newPodsRequests, ratio, diff)
 		}
+	}
+}
+
+func TestAnalyzeUserWorkloadUseExcludesAnnotatedDaemonSetPod(t *testing.T) {
+	node := BuildTestNode("n0", 5*1000, 7*units.GiB)
+	userPod := BuildTestPodWithEphemeralStorage("user-pod", 1*1000, 1*units.GiB, 10)
+	userPod.Spec.NodeName = node.Name
+
+	annotatedDSPod := BuildTestPodWithEphemeralStorage("annotated-ds-pod", 10*1000, 10*units.GiB, 100)
+	annotatedDSPod.Spec.NodeName = node.Name
+	annotatedDSPod.Annotations = map[string]string{osspodutils.DaemonSetPodAnnotationKey: "true"}
+
+	newNode := BuildTestNode("n1", 5*1000, 7*units.GiB)
+	newAnnotatedDSPod := BuildTestPodWithEphemeralStorage("new-annotated-ds-pod", 10*1000, 10*units.GiB, 100)
+	newAnnotatedDSPod.Annotations = map[string]string{osspodutils.DaemonSetPodAnnotationKey: "true"}
+
+	provider := testprovider.NewTestCloudProviderBuilder().Build()
+	provider.AddNodeGroup("ng", 1, 10, 1)
+	provider.AddNode("ng", node)
+
+	analyzer := NewGroupingClusterAnalyzer(
+		provider,
+		newTestNodeLister([]*apiv1.Node{node}),
+		kube_util.NewTestPodLister([]*apiv1.Pod{userPod, annotatedDSPod}),
+		systempods.NewClassifier([]string{"kube-system"}),
+	)
+	analysis, err := analyzer.AnalyzeUserWorkloadUse()
+	if err != nil {
+		t.Fatalf("AnalyzeUserWorkloadUse() failed: %v", err)
+	}
+
+	got, err := analysis.GetPodResourceRequestApproximation([]framework.NodeInfo{*framework.NewTestNodeInfo(newNode, newAnnotatedDSPod)})
+	if err != nil {
+		t.Fatalf("GetPodResourceRequestApproximation() failed: %v", err)
+	}
+	want := Resource{MilliCPU: 1000, Memory: units.GiB, EphemeralStorage: 10}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("GetPodResourceRequestApproximation() mismatch (-want +got):\n%s", diff)
 	}
 }

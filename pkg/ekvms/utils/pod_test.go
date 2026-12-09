@@ -18,164 +18,18 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"google.golang.org/protobuf/proto"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
-func TestIsSystemPod(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		namespace string
-		want      bool
-	}{
-		{name: "kube-system pod", namespace: metav1.NamespaceSystem, want: true},
-		{name: "default namespace pod", namespace: metav1.NamespaceDefault, want: false},
-		{name: "custom namespace pod", namespace: "custom", want: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			pod := &v1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: tc.namespace}}
-			if got := IsSystemPod(pod); got != tc.want {
-				t.Errorf("IsSystemPod() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestIsUserWorkloadPod(t *testing.T) {
-	testCases := []struct {
-		name     string
-		pod      *v1.Pod
-		expected bool
-	}{
-		{
-			name: "user pod",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "user-pod",
-					Namespace: "default",
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: true,
-		},
-		{
-			name: "kube-system pod",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kube-system-pod",
-					Namespace: metav1.NamespaceSystem,
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: false,
-		},
-		{
-			name: "daemonset pod",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "daemonset-pod",
-					Namespace: "default",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       "DaemonSet",
-							Controller: proto.Bool(true),
-						},
-					},
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: false,
-		},
-		{
-			name: "pod with daemon-set annotation set to true",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "daemonset-annotation-pod",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"cluster-autoscaler.kubernetes.io/daemonset-pod": "true",
-					},
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: false,
-		},
-		{
-			name: "pod with daemon-set annotation set to false",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "daemonset-annotation-pod",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"cluster-autoscaler.kubernetes.io/daemonset-pod": "false",
-					},
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: true,
-		},
-		{
-			name: "static pod",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "static-pod",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"kubernetes.io/config.source": "file",
-					},
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: false,
-		},
-		{
-			name: "mirror pod",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "mirror-pod",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"kubernetes.io/config.mirror": "mirror",
-					},
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: false,
-		},
-		{
-			name: "mirror pod with static pod annotation",
-			pod: &v1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "mirror-pod",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"kubernetes.io/config.mirror": "mirror",
-						"kubernetes.io/config.source": "file",
-					},
-				},
-				Spec: v1.PodSpec{},
-			},
-			expected: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := IsUserWorkloadPod(tc.pod)
-			if result != tc.expected {
-				t.Errorf("IsUserWorkloadPod(%v) = %v, expected %v", tc.pod.Name, result, tc.expected)
-			}
-		})
-	}
-}
-
 func TestHasRunningCustomerPods(t *testing.T) {
 	const nodeName = "node-1"
+	classifier := systempods.NewClassifier([]string{metav1.NamespaceSystem, "gmp-system"})
 	boundTo := func(pod *v1.Pod, nodeName string) *v1.Pod {
 		pod.Spec.NodeName = nodeName
 		return pod
@@ -183,8 +37,11 @@ func TestHasRunningCustomerPods(t *testing.T) {
 	userPod := func(name string) *v1.Pod {
 		return test.BuildTestPod(name, 100, 100)
 	}
-	systemPod := func(name string) *v1.Pod {
-		return test.BuildTestPod(name, 100, 100, func(p *v1.Pod) { p.Namespace = metav1.NamespaceSystem })
+	systemPod := func(name, namespace string) *v1.Pod {
+		return test.BuildTestPod(name, 100, 100, test.WithNamespace(namespace))
+	}
+	dsPod := func(name string) *v1.Pod {
+		return test.BuildTestPod(name, 100, 100, test.WithDSController())
 	}
 	lookaheadPod := func(name string) *v1.Pod {
 		return lookaheadbuffer.BuildTestLookaheadPod("", 100, 100, machinetypes.EK.Name(), lookaheadbuffer.WithName(name))
@@ -216,7 +73,21 @@ func TestHasRunningCustomerPods(t *testing.T) {
 		{
 			name: "kube-system pod bound to the node",
 			pods: []*v1.Pod{
-				boundTo(systemPod("sys-pod-1"), nodeName),
+				boundTo(systemPod("sys-pod-1", metav1.NamespaceSystem), nodeName),
+			},
+			expected: false,
+		},
+		{
+			name: "configured_system_namespace_pod_bound_to_node",
+			pods: []*v1.Pod{
+				boundTo(systemPod("gmp-pod-1", "gmp-system"), nodeName),
+			},
+			expected: false,
+		},
+		{
+			name: "daemonset_pod_bound_to_node",
+			pods: []*v1.Pod{
+				boundTo(dsPod("ds-pod-1"), nodeName),
 			},
 			expected: false,
 		},
@@ -272,13 +143,14 @@ func TestHasRunningCustomerPods(t *testing.T) {
 			node := test.BuildTestNode(nodeName, 1000, 1000)
 			nodeInfo := framework.NewTestNodeInfo(node, tc.pods...)
 
-			actual := HasRunningCustomerPods(nodeInfo)
+			actual := HasRunningCustomerPods(nodeInfo, classifier)
 			assert.Equal(t, tc.expected, actual)
 		})
 	}
 }
 
 func TestHasRunningCustomerPodsWithoutNode(t *testing.T) {
-	assert.False(t, HasRunningCustomerPods(nil), "nil node info")
-	assert.False(t, HasRunningCustomerPods(framework.NewNodeInfo(nil, nil)), "node info without node")
+	classifier := systempods.NewClassifier([]string{metav1.NamespaceSystem})
+	assert.False(t, HasRunningCustomerPods(nil, classifier), "nil node info")
+	assert.False(t, HasRunningCustomerPods(framework.NewNodeInfo(nil, nil), classifier), "node info without node")
 }

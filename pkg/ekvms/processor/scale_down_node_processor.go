@@ -32,6 +32,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	kube "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/kubernetes"
 	gke_metrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
@@ -64,12 +65,13 @@ type ScaleDownNodeProcessor struct {
 	requestedResourcesMaxWindows map[string]utils.MaxWindow
 	downsizePossibleSince        map[string]time.Time
 	sizeCalculator               calculator.Calculator
+	systemPodsClassifier         systempods.Classifier
 	metrics                      scaleDownMetrics
 	clock                        clock.PassiveClock
 	mcp                          *machinetypes.MachineConfigProvider
 }
 
-func NewScaleDownNodeProcessor(mcp *machinetypes.MachineConfigProvider, resizableVmManager operationtracker.Manager, experimentsManager experiments.Manager, fetcher kube.UpdateInfoFetcher, downsizeConfigProvider config.Provider[map[string]*processor_proto.DownsizeConfig], sizeCalculator calculator.Calculator, metrics scaleDownMetrics, clock clock.PassiveClock) *ScaleDownNodeProcessor {
+func NewScaleDownNodeProcessor(mcp *machinetypes.MachineConfigProvider, resizableVmManager operationtracker.Manager, experimentsManager experiments.Manager, fetcher kube.UpdateInfoFetcher, downsizeConfigProvider config.Provider[map[string]*processor_proto.DownsizeConfig], sizeCalculator calculator.Calculator, systemPodsClassifier systempods.Classifier, metrics scaleDownMetrics, clock clock.PassiveClock) *ScaleDownNodeProcessor {
 	if downsizeConfigProvider == nil {
 		log.Fatal("NewScaleDownNodeProcessor: downsizeConfigProvider is not allowed to be nil.")
 	}
@@ -81,6 +83,7 @@ func NewScaleDownNodeProcessor(mcp *machinetypes.MachineConfigProvider, resizabl
 		requestedResourcesMaxWindows: make(map[string]utils.MaxWindow),
 		downsizePossibleSince:        make(map[string]time.Time),
 		sizeCalculator:               sizeCalculator,
+		systemPodsClassifier:         systemPodsClassifier,
 		metrics:                      metrics,
 		clock:                        clock,
 		mcp:                          mcp,
@@ -169,7 +172,7 @@ func (p *ScaleDownNodeProcessor) emitLookaheadMetrics(ctx *ca_context.Autoscalin
 
 		userWorkloadPodsNum := 0
 		for _, podInfo := range nodeInfo.Pods() {
-			if utils.IsUserWorkloadPod(podInfo.Pod) {
+			if systempods.IsUserWorkload(podInfo.Pod, p.systemPodsClassifier) {
 				userWorkloadPodsNum++
 			}
 		}
