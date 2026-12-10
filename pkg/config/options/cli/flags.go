@@ -156,6 +156,7 @@ var (
 	daemonSetMutationEnabled             = flag.Bool("enable-daemonset-mutation", true, "Whether DaemonSet mutation is enabled.")
 	filterMigsByClusterNameEnabled       = flag.Bool("enable-filter-migs-by-cluster-name", true, "Whether GKE MIGs are filtered by cluster name on the GCE server-side is enabled.")
 	enableLockWaitWatchdog               = flag.Bool("enable-lock-wait-watchdog", true, "Whether the lock wait watchdog that logs all goroutines and exits on prolonged mutex waits is enabled.")
+	nodeTemplateCacheMaxSize             = flag.Int("node-template-cache-max-size", 2000, "Maximum number of entries in the node template LRU cache.")
 
 	// See go/gke-ca-perf-node-pod-watch-selector, read Risks sections before using
 	nodeWatchLabelSelector = flag.String("node-watch-label-selector", "", "Label selector to filter nodes in informer watch, defaults to all nodes.")
@@ -306,6 +307,10 @@ func InternalOptsFromFlags(flagOverrideResult internalopts.FlagOverrideResult) i
 		*clusterDefaultAllocationStrategy = string(internalopts.ClusterDefaultAllocationStrategyLowestCost)
 	}
 
+	if *nodeTemplateCacheMaxSize <= 0 {
+		klog.Fatalf("Invalid value for --node-template-cache-max-size: %d, must be > 0", *nodeTemplateCacheMaxSize)
+	}
+
 	return internalopts.InternalOptions{
 		ProjectNumber:                                *projectNumber,
 		Location:                                     *location,
@@ -430,6 +435,7 @@ func InternalOptsFromFlags(flagOverrideResult internalopts.FlagOverrideResult) i
 		KarpenterEnabled:                             *karpenterEnabled,
 		FilterMigsByClusterNameEnabled:               *filterMigsByClusterNameEnabled,
 		LockWaitWatchdogEnabled:                      *enableLockWaitWatchdog,
+		NodeTemplateCacheMaxSize:                     *nodeTemplateCacheMaxSize,
 		FlagOverrideResult:                           flagOverrideResult,
 	}
 }

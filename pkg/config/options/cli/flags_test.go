@@ -88,3 +88,33 @@ func TestPostProcessOssOptions_ScaleDownPriorityTaintKeyIsAStatusTaint(t *testin
 		})
 	}
 }
+
+func TestInternalOptsFromFlags_NodeTemplateCacheMaxSize(t *testing.T) {
+	testCases := []struct {
+		name      string
+		flagValue string
+		want      int
+	}{
+		{
+			name: "default value",
+			want: 2000,
+		},
+		{
+			name:      "custom value",
+			flagValue: "3500",
+			want:      3500,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.flagValue != "" {
+				setFlag(t, "node-template-cache-max-size", tc.flagValue)
+			}
+
+			opts := InternalOptsFromFlags(internalopts.FlagOverrideResult{})
+			if opts.NodeTemplateCacheMaxSize != tc.want {
+				t.Errorf("InternalOptsFromFlags() with --node-template-cache-max-size=%q: NodeTemplateCacheMaxSize = %d, want %d", tc.flagValue, opts.NodeTemplateCacheMaxSize, tc.want)
+			}
+		})
+	}
+}
