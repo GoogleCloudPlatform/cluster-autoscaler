@@ -35,6 +35,9 @@ func TestAllResizableMachineFamilies(t *testing.T) {
 	for _, family := range resizableFamilies {
 		assert.True(t, family.IsResizable(), "Family %s returned as resizable but IsResizable() is false", family.Name())
 		assert.NotNil(t, family.ResizableConfig(), "Family %s returned as resizable but has no ResizableConfig", family.Name())
+		for name, mt := range family.AutoprovisionedMachineTypes(NoConstraints) {
+			assert.NotNil(t, mt.resizableConfig, "Autoprovisioned machine type %s in resizable family %s has no resizableConfig", name, family.Name())
+		}
 	}
 
 	resizableMap := make(map[string]bool)
@@ -2503,18 +2506,25 @@ func TestGetMaxResizableVmSizeByMachineType(t *testing.T) {
 			name:        "found_type",
 			machineType: "ek-standard-32",
 			expected:    resizable_vm_size.VmSize{MilliCpus: 32000, KBytes: 128 * 1024 * 1024},
-			expectedErr: nil,
+		},
+		{
+			name:        "found_e4_standard_type",
+			machineType: "e4-standard-32",
+			expected:    resizable_vm_size.VmSize{MilliCpus: 32000, KBytes: 128 * 1024 * 1024},
+		},
+		{
+			name:        "not_resizable_e4_non_standard_type",
+			machineType: "e4-medium",
+			expectedErr: fmt.Errorf("machine type %q is not resizable", "e4-medium"),
 		},
 		{
 			name:        "unknown_type",
 			machineType: "ek-standard-xx",
-			expected:    resizable_vm_size.VmSize{},
 			expectedErr: fmt.Errorf("unknown machine type %q", "ek-standard-xx"),
 		},
 		{
 			name:        "not_resizable_family",
 			machineType: "e2-standard-2",
-			expected:    resizable_vm_size.VmSize{},
 			expectedErr: fmt.Errorf("machine family %q is not resizable", E2.Name()),
 		},
 	} {
@@ -2523,6 +2533,8 @@ func TestGetMaxResizableVmSizeByMachineType(t *testing.T) {
 			got, err := provider.GetMaxResizableVmSizeByMachineType(tc.machineType)
 			if tc.expectedErr != nil {
 				assert.EqualError(t, err, tc.expectedErr.Error())
+			} else {
+				assert.NoError(t, err)
 			}
 			assert.Equal(t, tc.expected, got)
 		})
@@ -2540,18 +2552,30 @@ func TestGetMinResizableVmSizeByMachineType(t *testing.T) {
 			name:        "found_type",
 			machineType: "ek-standard-8",
 			expected:    resizable_vm_size.VmSize{MilliCpus: 250, KBytes: 2 * 1024 * 1024},
-			expectedErr: nil,
+		},
+		{
+			name:        "found_e4_standard_2",
+			machineType: "e4-standard-2",
+			expected:    resizable_vm_size.VmSize{MilliCpus: 250, KBytes: 2 * 1024 * 1024},
+		},
+		{
+			name:        "found_e4_standard_16",
+			machineType: "e4-standard-16",
+			expected:    resizable_vm_size.VmSize{MilliCpus: 250, KBytes: 3 * 1024 * 1024},
+		},
+		{
+			name:        "not_resizable_e4_non_standard_type",
+			machineType: "e4-highcpu-16",
+			expectedErr: fmt.Errorf("machine type %q is not resizable", "e4-highcpu-16"),
 		},
 		{
 			name:        "unknown_ek_type",
 			machineType: "ek-standard-xx",
-			expected:    resizable_vm_size.VmSize{},
 			expectedErr: fmt.Errorf("unknown machine type %q", "ek-standard-xx"),
 		},
 		{
 			name:        "not_resizable_family",
 			machineType: "e2-standard-2",
-			expected:    resizable_vm_size.VmSize{},
 			expectedErr: fmt.Errorf("machine family %q is not resizable", E2.Name()),
 		},
 	} {
@@ -2560,6 +2584,8 @@ func TestGetMinResizableVmSizeByMachineType(t *testing.T) {
 			got, err := provider.GetMinResizableVmSizeByMachineType(tc.machineType)
 			if tc.expectedErr != nil {
 				assert.EqualError(t, err, tc.expectedErr.Error())
+			} else {
+				assert.NoError(t, err)
 			}
 			assert.Equal(t, tc.expected, got)
 		})
