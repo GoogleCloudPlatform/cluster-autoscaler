@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
@@ -1048,6 +1050,7 @@ func TestProcess(t *testing.T) {
 		fetchingDaemonSetsErr   error
 		lookaheadChurnTracker   lookaheadChurnTracker
 		emptyClusterEligibility EmptyClusterEligibility
+		wantActivityCalls       []map[string]map[string]apiv1.ResourceList
 		expectedPods            []*apiv1.Pod
 		expectedErr             bool
 	}{
@@ -1057,6 +1060,7 @@ func TestProcess(t *testing.T) {
 			maxWorkloadSeparations: 10,
 			nodeInfos:              []*framework.NodeInfo{},
 			unschedulablePods:      []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			wantActivityCalls:      []map[string]map[string]apiv1.ResourceList{{}},
 			expectedPods: []*apiv1.Pod{
 				test.BuildTestPod("pod-1", 100, 100),
 			},
@@ -1068,6 +1072,9 @@ func TestProcess(t *testing.T) {
 			maxWorkloadSeparations:  0,
 			emptyClusterEligibility: &fakeEmptyClusterEligibility{ok: true},
 			unschedulablePods:       []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+			wantActivityCalls: []map[string]map[string]apiv1.ResourceList{
+				{machinetypes.EK.Name(): {"": {}}},
+			},
 			expectedPods: []*apiv1.Pod{
 				lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, machinetypes.EK.Name()),
 				test.BuildTestPod("pod-1", 100, 100),
@@ -1249,6 +1256,7 @@ func TestProcess(t *testing.T) {
 			fetchingDaemonSetsErr   error
 			lookaheadChurnTracker   lookaheadChurnTracker
 			emptyClusterEligibility EmptyClusterEligibility
+			wantActivityCalls       []map[string]map[string]apiv1.ResourceList
 			expectedPods            []*apiv1.Pod
 			expectedErr             bool
 		}{
@@ -1389,6 +1397,24 @@ func TestProcess(t *testing.T) {
 				},
 				lookaheadChurnTracker: &fakeLookaheadChurnTracker{backedOff: map[string]map[string]bool{family: {"NoSchedule:cloud.google.com/compute-class:autopilot": true}}},
 				unschedulablePods:     []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+				wantActivityCalls: []map[string]map[string]apiv1.ResourceList{
+					{
+						family: {
+							"": {
+								apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+								apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+							},
+							"NoSchedule:workload-separation:yes": {
+								apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+								apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+							},
+							"NoSchedule:cloud.google.com/compute-class:autopilot": {
+								apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+								apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+							},
+						},
+					},
+				},
 				expectedPods: []*apiv1.Pod{
 					lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, family),
 					test.BuildTestPod("pod-1", 100, 100),
@@ -1534,6 +1560,7 @@ func TestProcess(t *testing.T) {
 						test.BuildTestPod("pod-1", 32000, 100)),
 				},
 				unschedulablePods: []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+				wantActivityCalls: []map[string]map[string]apiv1.ResourceList{{}},
 				expectedPods: []*apiv1.Pod{
 					test.BuildTestPod("pod-1", 100, 100),
 				},
@@ -1722,7 +1749,7 @@ func TestProcess(t *testing.T) {
 			optionsTracker := tracking.StaticOptionsTracker(options.AutoscalingOptions{
 				InternalOptions: options.InternalOptions{LookaheadDaemonSetClampingEnabled: tc.dsClampingEnabled},
 			})
-			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
+			cfg := PodInjectionConfig{
 				PodProvider:             &laPodProvider,
 				StrategyProvider:        strategyProvider,
 				Limiter:                 &mockWorkloadSeparationLimiter{limit: tc.maxWorkloadSeparations},
@@ -1734,7 +1761,13 @@ func TestProcess(t *testing.T) {
 				ChurnTracker:            tc.lookaheadChurnTracker,
 				EmptyClusterEligibility: tc.emptyClusterEligibility,
 				OptionsTracker:          optionsTracker,
-			})
+			}
+			var tracker *fakeActivityTracker
+			if tc.wantActivityCalls != nil {
+				tracker = &fakeActivityTracker{}
+				cfg.ActivityTracker = tracker
+			}
+			p := NewLookaheadPodInjectionProcessor(cfg)
 
 			callsAfterInit := cp.calls
 			actualPods, actualErr := p.Process(context.TODO(), ctx, tc.unschedulablePods)
@@ -1747,6 +1780,10 @@ func TestProcess(t *testing.T) {
 			assert.ElementsMatch(t, actualPods, tc.expectedPods)
 			assert.Greater(t, cp.calls, callsAfterInit)
 			metrics.AssertExpectations(t)
+			if tracker != nil {
+				diff := cmp.Diff(tc.wantActivityCalls, tracker.calls, cmpopts.EquateEmpty())
+				assert.Emptyf(t, diff, "p.Process(%q) RecordRequestedCPU calls diff (-want +got):\n%s", tc.desc, diff)
+			}
 		})
 	}
 }
@@ -2234,4 +2271,20 @@ type fakeCloudProvider struct {
 func (f *fakeCloudProvider) MachineConfigProvider() *machinetypes.MachineConfigProvider {
 	f.calls++
 	return f.mcp
+}
+
+// fakeActivityTracker records calls to RecordRequestedCPU for testing.
+type fakeActivityTracker struct {
+	calls []map[string]map[string]apiv1.ResourceList
+}
+
+func (f *fakeActivityTracker) RecordRequestedCPU(requestsByFamily map[string]map[string]apiv1.ResourceList) {
+	copied := make(map[string]map[string]apiv1.ResourceList, len(requestsByFamily))
+	for family, byWorkload := range requestsByFamily {
+		copied[family] = make(map[string]apiv1.ResourceList, len(byWorkload))
+		for workloadID, res := range byWorkload {
+			copied[family][workloadID] = res.DeepCopy()
+		}
+	}
+	f.calls = append(f.calls, copied)
 }
