@@ -1621,6 +1621,10 @@ func TestMaxCompactPlacementNodes(t *testing.T) {
 			family:      A4X,
 			expectedErr: true,
 		},
+		"supported - A5X": {
+			family:      A5X,
+			expectedErr: true,
+		},
 		"supported - G4": {
 			family:   G4,
 			expected: 1500,
@@ -1928,6 +1932,18 @@ func TestIsGpuTypeAndCountSupportedByMachineType(t *testing.T) {
 			gpuCount:    4,
 			expectFound: true,
 		},
+		"gpu_config_supported_a5x_metal": {
+			machineName: "a5x-highgpu-4g-metal",
+			gpuType:     NvidiaVR200.Name(),
+			gpuCount:    4,
+			expectFound: true,
+		},
+		"gpu_config_supported_a5x_metal_nolssd": {
+			machineName: "a5x-highgpu-4g-metal-nolssd",
+			gpuType:     NvidiaVR200.Name(),
+			gpuCount:    4,
+			expectFound: true,
+		},
 	} {
 		t.Run(tn, func(t *testing.T) {
 			mcp := NewMachineConfigProvider(nil)
@@ -1994,6 +2010,15 @@ func TestAutomaticEphemeralLocalSsdCountByMachineType(t *testing.T) {
 			machineName:   "a4x-maxgpu-4g-metal",
 			expectFound:   true,
 			expectedCount: 4,
+		},
+		"expect_4_local_ssds_in_a5x-highgpu-4g-metal": {
+			machineName:   "a5x-highgpu-4g-metal",
+			expectFound:   true,
+			expectedCount: 4,
+		},
+		"expect_no_local_ssds_in_a5x-highgpu-4g-metal-nolssd": {
+			machineName: "a5x-highgpu-4g-metal-nolssd",
+			expectFound: false,
 		},
 		"expect 10 local ssds in h4d-highmem-192-lssd": {
 			machineName:   "h4d-highmem-192-lssd",
@@ -2114,6 +2139,15 @@ func TestAllowedEphemeralLocalSsdCountByMachineType(t *testing.T) {
 			machineName:        "a4x-maxgpu-4g-metal",
 			expectFound:        true,
 			expectAllowedCount: []int{4},
+		},
+		"a5x-highgpu-4g-metal_supports_4_local_ssds": {
+			machineName:        "a5x-highgpu-4g-metal",
+			expectFound:        true,
+			expectAllowedCount: []int{4},
+		},
+		"a5x-highgpu-4g-metal-nolssd_supports_no_local_ssds": {
+			machineName: "a5x-highgpu-4g-metal-nolssd",
+			expectFound: false,
 		},
 		"g2-standard-4 supports 1 local ssds": {
 			machineName:        "g2-standard-4",
@@ -2542,7 +2576,7 @@ func TestIsHugepageSize1gSupported(t *testing.T) {
 			expected: true,
 		},
 		"unsupported": {
-			families: []MachineFamily{E4, E2, N2, C2, TPU8I},
+			families: []MachineFamily{E4, E2, N2, C2, A5X, TPU8I},
 			expected: false,
 		},
 	} {
@@ -2668,7 +2702,7 @@ func TestDwsDisablementForMachineFamily(t *testing.T) {
 			expected: true,
 		},
 		"supported": {
-			families: []MachineFamily{A3, A4, A4X, C2, C2D, C3, C3D, C4, C4N, CT5P, CT5LP, CT6E, E4, E2, H3, M2, M3, N2, Z3, Z4D, Z4M, TPU7X, TPU8I}, // All other machine families than in "unsupported" above
+			families: []MachineFamily{A3, A4, A4X, A5X, C2, C2D, C3, C3D, C4, C4N, CT5P, CT5LP, CT6E, E4, E2, H3, M2, M3, N2, Z3, Z4D, Z4M, TPU7X, TPU8I}, // All other machine families than in "unsupported" above
 			expected: false,
 		},
 	} {
@@ -2715,6 +2749,18 @@ func TestIsBareMetal(t *testing.T) {
 		},
 		{
 			machineType: "z3-highmem-192-highlssd-metal",
+			expected:    true,
+		},
+		{
+			machineType: "a5x-highgpu-4g-metal",
+			expected:    true,
+		},
+		{
+			machineType: "a5x-highgpu-4g-metal-nolssd",
+			expected:    true,
+		},
+		{
+			machineType: "z4m-highmem-192-metal-cd",
 			expected:    true,
 		},
 	} {
@@ -2803,6 +2849,7 @@ func TestGetMachineGeneration(t *testing.T) {
 		{machineType: "n1-standard-16", generation: 1},
 		{machineType: "f1-micro", generation: 1},
 		{machineType: "a4x-highgpu-4g", generation: 4},
+		{machineType: "a5x-highgpu-4g-metal", generation: 5},
 		{machineType: "a4-highgpu-8g", generation: 4},
 		{machineType: "g2-standard-16", generation: 2},
 		{machineType: "a3-ultragpu-8g", generation: 3},
@@ -2943,6 +2990,7 @@ func TestKnownMachineFamilies(t *testing.T) {
 		"a3":    true,
 		"a4":    true,
 		"a4x":   true,
+		"a5x":   true,
 		"c2":    true,
 		"c2d":   true,
 		"c3":    true,

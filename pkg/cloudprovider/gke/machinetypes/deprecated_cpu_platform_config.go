@@ -41,6 +41,7 @@ const (
 	GoogleAxion         = "Google Axion"
 	GoogleAxionTamar    = "Google Axion (Tamar)"
 	NvidiaGrace         = "Nvidia Grace"
+	NvidiaVera          = "Nvidia Vera"
 )
 
 var (
@@ -68,6 +69,7 @@ var (
 	googleAxionPlatform        = newCpuPlatformInfo(GoogleAxion, google, []CpuPlatform{"google-axion", "axion"})
 	googleAxionTamarPlatform   = newCpuPlatformInfo(GoogleAxionTamar, google, []CpuPlatform{"google-axion-tamar"})
 	nvidiaGracePlatform        = newCpuPlatformInfo(NvidiaGrace, arm, []CpuPlatform{"NVIDIA Grace", "grace", "nvidia-grace", "stellarisa-grace", "StellarisA Grace"})
+	nvidiaVeraPlatform         = newCpuPlatformInfo(NvidiaVera, arm, []CpuPlatform{"NVIDIA Vera", "vera", "nvidia-vera", "velorum-vera", "Velorum Vera"})
 
 	cpuPlatforms = newCpuPlatformsSource().
 			register(intelSandyBridgePlatform).
@@ -87,7 +89,8 @@ var (
 			register(ampereAltraPlatform).
 			register(googleAxionPlatform).
 			register(googleAxionTamarPlatform).
-			register(nvidiaGracePlatform)
+			register(nvidiaGracePlatform).
+			register(nvidiaVeraPlatform)
 
 	noPlatformSupported = CpuPlatformRequirements{lowerBound: UnknownPlatform, upperBound: UnknownPlatform}
 )

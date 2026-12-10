@@ -325,6 +325,40 @@ var (
 		supportsAcceleratorSlice:      true,
 		draComputeDomainAutoDetection: true,
 	})
+	// A5X represents a5x machine family (bare metal, NVIDIA Vera ARM host, 4 VR200 GPUs per node).
+	A5X = RegisterMachineFamily(MachineFamily{
+		name:               "a5x",
+		systemArchitecture: gce.Arm64,
+		// TODO: update pricing info when available.
+		pricingInfo: MachineFamilyPricingInfo{
+			CpuPricePerHour:         0.03699,
+			MemoryPricePerHourPerGb: 0.003221,
+			PreemptibleDiscount:     0.01036 / 0.03699,
+		},
+		autoprovisionedMachineTypes: onboardMachineType(
+			NewMachineTypeInfo("a5x-highgpu-4g-metal", 176, 1440).
+				withGpuOverride(NvidiaVR200, 4).
+				withAutomaticEphemeralLocalSsdCount(4),
+			NewMachineTypeInfo("a5x-highgpu-4g-metal-nolssd", 176, 1440).
+				withGpuOverride(NvidiaVR200, 4).
+				withExplicitReqOnly(),
+		),
+		supportedCpuPlatforms:    CpuPlatformRequirements{lowerBound: NvidiaVera, upperBound: NvidiaVera},
+		nonDefaultThreadsPerCore: pInt64(1),
+		supportedGpuTypes:        onboardSupportedGpus(NvidiaVR200),
+		supportedBootDiskTypes: map[string]bool{
+			DiskTypeHyperdiskBalanced: true,
+		},
+		supportedAttachDiskTypes: map[string]ConfidentialMode{
+			DiskTypeHyperdiskBalanced: NonConfidentialOnlyMode,
+			DiskTypeHyperdiskExtreme:  NonConfidentialOnlyMode,
+			DiskTypeHyperdiskMl:       NonConfidentialOnlyMode,
+		},
+		defaultDiskType:               DiskTypeHyperdiskBalanced,
+		supportHugepageSize1g:         false,
+		supportsAcceleratorSlice:      true,
+		draComputeDomainAutoDetection: true,
+	})
 	// C2 represents c2 machine family
 	C2 = RegisterMachineFamily(MachineFamily{
 		name:               "c2",
@@ -3374,6 +3408,7 @@ var LocalSSDDiskSizes = map[string]uint64{
 	Z4D.Name():                      3500,
 	Z4M.Name():                      14000,
 	A4X.Name():                      3000,
+	A5X.Name():                      12000,
 	"c4-standard-288-lssd-metal":    3000,
 	"c4-highmem-288-lssd-metal":     3000,
 	"c4d-standard-384-lssd-metal":   3000,
@@ -3383,8 +3418,8 @@ var LocalSSDDiskSizes = map[string]uint64{
 }
 
 // subBlockHostCounts maps the machine families whose slices can fill a reservation sub-block to the
-// number of hosts in one sub-block. The a4x value matches supported_sub_block_size in the GCE VM
-// family SoT (configs/cloud/cluster/vmfamilies/sot/), which has no sub-block size for tpu7x.
+// number of hosts in one sub-block. The a4x and a5x values match supported_sub_block_size in the GCE
+// VM family SoT (configs/cloud/cluster/vmfamilies/sot/), which has no sub-block size for tpu7x.
 //
 // TODO(b/444663200): this is a stopgap while CA has no sub-block data at provisioning time. Replace
 // it with the sub-block sizes from the GCE VM family SoT once it covers every family listed here, or
@@ -3393,6 +3428,8 @@ var LocalSSDDiskSizes = map[string]uint64{
 var subBlockHostCounts = map[string]int64{
 	// One NVL72 domain: 18 hosts with 4 GPUs each.
 	A4X.Name(): 18,
+	// One NVL72 domain: 18 hosts with 4 GPUs each.
+	A5X.Name(): 18,
 	// One 4x4x4 cube: 16 hosts with 4 chips each.
 	TPU7X.Name(): 16,
 }

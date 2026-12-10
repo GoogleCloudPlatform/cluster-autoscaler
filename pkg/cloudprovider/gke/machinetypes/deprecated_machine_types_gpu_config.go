@@ -203,6 +203,14 @@ var (
 		},
 	})
 
+	NvidiaVR200 = RegisterGpu(Gpu{
+		name:           labels.NvidiaVR200,
+		isNapSupported: true,
+		maxCpuCount: map[PhysicalGpuCount]int{
+			4: 176,
+		},
+	})
+
 	NvidiaRTXPro6000 = RegisterGpu(Gpu{
 		name:           labels.NvidiaRTXPro6000,
 		isNapSupported: true,
@@ -243,6 +251,7 @@ var (
 		NvidiaB200.name:            A4,
 		NvidiaGB200.name:           A4X,
 		NvidiaGB300.name:           A4X,
+		NvidiaVR200.name:           A5X,
 		NvidiaRTXPro6000.name:      G4,
 	}
 

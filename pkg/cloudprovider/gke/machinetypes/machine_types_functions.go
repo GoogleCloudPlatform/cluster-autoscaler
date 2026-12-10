@@ -44,9 +44,9 @@ func GetMachineGeneration(machineType string) int {
 	return gen
 }
 
-// IsBareMetal returns whether given machine type is bare metal
+// IsBareMetal returns whether given machine type is bare metal.
 func IsBareMetal(machineType string) bool {
-	return strings.HasSuffix(machineType, "-metal")
+	return strings.HasSuffix(machineType, "-metal") || strings.Contains(machineType, "-metal-")
 }
 
 // ToCustomMachineType attempts to construct a custom machine type from name.

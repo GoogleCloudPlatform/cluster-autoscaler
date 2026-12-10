@@ -70,6 +70,10 @@ func TestResourcePredictorResourceSlicesForNode(t *testing.T) {
 	a4xGpuDevicePluginTemplateNode.Labels[labels.GPULabel] = "exists"
 	a4xGpuDevicePluginTemplateNode.Labels[gkelabels.MachineFamilyLabel] = machinetypes.A4X.Name()
 
+	a5xGpuDevicePluginTemplateNode := test.BuildTestNode("node1", 1, 1)
+	a5xGpuDevicePluginTemplateNode.Labels[labels.GPULabel] = "exists"
+	a5xGpuDevicePluginTemplateNode.Labels[gkelabels.MachineFamilyLabel] = machinetypes.A5X.Name()
+
 	nodeWithoutGPUButDraEnabled := test.BuildTestNode("node1", 1, 1)
 	nodeWithoutGPUButDraEnabled.Labels[gkelabels.DraGpuNodeLabel] = "true"
 
@@ -172,6 +176,18 @@ func TestResourcePredictorResourceSlicesForNode(t *testing.T) {
 			wantResourceSlicePerPool: map[string]int{
 				GpuDriver: 1,
 			},
+		},
+		"A5XComputeDomainOnly": {
+			templateNode:            a5xGpuDevicePluginTemplateNode,
+			deviceClasses:           []string{"abcd", ComputeDomainDaemonDeviceClassName, "xyz", ComputeDomainChannelDeviceClassName},
+			wantResourceSlicesCount: 1,
+			wantResourceSlicePerPool: map[string]int{
+				ComputeDomainDriver: 1,
+			},
+		},
+		"A5XComputeDomainOnlyNoClasses": {
+			templateNode:            a5xGpuDevicePluginTemplateNode,
+			wantResourceSlicesCount: 0,
 		},
 	}
 
