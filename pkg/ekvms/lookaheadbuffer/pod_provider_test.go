@@ -365,6 +365,132 @@ func TestGetLookaheadPodNumber(t *testing.T) {
 	}
 }
 
+func TestCalculateDecayedPodSizes(t *testing.T) {
+	const defaultMem = 20 * 1024 * 1024 // 20 GiB in KiB
+	resourceList := func(milliCPU int64, memKib float64) apiv1.ResourceList {
+		return apiv1.ResourceList{
+			apiv1.ResourceCPU:    *resource.NewMilliQuantity(milliCPU, resource.DecimalSI),
+			apiv1.ResourceMemory: *resource.NewQuantity(int64(memKib)*size.KiB, resource.BinarySI),
+		}
+	}
+	full6vCPU := resourceList(6000, defaultMem)
+	full32vCPU := resourceList(32000, 128*1024*1024)
+
+	for _, tc := range []struct {
+		desc string
+		opts decayedPodSizesOptions
+		want []apiv1.ResourceList
+	}{
+		{
+			desc: "zero baseCount returns nil slice",
+			opts: decayedPodSizesOptions{baseCount: 0, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 1.0},
+			want: nil,
+		},
+		{
+			desc: "zero multiplier returns nil slice",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.0},
+			want: nil,
+		},
+		{
+			desc: "negative multiplier returns nil slice",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: -0.5},
+			want: nil,
+		},
+		{
+			desc: "zero pod size returns nil slice",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 0, podMemKib: 0, multiplier: 1.0},
+			want: nil,
+		},
+		{
+			desc: "negative podMilliCPU returns nil slice",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: -1000, podMemKib: defaultMem, multiplier: 1.0},
+			want: nil,
+		},
+		{
+			desc: "negative podMemKib returns nil slice",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 6000, podMemKib: -1024, multiplier: 1.0},
+			want: nil,
+		},
+		{
+			desc: "multiplier 1.0 returns all full pods",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 1.0},
+			want: []apiv1.ResourceList{full6vCPU, full6vCPU, full6vCPU},
+		},
+		{
+			desc: "multiplier > 1.0 caps at baseCount full pods",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 1.5},
+			want: []apiv1.ResourceList{full6vCPU, full6vCPU, full6vCPU},
+		},
+		{
+			desc: "1-pod tier at 0.67 shrinks single pod",
+			opts: decayedPodSizesOptions{baseCount: 1, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.67},
+			want: []apiv1.ResourceList{resourceList(4020, defaultMem*0.67)},
+		},
+		{
+			desc: "1-pod tier at 0.33 shrinks single pod",
+			opts: decayedPodSizesOptions{baseCount: 1, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.33},
+			want: []apiv1.ResourceList{resourceList(1980, defaultMem*0.33)},
+		},
+		{
+			desc: "2-pod tier at 0.67 keeps 1 full pod and 1 tail pod",
+			opts: decayedPodSizesOptions{baseCount: 2, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.67},
+			want: []apiv1.ResourceList{full6vCPU, resourceList(2040, defaultMem*0.34)},
+		},
+		{
+			desc: "2-pod tier at 0.50 keeps exact 1 full pod",
+			opts: decayedPodSizesOptions{baseCount: 2, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.5},
+			want: []apiv1.ResourceList{full6vCPU},
+		},
+		{
+			desc: "2-pod tier at 0.33 leaves 1 tail pod",
+			opts: decayedPodSizesOptions{baseCount: 2, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.33},
+			want: []apiv1.ResourceList{resourceList(3960, defaultMem*0.66)},
+		},
+		{
+			desc: "3-pod tier at 0.67 drops 0.01 rounding tail pod",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.67},
+			// 3 * 0.67 = 2.01 pods -> 2 full pods; 0.01 remainder (< 0.1) is dropped.
+			want: []apiv1.ResourceList{full6vCPU, full6vCPU},
+		},
+		{
+			desc: "12-pod large tier at 0.67 drops 0.04 rounding tail pod",
+			opts: decayedPodSizesOptions{baseCount: 12, podMilliCPU: 32000, podMemKib: 128 * 1024 * 1024, multiplier: 0.67},
+			// 12 * 0.67 = 8.04 pods -> 8 full pods; 0.04 remainder (< 0.1) is dropped even though 0.04 * 32000m = 1280m.
+			want: []apiv1.ResourceList{full32vCPU, full32vCPU, full32vCPU, full32vCPU, full32vCPU, full32vCPU, full32vCPU, full32vCPU},
+		},
+		{
+			desc: "3-pod tier at 0.33 leaves 1 5940m tail pod",
+			opts: decayedPodSizesOptions{baseCount: 3, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.33},
+			want: []apiv1.ResourceList{resourceList(5940, defaultMem*0.99)},
+		},
+		{
+			desc: "small 1-pod tier at 0.33 keeps sub-1-vCPU tail pod",
+			opts: decayedPodSizesOptions{baseCount: 1, podMilliCPU: 2500, podMemKib: 10 * 1024 * 1024, multiplier: 0.33},
+			want: []apiv1.ResourceList{resourceList(825, 10*1024*1024*0.33)},
+		},
+		{
+			desc: "memory-only 1-pod tier at 0.67 keeps tail pod",
+			opts: decayedPodSizesOptions{baseCount: 1, podMilliCPU: 0, podMemKib: defaultMem, multiplier: 0.67},
+			want: []apiv1.ResourceList{resourceList(0, defaultMem*0.67)},
+		},
+		{
+			desc: "tail pod at exact 0.1 fraction cutoff is kept",
+			opts: decayedPodSizesOptions{baseCount: 1, podMilliCPU: 4000, podMemKib: 16 * 1024 * 1024, multiplier: 0.1},
+			want: []apiv1.ResourceList{resourceList(400, 16*1024*1024*0.1)},
+		},
+		{
+			desc: "tail pod below 0.1 fraction cutoff is dropped",
+			opts: decayedPodSizesOptions{baseCount: 1, podMilliCPU: 6000, podMemKib: defaultMem, multiplier: 0.09},
+			want: nil,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			got := calculateDecayedPodSizes(tc.opts)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 // mockStrategyProvider is a mock implementation of strategyProvider.
 type mockStrategyProvider struct {
 	mock.Mock
