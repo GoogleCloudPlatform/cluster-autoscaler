@@ -1694,6 +1694,15 @@ func TestLimitMachineSpec(t *testing.T) {
 			},
 			expectedErr: NewMachineConfigInvalidError(machinetypes.Constraints{CpuPlatform: machinetypes.AnyPlatform, GpuType: machinetypes.NvidiaH200Ultra_141gb.Name(), DiskType: machinetypes.DiskTypeSSD}.String(), "no machine types supporting all parts of the config found"),
 		},
+		"error if machine family constraints with TpuType result in no compatible machine types": {
+			spec: machinetypes.MachineSpec{
+				Families:                 []machinetypes.MachineFamily{machinetypes.CT4L},
+				MinCpuPlatform:           machinetypes.AnyPlatform,
+				TpuType:                  gkelabels.TpuV4LiteDeviceValue,
+				ConfidentialNodesEnabled: true,
+			},
+			expectedErr: NewMachineConfigInvalidError(machinetypes.Constraints{CpuPlatform: machinetypes.AnyPlatform, TpuType: gkelabels.TpuV4LiteDeviceValue}.String(), "no machine types supporting all parts of the config found"),
+		},
 		"error if minCpuPlatform is incompatible with explicit machine type": {
 			spec: machinetypes.MachineSpec{
 				Families:             []machinetypes.MachineFamily{machinetypes.C4},

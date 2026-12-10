@@ -534,14 +534,7 @@ func (s Selector) validateMachineFamily(family machinetypes.MachineFamily, spec 
 		sort.Strings(archNames)
 		return NewSystemArchitectureIncompatibleError(machineGroupName, strings.Join(archNames, ","))
 	}
-	constraints := machinetypes.Constraints{
-		CpuPlatform:               spec.MinCpuPlatform,
-		GpuType:                   spec.GpuType,
-		DiskType:                  spec.BootDiskType,
-		ExplicitMachineTypes:      spec.ExplicitMachineTypes,
-		ConfidentialNodesRequired: spec.ConfidentialNodesEnabled,
-		ConfidentialNodeType:      spec.ConfidentialNodeType,
-	}
+	constraints := spec.Constraints()
 	if !family.AreConstraintsSupported(constraints) {
 		return NewMachineConfigInvalidError(constraints.String(), "no machine types supporting all parts of the config found")
 	}
