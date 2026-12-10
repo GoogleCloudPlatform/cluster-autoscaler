@@ -643,6 +643,102 @@ func TestPodsForProvisioningRequest(t *testing.T) {
 				}),
 			},
 		},
+		{
+			desc: "ProvReq with Bulk provisioning pods and subsequent pod without nodeSelector",
+			pr: &prv1.ProvisioningRequest{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              "test-pr-name",
+					Namespace:         "test-namespace",
+					CreationTimestamp: metav1.NewTime(testTS),
+				},
+				Spec: prv1.ProvisioningRequestSpec{
+					ProvisioningClassName: queuedwrapper.QueuedProvisioningClassName,
+					PodSets: []prv1.PodSet{
+						{
+							Count: 1,
+							PodTemplateRef: prv1.Reference{
+								Name: "test-pt0-name",
+							},
+						},
+						{
+							Count: 1,
+							PodTemplateRef: prv1.Reference{
+								Name: "test-pt1-name",
+							},
+						},
+					},
+					Parameters: map[string]prv1.Parameter{
+						queuedwrapper.MaxRunDurationSecondsKey: "3600",
+					},
+				},
+			},
+			pt: []*v1.PodTemplate{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test-pt0-name",
+						Namespace: "test-namespace",
+					},
+					Template: v1.PodTemplateSpec{
+						Spec: v1.PodSpec{
+							Containers: []v1.Container{
+								{
+									Name:  "test-container",
+									Image: "test-image",
+								},
+							},
+							NodeSelector: map[string]string{
+								gkelabels.GPULabel:       gkelabels.NvidiaGB200,
+								gkelabels.PolicyLabel:    "policy-1",
+								gkelabels.FlexStartLabel: "true",
+							},
+						},
+					},
+				},
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test-pt1-name",
+						Namespace: "test-namespace",
+					},
+					Template: v1.PodTemplateSpec{
+						Spec: v1.PodSpec{
+							Containers: []v1.Container{
+								{
+									Name:  "test-container-2",
+									Image: "test-image-2",
+								},
+							},
+						},
+					},
+				},
+			},
+			want: []*v1.Pod{
+				testPod(testPodConfig{
+					name:              "test-pr-name-0-0",
+					generateName:      "test-pr-name-",
+					containerName:     "test-container",
+					containerImage:    "test-image",
+					provReqName:       "test-pr-name",
+					creationTimestamp: testTS,
+					nodeSelectors: map[string]string{
+						gkelabels.GPULabel:               gkelabels.NvidiaGB200,
+						gkelabels.PolicyLabel:            "policy-1",
+						gkelabels.FlexStartLabel:         "true",
+						gkelabels.MaxRunDurationLabelKey: "3600",
+					},
+				}),
+				testPod(testPodConfig{
+					name:              "test-pr-name-1-0",
+					generateName:      "test-pr-name-",
+					containerName:     "test-container-2",
+					containerImage:    "test-image-2",
+					provReqName:       "test-pr-name",
+					creationTimestamp: testTS,
+					nodeSelectors: map[string]string{
+						gkelabels.MaxRunDurationLabelKey: "3600",
+					},
+				}),
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.desc, func(t *testing.T) {

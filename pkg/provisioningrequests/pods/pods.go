@@ -114,6 +114,9 @@ func PodsForProvisioningRequest(cloudProvider cloudprovider.CloudProvider, exper
 		}
 		mrdFormatted := fmt.Sprintf("%d", int64(mrd.Seconds()))
 		for _, pod := range pods {
+			if pod.Spec.NodeSelector == nil {
+				pod.Spec.NodeSelector = make(map[string]string)
+			}
 			pod.Spec.NodeSelector[gkelabels.MaxRunDurationLabelKey] = mrdFormatted
 		}
 	}
