@@ -449,6 +449,16 @@ func TestIsResizableMachineType(t *testing.T) {
 			wantResult:  true,
 		},
 		{
+			desc:        "E4 non-standard highmem-16 is not resizable",
+			machineType: "e4-highmem-16",
+			wantResult:  false,
+		},
+		{
+			desc:        "E4 non-standard medium is not resizable",
+			machineType: "e4-medium",
+			wantResult:  false,
+		},
+		{
 			desc:        "Unknown machine type in resizable family is not resizable",
 			machineType: "e4-standard-xx",
 			wantResult:  false,

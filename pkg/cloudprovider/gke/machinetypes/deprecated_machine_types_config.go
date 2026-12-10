@@ -1826,12 +1826,6 @@ var (
 					apiv1.ResourceMemory: resource.MustParse("2Gi"),
 				},
 			}),
-			NewResizableMachineTypeInfo("e4-medium", 2, 4, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("2Gi"),
-				},
-			}),
 			NewResizableMachineTypeInfo("e4-standard-4", 4, 16, &ResizableMachineTypeConfig{
 				MinResources: apiv1.ResourceList{
 					apiv1.ResourceCPU:    resource.MustParse("250m"),
@@ -1856,60 +1850,18 @@ var (
 					apiv1.ResourceMemory: resource.MustParse("3Gi"),
 				},
 			}),
-			NewResizableMachineTypeInfo("e4-highcpu-2", 2, 2, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("2Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highcpu-4", 4, 4, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("2Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highcpu-8", 8, 8, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("2Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highcpu-16", 16, 16, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("3Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highcpu-32", 32, 32, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("3Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highmem-2", 2, 16, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("2Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highmem-4", 4, 32, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("2Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highmem-8", 8, 64, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("2Gi"),
-				},
-			}),
-			NewResizableMachineTypeInfo("e4-highmem-16", 16, 128, &ResizableMachineTypeConfig{
-				MinResources: apiv1.ResourceList{
-					apiv1.ResourceCPU:    resource.MustParse("250m"),
-					apiv1.ResourceMemory: resource.MustParse("3Gi"),
-				},
-			}),
+		),
+		otherMachineTypes: onboardMachineType(
+			NewMachineTypeInfo("e4-medium", 2, 4),
+			NewMachineTypeInfo("e4-highcpu-2", 2, 2),
+			NewMachineTypeInfo("e4-highcpu-4", 4, 4),
+			NewMachineTypeInfo("e4-highcpu-8", 8, 8),
+			NewMachineTypeInfo("e4-highcpu-16", 16, 16),
+			NewMachineTypeInfo("e4-highcpu-32", 32, 32),
+			NewMachineTypeInfo("e4-highmem-2", 2, 16),
+			NewMachineTypeInfo("e4-highmem-4", 4, 32),
+			NewMachineTypeInfo("e4-highmem-8", 8, 64),
+			NewMachineTypeInfo("e4-highmem-16", 16, 128),
 		),
 		supportedCpuPlatforms:    CpuPlatformRequirements{lowerBound: IntelSapphireRapids, upperBound: IntelSapphireRapids},
 		supportCompactPlacement:  false,
