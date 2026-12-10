@@ -20,6 +20,12 @@ run:
 
 linters:
   default: none
+  exclusions:
+    paths:
+      - ^vendor/
+      # The source of truth for cloud providers is the open source repository. The linter errors have to be fixed there.
+      - pkg/cloudprovider/gce
+      - pkg/cloudprovider/gke
   enable:
   - errcheck
   - unused
