@@ -238,6 +238,145 @@ func TestGenerateLookaheadPods(t *testing.T) {
 	}
 }
 
+func TestGenerateLookaheadPodsWithResources(t *testing.T) {
+	type expectedPodOpts struct {
+		name          string
+		ownerSuffix   string
+		cpu           string
+		mem           string
+		extraSelector map[string]string
+		tolerations   []apiv1.Toleration
+	}
+	expectedPod := func(opts expectedPodOpts) *apiv1.Pod {
+		nodeSelector := map[string]string{labels.MachineFamilyLabel: "ek"}
+		for k, v := range opts.extraSelector {
+			nodeSelector[k] = v
+		}
+		return &apiv1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      opts.name,
+				UID:       types.UID(opts.name),
+				Namespace: "kube-system",
+				Labels: map[string]string{
+					lookaheadPodLabel: "true",
+				},
+				Annotations: map[string]string{
+					fake.FakePodAnnotationKey: fake.FakePodAnnotationValue,
+				},
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						APIVersion: "v1",
+						Kind:       "LookaheadBuffer",
+						Name:       "lookahead-buffer-ek-" + opts.ownerSuffix,
+						UID:        types.UID("lookahead-vuid-ek-" + opts.ownerSuffix),
+						Controller: ptr.To(true),
+					},
+				},
+			},
+			Spec: apiv1.PodSpec{
+				Containers: []apiv1.Container{
+					{
+						Resources: apiv1.ResourceRequirements{
+							Requests: apiv1.ResourceList{
+								apiv1.ResourceCPU:    resource.MustParse(opts.cpu),
+								apiv1.ResourceMemory: resource.MustParse(opts.mem),
+							},
+						},
+					},
+				},
+				NodeSelector: nodeSelector,
+				Tolerations:  opts.tolerations,
+			},
+		}
+	}
+	autopilotSelector := map[string]string{labels.ComputeClassLabel: "autopilot"}
+	autopilotTolerations := []apiv1.Toleration{
+		{
+			Key:      labels.ComputeClassLabel,
+			Operator: apiv1.TolerationOpEqual,
+			Value:    "autopilot",
+			Effect:   apiv1.TaintEffectNoSchedule,
+		},
+	}
+
+	testCases := []struct {
+		name       string
+		resources  []apiv1.ResourceList
+		workloadID string
+		wantPods   []*apiv1.Pod
+	}{
+		{
+			name:      "empty resources",
+			resources: nil,
+			wantPods:  nil,
+		},
+		{
+			name: "full pod and smaller tail pod",
+			resources: []apiv1.ResourceList{
+				{
+					apiv1.ResourceCPU:    resource.MustParse("6000m"),
+					apiv1.ResourceMemory: resource.MustParse("20Gi"),
+				},
+				{
+					apiv1.ResourceCPU:    resource.MustParse("2040m"),
+					apiv1.ResourceMemory: resource.MustParse("7Gi"),
+				},
+			},
+			wantPods: []*apiv1.Pod{
+				expectedPod(expectedPodOpts{name: "lookahead-virtual-pod-ek-default-0", ownerSuffix: "default", cpu: "6000m", mem: "20Gi"}),
+				expectedPod(expectedPodOpts{name: "lookahead-virtual-pod-ek-default-1", ownerSuffix: "default", cpu: "2040m", mem: "7Gi"}),
+			},
+		},
+		{
+			name: "preserves caller order for heterogeneous sizes",
+			resources: []apiv1.ResourceList{
+				{
+					apiv1.ResourceCPU:    resource.MustParse("6000m"),
+					apiv1.ResourceMemory: resource.MustParse("24Gi"),
+				},
+				{
+					apiv1.ResourceCPU:    resource.MustParse("2000m"),
+					apiv1.ResourceMemory: resource.MustParse("8Gi"),
+				},
+				{
+					apiv1.ResourceCPU:    resource.MustParse("6000m"),
+					apiv1.ResourceMemory: resource.MustParse("16Gi"),
+				},
+			},
+			wantPods: []*apiv1.Pod{
+				expectedPod(expectedPodOpts{name: "lookahead-virtual-pod-ek-default-0", ownerSuffix: "default", cpu: "6000m", mem: "24Gi"}),
+				expectedPod(expectedPodOpts{name: "lookahead-virtual-pod-ek-default-1", ownerSuffix: "default", cpu: "2000m", mem: "8Gi"}),
+				expectedPod(expectedPodOpts{name: "lookahead-virtual-pod-ek-default-2", ownerSuffix: "default", cpu: "6000m", mem: "16Gi"}),
+			},
+		},
+		{
+			name: "workload separation preserved on heterogeneous pods",
+			resources: []apiv1.ResourceList{
+				{
+					apiv1.ResourceCPU:    resource.MustParse("6000m"),
+					apiv1.ResourceMemory: resource.MustParse("20Gi"),
+				},
+				{
+					apiv1.ResourceCPU:    resource.MustParse("2000m"),
+					apiv1.ResourceMemory: resource.MustParse("8Gi"),
+				},
+			},
+			workloadID: "NoSchedule:cloud.google.com/compute-class:autopilot",
+			wantPods: []*apiv1.Pod{
+				expectedPod(expectedPodOpts{name: "lookahead-virtual-pod-ek-77bb52f2-0", ownerSuffix: "77bb52f2", cpu: "6000m", mem: "20Gi", extraSelector: autopilotSelector, tolerations: autopilotTolerations}),
+				expectedPod(expectedPodOpts{name: "lookahead-virtual-pod-ek-77bb52f2-1", ownerSuffix: "77bb52f2", cpu: "2000m", mem: "8Gi", extraSelector: autopilotSelector, tolerations: autopilotTolerations}),
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			pods := GenerateLookaheadPodsWithResources(tc.resources, tc.workloadID, machinetypes.EK.Name())
+			assert.Equal(t, tc.wantPods, pods)
+		})
+	}
+}
+
 func TestIsLookaheadPod(t *testing.T) {
 	testCases := []struct {
 		name     string

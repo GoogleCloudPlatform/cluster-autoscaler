@@ -52,66 +52,32 @@ const (
 // All pods are configured to request the specified CPU and memory resources and target resizable VMs by using
 // the corresponding machine family label. The lookaheadPodLabel is added for easy and future-proof identification.
 func GenerateLookaheadPods(number int, cpu, memory resource.Quantity, workloadID, machineFamily string) []*apiv1.Pod {
-	hash := hashWorkloadID(workloadID)
-	basename := fmt.Sprintf("%s-%s-%s-", lookaheadPodNamePrefix, machineFamily, hash)
-
-	// Controller logic: CA uses ControllerRef to group pods.
-	// We create a virtual "LookaheadBuffer" owner.
-	virtualUID := types.UID(fmt.Sprintf("%s-%s-%s", lookaheadVUIDPrefix, machineFamily, hash))
-
-	pod := &apiv1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      basename,
-			UID:       types.UID(basename),
-			Namespace: metav1.NamespaceSystem,
-			Labels: map[string]string{
-				lookaheadPodLabel: "true",
-			},
-			Annotations: map[string]string{
-				fake.FakePodAnnotationKey: fake.FakePodAnnotationValue,
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: "v1",
-					Kind:       lookaheadBufferKind,
-					Name:       fmt.Sprintf("%s-%s-%s", lookaheadBufferName, machineFamily, hash),
-					UID:        virtualUID,
-					Controller: ptr.To(true),
-				},
-			},
-		},
-		Spec: apiv1.PodSpec{
-			Containers: []apiv1.Container{
-				{
-					Resources: apiv1.ResourceRequirements{
-						Requests: apiv1.ResourceList{
-							apiv1.ResourceCPU:    cpu,
-							apiv1.ResourceMemory: memory,
-						},
-					},
-				},
-			},
-			NodeSelector: map[string]string{
-				labels.MachineFamilyLabel: machineFamily,
-			},
-		},
+	resources := make([]apiv1.ResourceList, number)
+	for i := range resources {
+		resources[i] = apiv1.ResourceList{
+			apiv1.ResourceCPU:    cpu,
+			apiv1.ResourceMemory: memory,
+		}
 	}
+	return GenerateLookaheadPodsWithResources(resources, workloadID, machineFamily)
+}
 
-	// Add tolerations and node selectors if the pod is expected to run on workload separated nodes.
-	tolerations := podrequirements.WorkloadIDToTolerations(workloadID)
-	for _, t := range tolerations {
-		pod.Spec.Tolerations = append(pod.Spec.Tolerations, t)
-		pod.Spec.NodeSelector[t.Key] = t.Value
+// GenerateLookaheadPodsWithResources generates virtual lookahead pods with per-pod resource requests,
+// preserving the caller's slice order.
+func GenerateLookaheadPodsWithResources(resources []apiv1.ResourceList, workloadID, machineFamily string) []*apiv1.Pod {
+	if len(resources) == 0 {
+		return nil
 	}
-
-	laPods := make([]*apiv1.Pod, number)
-	for i := 0; i < number; i++ {
-		laPods[i] = pod.DeepCopy()
-		laPods[i].Name += strconv.Itoa(i)
-		laPods[i].UID = types.UID(laPods[i].Name)
+	template := generateLookaheadPodWithoutResources(workloadID, machineFamily)
+	pods := make([]*apiv1.Pod, len(resources))
+	for i, req := range resources {
+		p := template.DeepCopy()
+		p.Name += strconv.Itoa(i)
+		p.UID = types.UID(p.Name)
+		p.Spec.Containers[0].Resources.Requests = req.DeepCopy()
+		pods[i] = p
 	}
-
-	return laPods
+	return pods
 }
 
 // IsLookaheadPod checks if a given pod is a lookahead pod.
@@ -151,6 +117,59 @@ func LookaheadWorkloadSeparationInfo(pod *apiv1.Pod) []string {
 		}
 	}
 	return workloadInfo
+}
+
+func generateLookaheadPodWithoutResources(workloadID, machineFamily string) *apiv1.Pod {
+	hash := hashWorkloadID(workloadID)
+	basename := fmt.Sprintf("%s-%s-%s-", lookaheadPodNamePrefix, machineFamily, hash)
+
+	// Controller logic: CA uses ControllerRef to group pods.
+	// We create a virtual "LookaheadBuffer" owner.
+	virtualUID := types.UID(fmt.Sprintf("%s-%s-%s", lookaheadVUIDPrefix, machineFamily, hash))
+
+	pod := &apiv1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      basename,
+			UID:       types.UID(basename),
+			Namespace: metav1.NamespaceSystem,
+			Labels: map[string]string{
+				lookaheadPodLabel: "true",
+			},
+			Annotations: map[string]string{
+				fake.FakePodAnnotationKey: fake.FakePodAnnotationValue,
+			},
+			OwnerReferences: []metav1.OwnerReference{
+				{
+					APIVersion: "v1",
+					Kind:       lookaheadBufferKind,
+					Name:       fmt.Sprintf("%s-%s-%s", lookaheadBufferName, machineFamily, hash),
+					UID:        virtualUID,
+					Controller: ptr.To(true),
+				},
+			},
+		},
+		Spec: apiv1.PodSpec{
+			Containers: []apiv1.Container{
+				{
+					Resources: apiv1.ResourceRequirements{
+						Requests: apiv1.ResourceList{},
+					},
+				},
+			},
+			NodeSelector: map[string]string{
+				labels.MachineFamilyLabel: machineFamily,
+			},
+		},
+	}
+
+	// Add tolerations and node selectors if the pod is expected to run on workload separated nodes.
+	tolerations := podrequirements.WorkloadIDToTolerations(workloadID)
+	for _, t := range tolerations {
+		pod.Spec.Tolerations = append(pod.Spec.Tolerations, t)
+		pod.Spec.NodeSelector[t.Key] = t.Value
+	}
+
+	return pod
 }
 
 func hashWorkloadID(s string) string {
