@@ -26,6 +26,11 @@ import (
 	"k8s.io/utils/clock"
 )
 
+// minTailPodFraction is the minimum fractional remainder of a full pod required to emit a tail
+// lookahead pod during Asymmetric Tail Shrink. Smaller remainders (e.g., 0.01 from 3 * 0.67 = 2.01)
+// are dropped to avoid negligible rounding-artifact tail pods.
+const minTailPodFraction = 0.1
+
 type strategyProvider interface {
 	Strategy(machineFamily string) (strategy.LookaheadPodStrategy, error)
 }
@@ -109,4 +114,56 @@ func getLookaheadPodNumber(targetNodesCPU int, tier strategy.Tier) int {
 	}
 	maxLaPodNumber := calculateLAPodNumberFromCPU(float64(tier.MaxLookaheadCPU))
 	return min(laPodNumber, maxLaPodNumber)
+}
+
+// decayedPodSizesOptions configures calculateDecayedPodSizes.
+type decayedPodSizesOptions struct {
+	baseCount   int
+	podMilliCPU int
+	podMemKib   int
+	multiplier  float64
+}
+
+// calculateDecayedPodSizes applies opts.multiplier in [0.0, 1.0] to opts.baseCount identical
+// lookahead pods of (opts.podMilliCPU, opts.podMemKib) using Asymmetric Tail Shrink: it emits
+// floor(baseCount * multiplier) full-sized pods and places any remaining fraction
+// (>= minTailPodFraction) into a single tail pod.
+func calculateDecayedPodSizes(opts decayedPodSizesOptions) []apiv1.ResourceList {
+	podSize := size.Allocatable{
+		MilliCpus: int64(opts.podMilliCPU),
+		KBytes:    int64(opts.podMemKib),
+	}
+	if opts.baseCount <= 0 || opts.multiplier <= 0 || opts.podMilliCPU < 0 || opts.podMemKib < 0 || podSize == (size.Allocatable{}) {
+		return nil
+	}
+	multiplier := min(opts.multiplier, 1.0)
+
+	totalPods := float64(opts.baseCount) * multiplier
+	fullPods := int(math.Floor(totalPods))
+	tailFraction := totalPods - float64(fullPods)
+
+	toResourceList := func(s size.Allocatable) apiv1.ResourceList {
+		return apiv1.ResourceList{
+			apiv1.ResourceCPU:    *resource.NewMilliQuantity(s.MilliCpus, resource.DecimalSI),
+			apiv1.ResourceMemory: *resource.NewQuantity(s.KBytes*size.KiB, resource.BinarySI),
+		}
+	}
+
+	resources := make([]apiv1.ResourceList, 0, fullPods+1)
+	for range fullPods {
+		resources = append(resources, toResourceList(podSize))
+	}
+	if tailFraction >= minTailPodFraction {
+		tailSize := size.Allocatable{
+			MilliCpus: int64(math.Floor(float64(podSize.MilliCpus) * tailFraction)),
+			KBytes:    int64(math.Floor(float64(podSize.KBytes) * tailFraction)),
+		}
+		if tailSize != (size.Allocatable{}) {
+			resources = append(resources, toResourceList(tailSize))
+		}
+	}
+	if len(resources) == 0 {
+		return nil
+	}
+	return resources
 }
