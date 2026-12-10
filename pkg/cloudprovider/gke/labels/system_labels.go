@@ -158,6 +158,8 @@ const (
 	NvidiaGB200 = "nvidia-gb200"
 	// NvidiaGB300 represents the nvidia-gb300 GPU type
 	NvidiaGB300 = "nvidia-gb300"
+	// NvidiaVR200 represents the nvidia-vr200 GPU type
+	NvidiaVR200 = "nvidia-vr200"
 	// NvidiaRTXPro6000 represents the nvidia-rtx-pro-6000 GPU type
 	NvidiaRTXPro6000 = "nvidia-rtx-pro-6000"
 	// NetdLabel is label required to schedule netd daemonset on node.

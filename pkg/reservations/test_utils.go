@@ -353,6 +353,13 @@ func WithAvailableCount(availableCount int64) ReservationOption {
 	}
 }
 
+// WithDeploymentType sets the GCE deployment type on the reservation (e.g. "DENSE").
+func WithDeploymentType(deploymentType string) ReservationOption {
+	return func(r *reservation.Reservation) {
+		r.DeploymentType = deploymentType
+	}
+}
+
 func New(name, zone string, opts ...ReservationOption) *reservation.Reservation {
 	zoneURL := fmt.Sprintf("https://www.googleapis.com/compute/v1/projects/%s/zones/%s", DefaultProject, zone)
 	r := &reservation.Reservation{

@@ -747,6 +747,13 @@ func TestDeriveMachineConfigsFromRule(t *testing.T) {
 				api.NewInstanceConfig("a4-highgpu-8g-nolssd", "nvidia-b200", 8, rank, instanceavailability.Standard, api.EmptyMaxRunDuration),
 			},
 		},
+		"rule specifies a5x machine family": {
+			rule: rules.NewRule(rules.WithMachineFamilyRule(ptr.To("a5x"))),
+			wantInstanceConfigs: []*api.InstanceConfig{
+				api.NewInstanceConfig("a5x-highgpu-4g-metal", "nvidia-vr200", 4, rank, instanceavailability.Standard, api.EmptyMaxRunDuration),
+				api.NewInstanceConfig("a5x-highgpu-4g-metal-nolssd", "nvidia-vr200", 4, rank, instanceavailability.Standard, api.EmptyMaxRunDuration),
+			},
+		},
 		"rule does not specify machine family": {
 			rule: rules.NewRule(),
 			wantInstanceConfigs: []*api.InstanceConfig{

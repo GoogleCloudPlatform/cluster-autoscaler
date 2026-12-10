@@ -32,6 +32,7 @@ const (
 	machineTypeA4     = "a4-highgpu-8g"
 	machineTypeA4X    = "a4x-highgpu-4g"
 	machineTypeA4XMax = "a4x-maxgpu-4g-metal"
+	machineTypeA5X    = "a5x-highgpu-4g-metal"
 	machineTypeG4     = "g4-standard-48"
 )
 
@@ -545,6 +546,14 @@ func TestValidateGpuForMachineType(t *testing.T) {
 			cpuCount:    144,
 			memCount:    960,
 		},
+		// correct nvidia-vr200 count on a5x-highgpu-4g-metal
+		{
+			gpuType:     NvidiaVR200.Name(),
+			machineType: machineTypeA5X,
+			gpuCount:    4,
+			cpuCount:    176,
+			memCount:    1440,
+		},
 		// incompatible with families other than A4.
 		{
 			gpuType:     NvidiaGB200.Name(),
@@ -761,6 +770,10 @@ func TestGetMaxGpuCount(t *testing.T) {
 			gpuType:     "nvidia-gb300",
 			maxGpuCount: 4,
 		},
+		{
+			gpuType:     "nvidia-vr200",
+			maxGpuCount: 4,
+		},
 	}
 
 	for _, tc := range tests {
@@ -955,6 +968,11 @@ func TestGetGpuCpuConfigsGreaterOrEqual(t *testing.T) {
 		},
 		{
 			gpuType:                       NvidiaGB300.Name(),
+			minNumberOfGpus:               4,
+			configsWithGreaterOrEqualGpus: []AllocatableGpuCount{4},
+		},
+		{
+			gpuType:                       NvidiaVR200.Name(),
 			minNumberOfGpus:               4,
 			configsWithGreaterOrEqualGpus: []AllocatableGpuCount{4},
 		},

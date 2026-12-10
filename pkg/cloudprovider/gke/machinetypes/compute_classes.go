@@ -102,7 +102,7 @@ var (
 	AcceleratorClass = RegisterComputeClass(
 		PredefinedComputeClass{
 			name:                          "Accelerator",
-			machineFamilies:               []MachineFamily{N1, A2, G2, A3, CT4L, CT4P, CT5L, CT5LP, A4, A4X, G4},
+			machineFamilies:               []MachineFamily{N1, A2, G2, A3, CT4L, CT4P, CT5L, CT5LP, A4, A4X, A5X, G4},
 			machineFamilyBalancingEnabled: false,
 			acceleratorClass:              true,
 			napLargerBootDisk:             true,

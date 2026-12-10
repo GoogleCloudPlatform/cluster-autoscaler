@@ -231,6 +231,16 @@ func TestNumNodesFromTopology(t *testing.T) {
 			topology:     "2x36",
 			wantNumNodes: 18,
 		},
+		"a5x_single_host_1x4": {
+			machineType:  "a5x-highgpu-4g-metal",
+			topology:     "1x4",
+			wantNumNodes: 1,
+		},
+		"a5x_nvl72_subblock_1x72": {
+			machineType:  "a5x-highgpu-4g-metal",
+			topology:     "1x72",
+			wantNumNodes: 18,
+		},
 		"non_tpu_non_gpu_machine_throws": {
 			machineType: "e2-standard-1",
 			topology:    "2x36",

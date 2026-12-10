@@ -385,6 +385,13 @@ func TestSelectMachineSpec(t *testing.T) {
 			expectedFamilies:         []machinetypes.MachineFamily{machinetypes.A4X},
 			expectedComputeClassName: machinetypes.AcceleratorClass.Name(),
 		},
+		"Accelerator_compute_class_A5X_used_if_VR200_specified": {
+			podClass:                 machinetypes.AcceleratorClass.Name(),
+			autopilotEnabled:         true,
+			specifiedGpu:             machinetypes.NvidiaVR200.Name(),
+			expectedFamilies:         []machinetypes.MachineFamily{machinetypes.A5X},
+			expectedComputeClassName: machinetypes.AcceleratorClass.Name(),
+		},
 		"Accelerator compute class g2 used if L4 specified": {
 			podClass:                 machinetypes.AcceleratorClass.Name(),
 			autopilotEnabled:         true,
