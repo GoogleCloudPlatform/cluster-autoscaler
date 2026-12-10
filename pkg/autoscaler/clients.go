@@ -16,7 +16,10 @@ package autoscaler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/compute/metadata"
@@ -436,24 +439,34 @@ func MustCreateNetworkMatcher(ctx context.Context, opts internalopts.Autoscaling
 	return networking.GetMatcher(lister)
 }
 
-const resourceManagerEndpoint = "cloudresourcemanager.googleapis.com:443"
+const defaultResourceManagerEndpoint = "cloudresourcemanager.googleapis.com:443"
 
 // CreateResourceManagerTagClient returns a Resource Manager TagClient when
 // opts.CloudConfig and tokenSource are configured, or nil so tag validation
-// fails open when running without a GCE cloud-config file or if client
-// creation fails. The underlying gRPC connection is closed when ctx is
-// canceled.
-func CreateResourceManagerTagClient(ctx context.Context, opts internalopts.AutoscalingOptions, tokenSource oauth2.TokenSource) resourcemanager.TagClient {
+// fails open when running without a GCE cloud-config file or if endpoint
+// resolution or client creation fails. The underlying gRPC connection is closed
+// when ctx is canceled.
+func CreateResourceManagerTagClient(ctx context.Context, opts internalopts.AutoscalingOptions, tokenSource oauth2.TokenSource, gkeAPIEndpoint string) resourcemanager.TagClient {
+	return newResourceManagerTagClient(ctx, opts, tokenSource, gkeAPIEndpoint, grpc.NewClient)
+}
+
+func newResourceManagerTagClient(ctx context.Context, opts internalopts.AutoscalingOptions, tokenSource oauth2.TokenSource, gkeAPIEndpoint string, gRPCClientFactory func(target string, opts ...grpc.DialOption) (*grpc.ClientConn, error)) resourcemanager.TagClient {
 	if opts.CloudConfig == "" || tokenSource == nil {
 		return nil
 	}
-	conn, err := grpc.NewClient(
-		resourceManagerEndpoint,
+	endpoint, err := resourceManagerEndpoint(gkeAPIEndpoint)
+	if err != nil {
+		klog.Errorf("Failed to resolve Resource Manager endpoint: %v", err)
+		return nil
+	}
+	klog.V(2).Infof("Using Resource Manager endpoint %s for ComputeClass tag validation", endpoint)
+	conn, err := gRPCClientFactory(
+		endpoint,
 		grpc.WithTransportCredentials(credentials.NewTLS(nil)),
 		grpc.WithPerRPCCredentials(oauth.TokenSource{TokenSource: tokenSource}),
 	)
 	if err != nil {
-		klog.Errorf("Failed to create Resource Manager gRPC connection: %v", err)
+		klog.Errorf("Failed to create Resource Manager gRPC connection to %s: %v", endpoint, err)
 		return nil
 	}
 	client, err := resourcemanager.NewTagClient(ctx, option.WithGRPCConn(conn))
@@ -468,4 +481,23 @@ func CreateResourceManagerTagClient(ctx context.Context, opts internalopts.Autos
 		}
 	})
 	return client
+}
+
+func resourceManagerEndpoint(gkeAPIEndpoint string) (string, error) {
+	if gkeAPIEndpoint == "" {
+		return defaultResourceManagerEndpoint, nil
+	}
+	u, err := url.Parse(gkeAPIEndpoint)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return "", fmt.Errorf("invalid gke-api-endpoint %q", gkeAPIEndpoint)
+	}
+	host := u.Hostname()
+	if strings.HasSuffix(host, ".googleapis.com") {
+		return defaultResourceManagerEndpoint, nil
+	}
+	universe, ok := strings.CutPrefix(host, "container.")
+	if !ok || universe == "" {
+		return "", fmt.Errorf("unexpected gke-api-endpoint host %q", host)
+	}
+	return "cloudresourcemanager." + universe + ":443", nil
 }

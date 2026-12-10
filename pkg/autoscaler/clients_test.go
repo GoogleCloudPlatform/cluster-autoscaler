@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"google.golang.org/grpc"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -141,17 +142,176 @@ func TestOverrideInformer(t *testing.T) {
 func TestCreateResourceManagerTagClient(t *testing.T) {
 	tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "test-token"})
 
-	assert.Nil(t, CreateResourceManagerTagClient(t.Context(), internalopts.AutoscalingOptions{}, tokenSource))
+	assert.Nil(t, CreateResourceManagerTagClient(t.Context(), internalopts.AutoscalingOptions{}, tokenSource, ""))
 
 	withCloudCfg := internalopts.AutoscalingOptions{
 		AutoscalingOptions: ossconfig.AutoscalingOptions{
 			CloudConfig: "/etc/gce.conf",
 		},
 	}
-	assert.Nil(t, CreateResourceManagerTagClient(t.Context(), withCloudCfg, nil))
+	assert.Nil(t, CreateResourceManagerTagClient(t.Context(), withCloudCfg, nil, ""))
 
 	ctx, cancel := context.WithCancel(t.Context())
-	client := CreateResourceManagerTagClient(ctx, withCloudCfg, tokenSource)
+	client := CreateResourceManagerTagClient(ctx, withCloudCfg, tokenSource, "")
 	require.NotNil(t, client)
 	cancel()
+}
+
+func TestResourceManagerEndpoint(t *testing.T) {
+	testCases := []struct {
+		name           string
+		gkeAPIEndpoint string
+		wantEndpoint   string
+	}{
+		{
+			name:         "empty flag - returns default cloudresourcemanager endpoint",
+			wantEndpoint: "cloudresourcemanager.googleapis.com:443",
+		},
+		{
+			name:           "default universe endpoint - returns default cloudresourcemanager endpoint",
+			gkeAPIEndpoint: "https://container.googleapis.com",
+			wantEndpoint:   "cloudresourcemanager.googleapis.com:443",
+		},
+		{
+			name:           "default universe subdomain endpoint - collapses to googleapis.com",
+			gkeAPIEndpoint: "https://custom-container.sub.googleapis.com/",
+			wantEndpoint:   "cloudresourcemanager.googleapis.com:443",
+		},
+		{
+			name:           "non-default universe endpoint - returns universe endpoint",
+			gkeAPIEndpoint: "https://container.example.test",
+			wantEndpoint:   "cloudresourcemanager.example.test:443",
+		},
+		{
+			name:           "non-default universe endpoint with port and path - returns universe endpoint",
+			gkeAPIEndpoint: "https://container.sub.example.test:443/",
+			wantEndpoint:   "cloudresourcemanager.sub.example.test:443",
+		},
+		{
+			name:           "host ending in evilgoogleapis.com - does not collapse to googleapis.com",
+			gkeAPIEndpoint: "https://container.evilgoogleapis.com/",
+			wantEndpoint:   "cloudresourcemanager.evilgoogleapis.com:443",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resourceManagerEndpoint(tc.gkeAPIEndpoint)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantEndpoint, got)
+		})
+	}
+}
+
+func TestResourceManagerEndpoint_Errors(t *testing.T) {
+	testCases := []struct {
+		name           string
+		gkeAPIEndpoint string
+	}{
+		{
+			name:           "malformed URL",
+			gkeAPIEndpoint: "https://container.example.test:badport/",
+		},
+		{
+			name:           "bare host without scheme",
+			gkeAPIEndpoint: "container.example.test",
+		},
+		{
+			name:           "non-https scheme",
+			gkeAPIEndpoint: "http://container.example.test/",
+		},
+		{
+			name:           "missing host",
+			gkeAPIEndpoint: "https://:443/",
+		},
+		{
+			name:           "IP literal",
+			gkeAPIEndpoint: "https://10.0.0.1/",
+		},
+		{
+			name:           "bare googleapis.com",
+			gkeAPIEndpoint: "https://googleapis.com/",
+		},
+		{
+			name:           "unexpected host prefix",
+			gkeAPIEndpoint: "https://other.example.test/",
+		},
+		{
+			name:           "empty universe after container prefix",
+			gkeAPIEndpoint: "https://container.",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resourceManagerEndpoint(tc.gkeAPIEndpoint)
+			assert.Error(t, err)
+			assert.Empty(t, got)
+		})
+	}
+}
+
+func TestNewResourceManagerTagClient(t *testing.T) {
+	tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "test-token"})
+	opts := internalopts.AutoscalingOptions{
+		AutoscalingOptions: ossconfig.AutoscalingOptions{
+			CloudConfig: "/etc/gce.conf",
+		},
+	}
+
+	testCases := []struct {
+		name           string
+		gkeAPIEndpoint string
+		wantEndpoint   string
+	}{
+		{
+			name:         "empty gke-api-endpoint - dials default endpoint",
+			wantEndpoint: "cloudresourcemanager.googleapis.com:443",
+		},
+		{
+			name:           "default universe gke-api-endpoint - dials default endpoint",
+			gkeAPIEndpoint: "https://container.googleapis.com",
+			wantEndpoint:   "cloudresourcemanager.googleapis.com:443",
+		},
+		{
+			name:           "non-default universe gke-api-endpoint - dials universe endpoint",
+			gkeAPIEndpoint: "https://container.example.test",
+			wantEndpoint:   "cloudresourcemanager.example.test:443",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var dialedEndpoint string
+			recordingFactory := func(target string, dialOpts ...grpc.DialOption) (*grpc.ClientConn, error) {
+				dialedEndpoint = target
+				return grpc.NewClient(target, dialOpts...)
+			}
+
+			client := newResourceManagerTagClient(t.Context(), opts, tokenSource, tc.gkeAPIEndpoint, recordingFactory)
+			require.NotNil(t, client)
+			assert.Equal(t, tc.wantEndpoint, dialedEndpoint)
+		})
+	}
+
+	t.Run("invalid gke-api-endpoint - returns nil without dialing", func(t *testing.T) {
+		called := false
+		recordingFactory := func(target string, dialOpts ...grpc.DialOption) (*grpc.ClientConn, error) {
+			called = true
+			return grpc.NewClient(target, dialOpts...)
+		}
+
+		client := newResourceManagerTagClient(t.Context(), opts, tokenSource, "http://127.0.0.1:8080", recordingFactory)
+		assert.Nil(t, client)
+		assert.False(t, called)
+	})
+
+	t.Run("gRPC client factory error - returns nil", func(t *testing.T) {
+		failingFactory := func(target string, dialOpts ...grpc.DialOption) (*grpc.ClientConn, error) {
+			return nil, errors.New("dial boom")
+		}
+
+		client := newResourceManagerTagClient(t.Context(), opts, tokenSource, "https://container.example.test", failingFactory)
+		assert.Nil(t, client)
+	})
 }
