@@ -34,9 +34,10 @@ type Client interface {
 	BulkFetchCurrentResizableVmStates(provider MaxResizableVmSizeProvider, project, clusterName string) (map[gce.GceRef]ekvmtypes.ResizableVmState, error)
 }
 
-// MaxResizableVmSizeProvider provides information about maximum resizable VM size.
+// MaxResizableVmSizeProvider provides information about resizable machine types and their maximum VM size.
 type MaxResizableVmSizeProvider interface {
 	GetMaxResizableVmSizeByMachineType(string) (ekvmsize.VmSize, error)
+	IsResizableMachineType(string) (bool, error)
 	ResizableFamilyNames() []string
 }
 

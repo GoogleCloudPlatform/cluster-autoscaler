@@ -341,6 +341,20 @@ func (p *MachineConfigProvider) GetMaxResizableVmSizeByMachineType(machineType s
 	return sz, nil
 }
 
+// IsResizableMachineType returns whether the given machine type has a resizable configuration
+// within a resizable machine family.
+func (p *MachineConfigProvider) IsResizableMachineType(machineType string) (bool, error) {
+	family, err := p.GetMachineFamilyFromMachineName(machineType)
+	if err != nil {
+		return false, err
+	}
+	if !family.IsResizable() {
+		return false, nil
+	}
+	typeInfo, found := family.AllMachineTypes(NoConstraints)[machineType]
+	return found && typeInfo.resizableConfig != nil, nil
+}
+
 // ResizableFamilyNames returns names of all resizable machine families.
 func (p *MachineConfigProvider) ResizableFamilyNames() []string {
 	resizableFamilies := p.AllResizableMachineFamilies()
