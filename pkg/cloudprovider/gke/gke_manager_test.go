@@ -786,7 +786,7 @@ func newTestGkeManager(t *testing.T, testServerURL string,
 	autoprovisioningEligibility.On("UseAutoprovisioningFeaturesForNodeGroup").Return(nodeAutoprovisioningEnabled)
 
 	gceCache := gce.NewGceCache()
-	cache := NewGkeCache(gceCache, nodetemplate.NewCache())
+	cache := NewGkeCache(gceCache, nodetemplate.NewCache(100))
 	migLister := NewGkeMigLister(cache, irretrievableMigRefreshTime, irretrievableMigRefreshTime, 2)
 	clusterVersion := defaultClusterVersion
 	if len(clusterVersionOverride) > 0 {
@@ -5455,7 +5455,7 @@ func TestGkeManagerImplQueuedProvisioningMigGceRefs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gceCache := gce.NewGceCache()
-			cache := NewGkeCache(gceCache, nodetemplate.NewCache())
+			cache := NewGkeCache(gceCache, nodetemplate.NewCache(100))
 			migLister := NewGkeMigLister(cache, irretrievableMigRefreshTime, irretrievableMigRefreshTime, 2)
 			m := &gkeManagerImpl{
 				cache:                 cache,
@@ -5770,7 +5770,7 @@ func TestInstanceByRef(t *testing.T) {
 			gceCache := gce.NewGceCache()
 			err := gceCache.SetMigInstances(migRef, tc.cachedInstances, time.Now())
 			assert.NoError(t, err)
-			cache := NewGkeCache(gceCache, nodetemplate.NewCache())
+			cache := NewGkeCache(gceCache, nodetemplate.NewCache(100))
 
 			if tc.migPresent {
 				cache.RegisterMig(&GkeMig{gceRef: migRef})
@@ -5843,7 +5843,7 @@ func TestInstanceByRefBlockedMig(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			gceCache := gce.NewGceCache()
-			cache := NewGkeCache(gceCache, nodetemplate.NewCache())
+			cache := NewGkeCache(gceCache, nodetemplate.NewCache(100))
 			cache.RegisterMig(&GkeMig{gceRef: migRef})
 			// Populate the instance -> MIG mapping, then drop the MIG instances as
 			// refresh() does every loop, so that listing instances requires a GCE call.
@@ -5901,7 +5901,7 @@ func TestDropInstanceTemplatesForUnregisteredMigs(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			gceCache := gce.NewGceCache()
-			cache := NewGkeCache(gceCache, nodetemplate.NewCache())
+			cache := NewGkeCache(gceCache, nodetemplate.NewCache(100))
 			cache.RegisterMig(&GkeMig{gceRef: blockedMigRef})
 			cache.RegisterMig(&GkeMig{gceRef: unblockedMigRef})
 			cache.MarkIrretrievableMig(blockedMigRef, 1, IrretrievableMigReasonServerError)

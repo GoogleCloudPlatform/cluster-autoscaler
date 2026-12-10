@@ -47,7 +47,7 @@ func (p *scaleUpTimeProviderMock) NodeGroupScaleUpTime(nodeGroup cloudprovider.N
 }
 
 func TestGkeCache(t *testing.T) {
-	gkeCache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	gkeCache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 	gceRefA := gce.GceRef{
 		Project: "project1",
 		Zone:    "zone",
@@ -83,7 +83,7 @@ func TestGkeCache(t *testing.T) {
 }
 
 func TestGkeCacheNodePoolToMigsMap(t *testing.T) {
-	gkeCache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	gkeCache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 	gceRefA := gce.GceRef{
 		Project: "project1",
 		Zone:    "zone1",
@@ -135,7 +135,7 @@ func TestGkeCacheNodePoolToMigsMap(t *testing.T) {
 }
 
 func TestGkeCacheUnregisterNodePool(t *testing.T) {
-	gkeCache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	gkeCache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 	gceRefA := gce.GceRef{
 		Project: "project1",
 		Zone:    "zone1",
@@ -185,7 +185,7 @@ const (
 )
 
 func TestZonesInRegionCache(t *testing.T) {
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 
 	regionA := "us-central1"
 	zonesA := []string{"us-central1-c", "us-central1-a", "us-central1-b"}
@@ -235,7 +235,7 @@ func TestStandardZonesInRegionCache(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 			cache.standardZonesInRegionCache.Set(tc.region, tc.zones, tc.validity)
 			zones, found := cache.GetStandardZonesInRegion(tc.region)
 			assert.Equal(t, tc.wantFound, found)
@@ -245,7 +245,7 @@ func TestStandardZonesInRegionCache(t *testing.T) {
 }
 
 func TestAIZonesInRegionCache(t *testing.T) {
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 
 	regionA := "us-central1"
 	zonesA := []string{"us-central1-ai1", "us-central1-ai2", "us-central1-ai3"}
@@ -267,7 +267,7 @@ func TestAIZonesInRegionCache(t *testing.T) {
 }
 
 func TestPreviouslyBlockedIrretrievableMigs(t *testing.T) {
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 
 	gceRefA := gce.GceRef{
 		Project: "project1",
@@ -296,7 +296,7 @@ func TestPreviouslyBlockedIrretrievableMigs(t *testing.T) {
 }
 
 func TestNodesScaleDownAllowedCache(t *testing.T) {
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 
 	// Test nil handling
 	cache.updateNodesScaleDownAllowed(nil)
@@ -323,7 +323,7 @@ func TestGkeCacheScaleUpTime(t *testing.T) {
 	ref := gce.GceRef{Project: "project1", Zone: "zoneA", Name: "ref1"}
 	mig := &GkeMig{gceRef: ref}
 
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 
 	// uninitialized ScaleUpTimeProvider
 	_, gotErr := cache.ScaleUpTime(ref)
@@ -349,7 +349,7 @@ func TestGkeCacheCapacityCheckWaitTimeSeconds(t *testing.T) {
 	mig := &GkeMig{gceRef: ref, gkeManager: gkeManager}
 
 	// unregistered MIG
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 	_, gotErr := cache.CapacityCheckWaitTimeSeconds(ref)
 	assert.ErrorContains(t, gotErr, "failed to find GkeMig for migRef")
 
@@ -362,7 +362,7 @@ func TestGkeCacheCapacityCheckWaitTimeSeconds(t *testing.T) {
 }
 
 func TestNodePoolSpecCacheInvalidation(t *testing.T) {
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 	cache.RegisterNodePoolSpecs(map[string]*gkeclient.NodePoolSpec{"something": {}})
 
 	assert.Len(t, cache.nodePoolSpecs, 1)
@@ -374,7 +374,7 @@ func TestNodePoolSpecCacheInvalidation(t *testing.T) {
 }
 
 func TestNodePoolSpecCache(t *testing.T) {
-	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 	registeredSpec := &gkeclient.NodePoolSpec{MachineType: "machine-type"}
 
 	spec, found := cache.GetNodePoolSpec("something")
@@ -611,7 +611,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 			// maxIrretrievableErrsBeforeBlocked = 2
 			migLister := NewGkeMigLister(cache, 15*time.Minute, 24*time.Hour, 2)
 
@@ -659,7 +659,7 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 			for _, ref := range []gce.GceRef{notFoundRef, serverErrorRef, unreachableRef} {
 				cache.RegisterMig(&GkeMig{gceRef: ref})
 			}

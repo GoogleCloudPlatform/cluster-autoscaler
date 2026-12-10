@@ -350,7 +350,7 @@ func TestStatusEventThrottling(t *testing.T) {
 	test.SetNodeReadyState(node, true, now.Add(-time.Minute))
 	provider.AddNodeGroup("ng", 1, 10, 5)
 	provider.AddNode("ng", node)
-	customResourcesProcessor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	customResourcesProcessor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	customResourcesProcessor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	csr := clusterstate.NewClusterStateRegistry(provider, nil, backoff.NewGkeBackoff(backoff.Config{CustomResourceProcessor: customResourcesProcessor}), nodegroupconfig.NewDefaultNodeGroupConfigProcessor(config.NodeGroupAutoscalingOptions{}), nil, clusterstate.WithAsyncNodeGroupStateChecker(asyncnodegroups.NewDefaultAsyncNodeGroupStateChecker()), clusterstate.WithScaleStateNotifier(nodegroupchange.NewNodeGroupChangeObserversList()))
 	err := csr.UpdateNodes(context.TODO(), []*apiv1.Node{node}, now)

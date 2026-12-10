@@ -147,7 +147,7 @@ func TestGetNodeResources(t *testing.T) {
 			nodeGroup := gke.NewTestGkeMigBuilder().SetMaxSize(1000).SetSpec(&gkeclient.NodePoolSpec{MachineType: testCase.machineType, FlexStart: testCase.flexStart}).Build()
 
 			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 			actual, err := GetNodeResources(processor, nodeInfo, nodeGroup, testCase.zone)
 			assert.NoError(t, err)

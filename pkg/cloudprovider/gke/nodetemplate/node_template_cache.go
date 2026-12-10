@@ -39,7 +39,6 @@ const (
 )
 
 const (
-	maxSize               = 1000
 	deltaLoggingThreshold = 0.001
 )
 
@@ -86,16 +85,18 @@ type Cache struct {
 	cache *cache.LRUExpireCache
 }
 
-// NewCacheWithClock creates a new cache with given clock.
-func NewCacheWithClock(clock cache.Clock) *Cache {
+// NewCacheWithClock creates a new cache with the given max size and clock.
+// maxSize must be greater than 0.
+func NewCacheWithClock(maxSize int, c cache.Clock) *Cache {
 	return &Cache{
-		cache: cache.NewLRUExpireCacheWithClock(maxSize, clock),
+		cache: cache.NewLRUExpireCacheWithClock(maxSize, c),
 	}
 }
 
-// NewCache creates a new cache.
-func NewCache() *Cache {
-	return NewCacheWithClock(clock.RealClock{})
+// NewCache creates a new cache with the given max size.
+// maxSize must be greater than 0.
+func NewCache(maxSize int) *Cache {
+	return NewCacheWithClock(maxSize, clock.RealClock{})
 }
 
 // Add adds item to the cache.

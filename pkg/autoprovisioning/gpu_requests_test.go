@@ -1353,7 +1353,7 @@ func TestAutoprovisioningNodeGroupManager_gpuRequestsForPod(t *testing.T) {
 				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 				Build()
 			debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(true)
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&context.AutoscalingContext{CloudProvider: provider, DebuggingSnapshotter: debuggingSnapshotter})
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 			nodeGroupBackoff := gke_backoff.NewGkeBackoff(gke_backoff.Config{CustomResourceProcessor: processor, NpcLister: computeClassLister})

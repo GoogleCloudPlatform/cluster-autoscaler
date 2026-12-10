@@ -87,7 +87,7 @@ func TestBuildKeyForNAPDifferentPerGcfsEnabled(t *testing.T) {
 }
 
 func TestNodeTemplateCache(t *testing.T) {
-	cache := NewCache()
+	cache := NewCache(10)
 	node1 := apiv1.Node{}
 	node1.ObjectMeta = metav1.ObjectMeta{
 		Name: "node1",
@@ -157,7 +157,7 @@ func TestCompare(t *testing.T) {
 			diff:           map[string]float64{},
 		},
 	}
-	cache := NewCache()
+	cache := NewCache(10)
 	for i, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			key := strconv.Itoa(i)
@@ -225,7 +225,7 @@ func TestCacheExpiration(t *testing.T) {
 			template := apiv1.Node{}
 			template.Name = fmt.Sprintf("template-%02d", i)
 			testClock := clock.NewFakeClock(testStartTime)
-			cache := NewCacheWithClock(testClock)
+			cache := NewCacheWithClock(10, testClock)
 
 			cache.Add(key, &template, test.ttl)
 			testClock.Sleep(test.delay)
@@ -235,6 +235,53 @@ func TestCacheExpiration(t *testing.T) {
 				assert.True(t, found, "Key %s unexpectedly not found in the cache.", key)
 			} else {
 				assert.False(t, found, "Key %s unexpectedly found in the cache.", key)
+			}
+		})
+	}
+}
+
+func TestCacheMaxSize(t *testing.T) {
+	tests := []struct {
+		name        string
+		cache       *Cache
+		wantMaxSize int
+	}{
+		{
+			name:        "max size 2",
+			cache:       NewCache(2),
+			wantMaxSize: 2,
+		},
+		{
+			name:        "max size 5",
+			cache:       NewCache(5),
+			wantMaxSize: 5,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for i := range tc.wantMaxSize {
+				key := fmt.Sprintf("key-%d", i)
+				tc.cache.Add(key, &apiv1.Node{ObjectMeta: metav1.ObjectMeta{Name: key}}, LongTTL)
+			}
+
+			// Oldest entry must still be present at capacity.
+			if _, found := tc.cache.Get("key-0"); !found {
+				t.Fatalf("Get(%q) = false at capacity %d, want true", "key-0", tc.wantMaxSize)
+			}
+
+			// Accessing key-0 refreshed it, so key-1 is now the least recently used entry.
+			overflowKey := fmt.Sprintf("key-%d", tc.wantMaxSize)
+			tc.cache.Add(overflowKey, &apiv1.Node{ObjectMeta: metav1.ObjectMeta{Name: overflowKey}}, LongTTL)
+
+			if _, found := tc.cache.Get("key-1"); found {
+				t.Errorf("Get(%q) = true after exceeding capacity %d, want false (evicted)", "key-1", tc.wantMaxSize)
+			}
+			if _, found := tc.cache.Get("key-0"); !found {
+				t.Errorf("Get(%q) = false after refresh, want true", "key-0")
+			}
+			if _, found := tc.cache.Get(overflowKey); !found {
+				t.Errorf("Get(%q) = false after insert, want true", overflowKey)
 			}
 		})
 	}

@@ -120,7 +120,7 @@ func SetupInfrastructure(ctx context.Context, t testing.TB) *TestInfrastructure 
 	mcp := machinetypes.NewMachineConfigProvider(nil)
 
 	gceCache := gce.NewGceCache()
-	gkeCache := gke.NewGkeCache(gceCache, nodetemplate.NewCache())
+	gkeCache := gke.NewGkeCache(gceCache, nodetemplate.NewCache(1000))
 
 	return &TestInfrastructure{
 		Fakes:                 fakes,
@@ -342,7 +342,7 @@ func DefaultAutoscalingBuilder(
 		WithKubeClient(fakeKubeClient).
 		WithControllerRuntimeClient(integration_ccc.NewFakeStatusClient(cccClient)).
 		WithInformerFactory(fakeInformerFactory).
-		WithNodeTemplateCache(nodetemplate.NewCache()).
+		WithNodeTemplateCache(nodetemplate.NewCache(1000)).
 		WithGCECache(gceCache).
 		WithGKECache(gkeCache).
 		WithUpdateInfoLister(updateInfoLister, updateInfosInformerFactory).
