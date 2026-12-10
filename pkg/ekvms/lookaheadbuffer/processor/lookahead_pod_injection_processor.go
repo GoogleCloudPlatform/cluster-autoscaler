@@ -93,6 +93,12 @@ type EmptyClusterEligibility interface {
 	EligibleWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig) (string, bool)
 }
 
+// activityTracker records requested CPU per (machineFamily, workloadID) for activity-aware
+// lookahead decay.
+type activityTracker interface {
+	RecordRequestedCPU(requestsByFamily map[string]map[string]apiv1.ResourceList)
+}
+
 // LookaheadPodInjectionProcessor injects lookahead pods to unschedulable pods.
 type LookaheadPodInjectionProcessor struct {
 	laPodProvider        lookaheadbuffer.PodProvider
@@ -114,6 +120,9 @@ type LookaheadPodInjectionProcessor struct {
 	emptyClusterEligibility EmptyClusterEligibility
 	// optionsTracker provides dynamically tracked autoscaling options. Optional, may be nil.
 	optionsTracker *tracking.OptionsTracker
+	// activityTracker records Signal 2 requested CPU per (machineFamily, workloadID) before limiting.
+	// Optional, may be nil.
+	activityTracker activityTracker
 }
 
 // PodInjectionConfig holds dependencies for LookaheadPodInjectionProcessor.
@@ -134,6 +143,9 @@ type PodInjectionConfig struct {
 	EmptyClusterEligibility EmptyClusterEligibility
 	// OptionsTracker provides dynamically tracked autoscaling options. Optional; if nil, tracked options fall back to defaults.
 	OptionsTracker *tracking.OptionsTracker
+	// ActivityTracker records Signal 2 requested CPU per (machineFamily, workloadID) before limiting.
+	// Optional; if nil, Signal 2 activity tracking is skipped.
+	ActivityTracker activityTracker
 }
 
 // NewLookaheadPodInjectionProcessor returns an instance of LookaheadPodInjectionProcessor.
@@ -160,6 +172,7 @@ func NewLookaheadPodInjectionProcessor(cfg PodInjectionConfig) *LookaheadPodInje
 		lookaheadChurnTracker:       cfg.ChurnTracker,
 		emptyClusterEligibility:     cfg.EmptyClusterEligibility,
 		optionsTracker:              cfg.OptionsTracker,
+		activityTracker:             cfg.ActivityTracker,
 	}
 }
 
@@ -180,6 +193,10 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 		}
 	}
 	if len(machineFamiliesWithLAEnabled) == 0 {
+		// Prune tracked activity state if lookahead was disabled at runtime.
+		if p.activityTracker != nil {
+			p.activityTracker.RecordRequestedCPU(nil)
+		}
 		p.emitLookaheadPodsCountMetric(nil)
 		return unschedulablePods, nil
 	}
@@ -198,6 +215,9 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 			// Autopilot ("") stays exempt and Standard default-ComputeClass clusters obey the workload-separation limit.
 			requests[machinetypes.EK.Name()] = map[string]apiv1.ResourceList{workloadID: {}}
 		}
+	}
+	if p.activityTracker != nil {
+		p.activityTracker.RecordRequestedCPU(requests)
 	}
 	topRequests := p.limiter.Limit(requests)
 	// Backed off workload separations are filtered out after the limit on purpose: to be sure that we have less LA pods in the churny situations

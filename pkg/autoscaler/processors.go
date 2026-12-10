@@ -99,6 +99,7 @@ import (
 	ekvms_backoff "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/backoff"
 	ekvms_customthresholds "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/backoff/customthresholds"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/activity"
 	ekvms_churntracker "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/churntracker"
 	lookaheadbuffer_processor "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/processor"
 	lookaheadbuffer_strategy "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
@@ -653,6 +654,7 @@ func (b *Builder) setUpProcessors(
 		// laChurnTracker records per-node lookahead history (updated by the EK scale-up processor)
 		// and lookahead churn events (recorded by the churn scale-down status processor).
 		laChurnTracker := ekvms_churntracker.NewChurnTracker(churnTrackerConfigProvider, provider.MachineConfigProvider(), systemPodsClassifier, internalmetrics.Metrics, clock.RealClock{})
+		laActivityTracker := activity.NewTracker(lookaheadBufferStrategyProvider, provider, clock.RealClock{})
 		scaleDownProcessorChain.AddProcessor(ekvms_churntracker.NewChurnScaleDownStatusProcessor(laChurnTracker))
 
 		// Scale Up and Scale Down processors will be added by default but will be executed only if resize is enabled
@@ -714,6 +716,7 @@ func (b *Builder) setUpProcessors(
 			ChurnTracker:            laChurnTracker,
 			EmptyClusterEligibility: emptyClusterEligibility,
 			OptionsTracker:          optionsTracker,
+			ActivityTracker:         laActivityTracker,
 		})
 
 		preemptionReconciler := preemption.NewReconciler(kubeClient, informerFactory, provider, optionsTracker, resizableVmManager)
