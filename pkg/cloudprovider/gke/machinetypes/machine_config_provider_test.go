@@ -425,3 +425,81 @@ func TestResizableFamilyNames(t *testing.T) {
 	assert.NotContains(t, names, "n2")
 	assert.NotContains(t, names, "c2")
 }
+
+func TestIsResizableMachineType(t *testing.T) {
+	testCases := []struct {
+		desc        string
+		machineType string
+		wantResult  bool
+		wantErr     bool
+	}{
+		{
+			desc:        "EK standard 32 is resizable",
+			machineType: "ek-standard-32",
+			wantResult:  true,
+		},
+		{
+			desc:        "E4A standard 8 is resizable",
+			machineType: "e4a-standard-8",
+			wantResult:  true,
+		},
+		{
+			desc:        "E4 standard 16 is resizable",
+			machineType: "e4-standard-16",
+			wantResult:  true,
+		},
+		{
+			desc:        "Unknown machine type in resizable family is not resizable",
+			machineType: "e4-standard-xx",
+			wantResult:  false,
+		},
+		{
+			desc:        "E2 standard 32 is not resizable",
+			machineType: "e2-standard-32",
+			wantResult:  false,
+		},
+		{
+			desc:        "N1 standard 1 is not resizable",
+			machineType: "n1-standard-1",
+			wantResult:  false,
+		},
+		{
+			desc:        "Invalid machine type returns error",
+			machineType: "invalid-machine-type",
+			wantErr:     true,
+		},
+	}
+	mcp := NewMachineConfigProvider(nil)
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			result, err := mcp.IsResizableMachineType(tc.machineType)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, tc.wantResult, result)
+			}
+		})
+	}
+}
+
+func TestIsResizableMachineType_NonResizableShapeInResizableFamily(t *testing.T) {
+	cache := newMixedMachineConfigurationCache()
+	ek := cache.machineFamilies()["ek"].Clone()
+	ek.otherMachineTypes = onboardMachineType(NewMachineTypeInfo("ek-nonresizable-2", 2, 4))
+	ek.precomputeAllMachineTypes()
+	cache.update(map[string]MachineFamily{"ek": ek})
+	mcp := &MachineConfigProvider{cache: cache}
+
+	machineType, err := mcp.ToMachineType("ek-nonresizable-2")
+	assert.NoError(t, err)
+	assert.Equal(t, "ek-nonresizable-2", machineType.Name)
+
+	resizableResult, err := mcp.IsResizableMachineType("ek-standard-32")
+	assert.NoError(t, err)
+	assert.True(t, resizableResult)
+
+	nonResizableResult, err := mcp.IsResizableMachineType("ek-nonresizable-2")
+	assert.NoError(t, err)
+	assert.False(t, nonResizableResult)
+}

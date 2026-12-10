@@ -73,7 +73,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
-	ekvms_utils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/networking"
 	networkingutils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/networking/util"
@@ -1158,7 +1157,7 @@ func (msg MachineSelectionGenerator) GenerateNodeGroupOptionsForRequirements(opt
 
 func (msg MachineSelectionGenerator) shouldSkipMachineType(machineName, zone string, supportedResizableMachineTypes sets.Set[string]) bool {
 	// Check if the machine type is resizable.
-	isResizable, err := ekvms_utils.IsResizableMachineType(msg.cloudProvider.MachineConfigProvider(), machineName)
+	isResizable, err := msg.cloudProvider.MachineConfigProvider().IsResizableMachineType(machineName)
 	if err != nil {
 		// This probably shouldn't happen, but good to handle.
 		klog.Errorf("Error checking if machine type %s is resizable: %v", machineName, err)
@@ -2464,7 +2463,7 @@ func (ExtendedDurationGenerator) UpdateNodePoolSpec(spec *gkeclient.NodePoolSpec
 // resolveExtendedDurationValue determines the correct value for the extended duration pods label.
 // It returns the resolved value and a boolean indicating if the combination was valid.
 func (edpg ExtendedDurationGenerator) resolveExtendedDurationValue(machineType, value string) (string, bool) {
-	isResizable, err := ekvms_utils.IsResizableMachineType(edpg.cloudProvider.MachineConfigProvider(), machineType)
+	isResizable, err := edpg.cloudProvider.MachineConfigProvider().IsResizableMachineType(machineType)
 
 	if err == nil && isResizable && edpg.optionsTracker.Options().ResizableVmEdpEnabled {
 		// The machine is a resizable VM and the feature is on. Always use "X".

@@ -76,7 +76,7 @@ func (p *nodeGroupListProcessor) Process(ctx context.Context, autoscalingCtx *ca
 		}
 		// We still add the node if it doesn't have machine family label or if it is not resizable, since this processor only handles resizable nodes.
 		machineType, _ := ekvms_utils.GetMachineTypeFromLabels(nodeInfo.Node().Labels)
-		if isResizable, err := ekvms_utils.IsResizableMachineType(p.machineConfigProvider, machineType); isResizable && err == nil {
+		if isResizable, err := p.machineConfigProvider.IsResizableMachineType(machineType); isResizable && err == nil {
 			if !autoprovisioning.IsResizableMachineTypeSupported(machineType, supportedResizableMachineTypes) {
 				klog.V(4).Infof("Skipping nodegroup %q since it has an unsupported machine type %q", ng.Id(), machineType)
 				continue

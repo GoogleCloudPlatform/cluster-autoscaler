@@ -24,19 +24,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 )
 
-// IsResizableMachineType returns true if the given machineType is from a resizable machine family.
-func IsResizableMachineType(provider *machinetypes.MachineConfigProvider, machineType string) (bool, error) {
-	familyName, err := gce.GetMachineFamily(machineType)
-	if err != nil {
-		return false, err
-	}
-	family, err := provider.ToMachineFamily(familyName)
-	if err != nil {
-		return false, err
-	}
-	return family.IsResizable(), nil
-}
-
 // IsResizableNode returns true if the given node is a supported resizable machine, based on instance label.
 // It will return an error if the instance label is not set.
 func IsResizableNode(node *v1.Node, provider *machinetypes.MachineConfigProvider) (bool, error) {
@@ -46,7 +33,7 @@ func IsResizableNode(node *v1.Node, provider *machinetypes.MachineConfigProvider
 		return false, fmt.Errorf("node %q does not have instance type label set", node.Name)
 	}
 
-	return IsResizableMachineType(provider, machineType)
+	return provider.IsResizableMachineType(machineType)
 }
 
 type resizableVmSizeProvider interface {
