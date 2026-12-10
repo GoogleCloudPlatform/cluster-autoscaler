@@ -44,7 +44,7 @@ require (
 	k8s.io/kubelet v0.37.3
 	k8s.io/kubernetes v1.37.3
 	k8s.io/utils v0.0.0-20260626114624-be93311217bd
-	sigs.k8s.io/cluster-autoscaler v0.0.0-k8s.v1.37.0.0.20261203105509-babeb6ee1c38
+	sigs.k8s.io/cluster-autoscaler v0.0.0-k8s.v1.37.0.0.20261208145921-533d029c863b
 	sigs.k8s.io/controller-runtime v0.25.3
 	sigs.k8s.io/karpenter v1.15.1
 	sigs.k8s.io/structured-merge-diff/v4 v4.7.0
@@ -117,7 +117,7 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/onsi/ginkgo/v2 v2.34.0 // indirect
+	github.com/onsi/ginkgo/v2 v2.35.0 // indirect
 	github.com/onsi/gomega v1.44.0 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
@@ -223,4 +223,4 @@ replace github.com/golang/glog => ./modreplaces/glog
 
 replace k8s.io/autoscaler/cluster-autoscaler => k8s.io/autoscaler/cluster-autoscaler v0.0.0-20260924204426-714dd7841448
 
-replace sigs.k8s.io/cluster-autoscaler => sigs.k8s.io/cluster-autoscaler v0.0.0-k8s.v1.37.0.0.20261203105509-babeb6ee1c38
+replace sigs.k8s.io/cluster-autoscaler => sigs.k8s.io/cluster-autoscaler v0.0.0-k8s.v1.37.0.0.20261208145921-533d029c863b
