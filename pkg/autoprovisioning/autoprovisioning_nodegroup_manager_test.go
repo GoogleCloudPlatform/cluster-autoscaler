@@ -105,7 +105,7 @@ func TestProcessNodeGroupList(t *testing.T) {
 
 			provider.AddNodeGroup("ng1", 1, 5, 3)
 
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider, DebuggingSnapshotter: debuggingSnapshotter})
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 			em := experiments.NewMockManager()
@@ -165,7 +165,7 @@ func TestProcessNodeGroupListTooMany(t *testing.T) {
 	provider.AddAutoprovisionedNodeGroup("autoprovisioned-X1", 0, 1000, 0, "n2-standard-4")
 
 	debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(true)
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 	em := experiments.NewMockManager()
@@ -221,7 +221,7 @@ func TestProcessNodeGroupListWithDaemonSetMutation(t *testing.T) {
 
 	provider.AddNodeGroup("ng1", 1, 5, 3)
 
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider, DebuggingSnapshotter: debuggingSnapshotter})
 	computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 	em := experiments.NewMockManager()
@@ -381,7 +381,7 @@ func createNodeGroupTestContext(createNodeGroupErr error) (*AutoprovisioningNode
 		WithOnNodeGroupCreate(func(string) error { return createNodeGroupErr }).
 		WithAutoprovisioningEnabled(true).
 		Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 	em := experiments.NewMockManager()
@@ -481,7 +481,7 @@ func TestAddDeletedNodeGroup(t *testing.T) {
 		WithAutoprovisioningEnabled(true).
 		WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 		Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(true)
 	computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
@@ -552,7 +552,7 @@ func TestA100GPU(t *testing.T) {
 				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 				Build()
 
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 			debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(true)
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
@@ -647,7 +647,7 @@ func TestGpuPartitioning(t *testing.T) {
 				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 				Build()
 
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 			em := experiments.NewMockManager()
 
@@ -729,7 +729,7 @@ func TestTPUv4(t *testing.T) {
 				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 				Build()
 
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 			em := experiments.NewMockManager()
 
@@ -803,7 +803,7 @@ func TestConfidentialNodesEnabled(t *testing.T) {
 		WithAutoprovisioningEnabled(true).
 		WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 		Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 	em := experiments.NewMockManager()
@@ -867,7 +867,7 @@ func TestExtendedDurationPodAndPPVM(t *testing.T) {
 		WithAutoprovisioningEnabled(true).
 		WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 		Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 	opts := AutoprovisioningNodeGroupManagerOptions{
@@ -1009,7 +1009,7 @@ func TestCSNPod(t *testing.T) {
 		WithAutoprovisioningEnabled(true).
 		WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 		Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 	for tn, tc := range map[string]struct {
@@ -1166,7 +1166,7 @@ func TestInjectedLocations(t *testing.T) {
 				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 				Build()
 
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 
 			fakeRP := gceclient.NewReservationsPuller(nil, nil, nil, nil, "proj", false)
@@ -1423,7 +1423,7 @@ func TestRemoveUnneededNodeGroups(t *testing.T) {
 				provider.AddNodeGroupBlockedByNotFoundError(group.nodePoolName, group.id, group.size, group.exist, group.autoprovisioned, "", group.isAutopilot, group.isStable)
 			}
 			// Set up autoprovisioning manager.
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 			em := experiments.NewMockManager()
@@ -1682,7 +1682,7 @@ func TestRemoveUnneededNodeGroups_DeletedCccCleanup(t *testing.T) {
 			}
 			em := experiments.NewMockManagerWithOptions(gke_version.Version{}, boolFlags, map[string]string{})
 
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 			manager := NewAutoprovisioningNodeGroupManager(AutoprovisioningNodeGroupManagerOptions{
 				CloudProvider:        provider,
@@ -2290,7 +2290,7 @@ func TestExtendedDurationPodStandardManagedComputeClass(t *testing.T) {
 			assert.Equal(t, tc.flagEnabled, provider.IsEdpOnManagedNodesEnabled())
 
 			lister := computeclass_lister.NewMockCrdListerWithLabel([]computeclass.CRD{tc.cc}, labels.ComputeClassLabel)
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider, DebuggingSnapshotter: debuggingSnapshotter})
 
 			manager := NewAutoprovisioningNodeGroupManager(AutoprovisioningNodeGroupManagerOptions{

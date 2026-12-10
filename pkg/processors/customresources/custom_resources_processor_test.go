@@ -141,7 +141,7 @@ func TestWorstAllocatableBasic(t *testing.T) {
 		ng1Template := &gce_api.InstanceTemplate{Id: templateId}
 		gkeManagerMock.On("GetMigForInstance", mock.AnythingOfType("gce.GceRef")).Return(ng1, nil)
 		gkeManagerMock.On("GetMigInstanceTemplate", ng1).Return(ng1Template, nil)
-		cache := nodetemplate.NewCache()
+		cache := nodetemplate.NewCache(100)
 		p := NewProcessor(cache)
 		p.SetContext(ctx)
 
@@ -191,7 +191,7 @@ func TestWorstAllocatableMultipleNodes(t *testing.T) {
 	gkeManagerMock.On("GetAutoprovisioningDefaultFamily").Return(machinetypes.N1)
 
 	provider, _ := buildGkeCloudProvider(gkeManagerMock)
-	cache := nodetemplate.NewCache()
+	cache := nodetemplate.NewCache(100)
 	p := NewProcessor(cache)
 	p.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 
@@ -301,7 +301,7 @@ func TestWorstAllocatableMultipleNodes(t *testing.T) {
 func TestNodeIsNotConsideredTwoTimes(t *testing.T) {
 	gkeManagerMock := &gke.GkeManagerMock{}
 	provider, _ := buildGkeCloudProvider(gkeManagerMock)
-	cache := nodetemplate.NewCache()
+	cache := nodetemplate.NewCache(100)
 	p := NewProcessor(cache)
 	p.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 	fakeClock := clock.NewFakePassiveClock(time.Now())
@@ -378,7 +378,7 @@ func TestErrorCases(t *testing.T) {
 	gkeManagerMock.On("GetAutoprovisioningDefaultFamily").Return(machinetypes.N1)
 
 	provider, _ := buildGkeCloudProvider(gkeManagerMock)
-	cache := nodetemplate.NewCache()
+	cache := nodetemplate.NewCache(100)
 	p := NewProcessor(cache)
 	p.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
 
@@ -571,7 +571,7 @@ func TestDraProcessors(t *testing.T) {
 				AutoscalingOptions:       config.AutoscalingOptions{DynamicResourceAllocationEnabled: tc.draEnabled},
 				TemplateNodeInfoRegistry: templateNodeInfoRegistry,
 			}
-			commonProcessor := NewProcessor(nodetemplate.NewCache())
+			commonProcessor := NewProcessor(nodetemplate.NewCache(100))
 			commonProcessor.SetContext(autoscalingCtx) // This is needed, otherwise the GPU partitioning processor panics.
 			commonProcessor.SetCloudProvider(provider)
 
@@ -600,7 +600,7 @@ func TestGetNodeResourceTargets_DraGpuTpu(t *testing.T) {
 	machineConfigProvider := machinetypes.NewMachineConfigProvider(nil)
 	provider, _ := gke.BuildGkeCloudProvider(gkeManagerMock, nil, nil, false, "us-test1", nil, false, false, nil, "", nil, machineConfigProvider, nil, 1000)
 	ctx := &ca_context.AutoscalingContext{CloudProvider: provider}
-	cache := nodetemplate.NewCache()
+	cache := nodetemplate.NewCache(100)
 	processor := NewProcessor(cache) // Centralized Processor
 	processor.SetContext(ctx)
 	processor.SetCloudProvider(provider)

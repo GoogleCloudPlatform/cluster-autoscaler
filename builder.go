@@ -49,7 +49,7 @@ func initBuilder(ctx context.Context, optsTracker *optstracking.OptionsTracker, 
 	httpClient := internalautoscaler.MustCreateHttpClient(tokenSource)
 
 	// Internal CA caches
-	nodeTemplateCache := nodetemplate.NewCache()
+	nodeTemplateCache := nodetemplate.NewCache(1000)
 	gceCache, gkeCache := internalautoscaler.MustCreateCaches(nodeTemplateCache)
 	mccClient := internalautoscaler.CreateMachineConfigClient(kubeConfigJSON)
 	machineConfigProvider := internalautoscaler.CreateMachineConfigProvider(ctx, options, mccClient, experimentsManager)

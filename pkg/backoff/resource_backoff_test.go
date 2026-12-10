@@ -83,7 +83,7 @@ var (
 
 func TestResourceBackoffSimple(t *testing.T) {
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 	backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 	now := time.Time{}
@@ -169,7 +169,7 @@ func TestResourceBackoffSimple(t *testing.T) {
 
 func TestResourceBackoffSimpleIndependentMachineFamilies(t *testing.T) {
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 	backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 	now := time.Time{}
@@ -223,7 +223,7 @@ func machineFamilyResource(resources NodeResources, machineFamily string) NodeRe
 
 func TestResourceExponentialBackoff(t *testing.T) {
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 	backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 	now := time.Time{}
@@ -272,7 +272,7 @@ func TestResourceBackoffUserInterfaceSimple(t *testing.T) {
 	standardNodeInfo := framework.NewTestNodeInfo(standardNode)
 
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 	backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 	backoff.Backoff(autoprovisionedNodeGroup, standardNodeInfo, stockoutError, now)
@@ -292,7 +292,7 @@ func TestResourceBackoffNotAutoprovisioned(t *testing.T) {
 	standardNodeInfo := framework.NewTestNodeInfo(standardNode)
 
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 	backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 	backoff.Backoff(notAutoprovisionedNodeGroup, standardNodeInfo, quotaError, now)
@@ -319,7 +319,7 @@ func TestBackoffWithPreemptionNode(t *testing.T) {
 			preemptionNodeInfo := framework.NewTestNodeInfo(preemptionNode)
 
 			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 
 			{
@@ -406,7 +406,7 @@ func TestResourceBackoffStandardVsExpensiveResources(t *testing.T) {
 	smallGpuNodeInfo := framework.NewTestNodeInfo(smallGpuNode)
 
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 
 	backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
@@ -485,7 +485,7 @@ func TestResourceBackoffTwoMatchingKeys(t *testing.T) {
 			t.Run(fmt.Sprintf("[%d] %s", i, test.description), func(t *testing.T) {
 				// iterate a few times to rule out nondeterministic behavior
 				provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-				processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+				processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 				processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 				backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 				now := time.Time{}
@@ -632,7 +632,7 @@ func TestZonalVsRegionalBackoff(t *testing.T) {
 	sameRegionNodeInfo := framework.NewTestNodeInfo(n2)
 
 	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 	backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 
@@ -715,7 +715,7 @@ func TestFlexVsStandardBackoff(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.description, func(t *testing.T) {
 			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
-			processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 			processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 			backoff := NewResourceBackoff(processor, 100*time.Second, 500*time.Second, 1000*time.Second).(*ResourceBackoff)
 

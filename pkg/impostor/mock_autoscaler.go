@@ -192,7 +192,7 @@ func (a *TestAutoscaler) getNodeInfosForGroups() map[string]*framework.NodeInfo 
 
 // ScaleUpOptions lists all options of scaling up (which node group, how many nodes, how many pods would fit)
 func (a *TestAutoscaler) ScaleUpOptions(pods []*apiv1.Pod) ([]expander.Option, map[string]*framework.NodeInfo, error) {
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(1000))
 	processor.SetContext(a.context)
 	resourceBackoff := backoff.NewResourceBackoff(processor, time.Second, time.Second, time.Second)
 	em := experiments.NewMockManager()
@@ -223,7 +223,7 @@ func (a *TestAutoscaler) ScaleUpOptions(pods []*apiv1.Pod) ([]expander.Option, m
 
 // GetNodeGroupsForScaleUp returns node groups and node group infos for scale-ups suitable for the given pods
 func (a *TestAutoscaler) GetNodeGroupsForScaleUp(pods []*apiv1.Pod) ([]cloudprovider.NodeGroup, map[string]*framework.NodeInfo, error) {
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(1000))
 	processor.SetContext(a.context)
 	resourceBackoff := backoff.NewResourceBackoff(processor, time.Second, time.Second, time.Second)
 	opts := autoprovisioning.AutoprovisioningNodeGroupManagerOptions{

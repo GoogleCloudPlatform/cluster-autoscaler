@@ -672,7 +672,7 @@ func TestNapPodErrToReasons(t *testing.T) {
 
 func performNapScaleUp(t *testing.T, unschedulablePod *apiv1.Pod, autoprovisioningLocations []string, unavailableMachineTypesByZone map[string]map[string]bool, machineTypesWithInternalErrors map[string]bool) (*status.ScaleUpStatus, *ca_context.AutoscalingContext, error) {
 	provider := newVizNapTestCloudProvider(autoprovisioningLocations, unavailableMachineTypesByZone, machineTypesWithInternalErrors)
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	debuggingSnapshotter, _ := gkedebuggingsnapshot.NewGkeDebuggingSnapshotter(false)
 	processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider, DebuggingSnapshotter: debuggingSnapshotter})
 	opts := config.AutoscalingOptions{

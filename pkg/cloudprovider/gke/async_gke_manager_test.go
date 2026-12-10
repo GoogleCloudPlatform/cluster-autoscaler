@@ -1083,7 +1083,7 @@ func newAsyncGkeManagerTestContext(t *testing.T) *asyncGkeManagerTestContext {
 	})
 	taskQueueSize := defaultTestTaskQueueSize
 	gceCache := gce.NewGceCache()
-	cache := NewGkeCache(gceCache, nodetemplate.NewCache())
+	cache := NewGkeCache(gceCache, nodetemplate.NewCache(100))
 	asyncGkeManager := newAsyncGkeManager(ctx, gkeManager, cache, taskQueueWorkerCount, taskQueueSize, domainURL)
 	processedNodePoolsObserver := newProcessedNodePoolsObserver(asyncGkeManager)
 	asyncGkeManager.processedNodePoolListener = processedNodePoolsObserver.onProcessedNodePool

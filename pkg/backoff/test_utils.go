@@ -114,7 +114,7 @@ func backoffWithIPSpaceExhaustedError(cidr string) backoff.Status {
 
 func createGkeBackoff() CompositeBackoff {
 	provider := testprovider.NewTestCloudProviderBuilder().Build()
-	processor := internal_customresources.NewProcessor(nodetemplate.NewCache())
+	processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
 	processor.SetContext(&context.AutoscalingContext{CloudProvider: provider})
 	return NewGkeBackoff(Config{
 		CustomResourceProcessor: processor,

@@ -56,7 +56,7 @@ func TestNewRegionZonesProvider(t *testing.T) {
 					return nil, nil
 				})
 
-			provider, err := NewRegionZonesProvider(NewGkeCache(&MockGceCache{}, nodetemplate.NewCache()), gceClient, tc.location)
+			provider, err := NewRegionZonesProvider(NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100)), gceClient, tc.location)
 			if gotErr := err != nil; gotErr != tc.wantErr {
 				t.Fatalf("NewRegionZonesProvider(%q) returned error %v, want error: %v", tc.location, err, tc.wantErr)
 			}
@@ -166,7 +166,7 @@ func TestRegionZonesProviderGetAllZones(t *testing.T) {
 					fetches++
 					return current.zonesInGCE, current.fetchErr
 				})
-			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache())
+			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
 			manager := &gkeManagerImpl{cache: cache, gceService: gceClient}
 			provider, err := NewRegionZonesProvider(cache, gceClient, region)
 			if err != nil {

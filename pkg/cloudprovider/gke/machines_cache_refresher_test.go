@@ -644,7 +644,7 @@ func TestMachinesCacheHasUnfetchedZones(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			gceCache := gce.NewGceCache()
-			cache := NewGkeCache(gceCache, nodetemplate.NewCache())
+			cache := NewGkeCache(gceCache, nodetemplate.NewCache(100))
 			migLister := NewGkeMigLister(cache, irretrievableMigRefreshTime, irretrievableMigRefreshTime, 2)
 			if tc.cachedZonesInRegion != nil {
 				cache.SetZonesInRegion(region, tc.cachedZonesInRegion)
