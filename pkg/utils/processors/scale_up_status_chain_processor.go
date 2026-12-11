@@ -27,6 +27,7 @@ import (
 	npc_processors "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/processors"
 	npc_history "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status/history"
 	csn_processors "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/csn/processors"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/activity"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor"
 	cb_metrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics/capacitybuffer"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics/podstate"
@@ -66,6 +67,7 @@ func buildProcessorOrder() (map[reflect.Type]int, error) {
 		{reflect.TypeOf(new(unhelpable.UnhelpablePodTracker)).Elem(), 14},
 		{reflect.TypeOf(new(podstate.PodStateObserver)).Elem(), 15},
 		{reflect.TypeOf(new(flexadvisor.ScaleUpStatusProcessor)).Elem(), 16},
+		{reflect.TypeOf(new(activity.ScaleUpStatusProcessor)).Elem(), 17},
 	}
 	for _, entry := range entries {
 		if _, exists := order[entry.processor]; exists {

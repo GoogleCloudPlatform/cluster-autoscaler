@@ -657,10 +657,13 @@ func (b *Builder) setUpProcessors(
 		laChurnTracker := ekvms_churntracker.NewChurnTracker(churnTrackerConfigProvider, provider.MachineConfigProvider(), systemPodsClassifier, internalmetrics.Metrics, clock.RealClock{})
 		laActivityTracker := activity.NewTracker(lookaheadBufferStrategyProvider, provider, systemPodsClassifier, ccLister, taints.NewTaintConfig(options.AutoscalingOptions), clock.RealClock{})
 		scaleDownProcessorChain.AddProcessor(ekvms_churntracker.NewChurnScaleDownStatusProcessor(laChurnTracker))
+		if err := scaleUpProcessorChain.AddProcessor(activity.NewScaleUpStatusProcessor(laActivityTracker)); err != nil {
+			return nil, err
+		}
 
 		// Scale Up and Scale Down processors will be added by default but will be executed only if resize is enabled
 		npcCrdBackoff := gke_backoff.GetNpcCrdBackoff(backoff)
-		ekvmsProcessor = ekvms_processor.NewScaleUpNodeProcessor(provider, resizableVmManager, resizeCalculator, internalmetrics.Metrics, npcCrdBackoff, ccLister, resizableVmCustomThresholdsProvider, laChurnTracker, optionsTracker)
+		ekvmsProcessor = ekvms_processor.NewScaleUpNodeProcessor(provider, resizableVmManager, resizeCalculator, internalmetrics.Metrics, npcCrdBackoff, ccLister, resizableVmCustomThresholdsProvider, laChurnTracker, optionsTracker, laActivityTracker)
 
 		downsizeConfigFlags := map[string]string{
 			machinetypes.EK.Name():  options.EkDownsizeConfig,

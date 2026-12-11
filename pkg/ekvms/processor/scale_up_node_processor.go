@@ -94,6 +94,10 @@ type nodeHistoryTracker interface {
 	ProcessNodeInfos(nodeInfos []*framework.NodeInfo)
 }
 
+type scheduledNodesActivityTracker interface {
+	RecordScheduledPods(podsByNode map[*v1.Node][]*v1.Pod)
+}
+
 // ScaleUpNodeProcessor is responsible for resizable VM computation in scale-up algorithm.
 type ScaleUpNodeProcessor struct {
 	resizableVmManager         operationtracker.Manager
@@ -110,10 +114,12 @@ type ScaleUpNodeProcessor struct {
 	// churnTracker records per-node lookahead history. Optional, may be nil.
 	churnTracker   nodeHistoryTracker
 	optionsTracker *tracking.OptionsTracker
+	// activityTracker records Signal 1 lookahead activity for nodes that received scheduled pods. Optional, may be nil.
+	activityTracker scheduledNodesActivityTracker
 }
 
 // NewScaleUpNodeProcessor returns a new instance of the ScaleUpNodeProcessor.
-func NewScaleUpNodeProcessor(cloudProvider cloudProvider, resizableVmManager operationtracker.Manager, sizeCalculator calculator.Calculator, metrics scaleUpMetrics, cccRuleBackoff CCCRuleBackoff, cccCrdLister lister.Lister, customThresholdsProvider ekvms_customthresholds.CustomThresholdsProvider, churnTracker nodeHistoryTracker, optionsTracker *tracking.OptionsTracker) *ScaleUpNodeProcessor {
+func NewScaleUpNodeProcessor(cloudProvider cloudProvider, resizableVmManager operationtracker.Manager, sizeCalculator calculator.Calculator, metrics scaleUpMetrics, cccRuleBackoff CCCRuleBackoff, cccCrdLister lister.Lister, customThresholdsProvider ekvms_customthresholds.CustomThresholdsProvider, churnTracker nodeHistoryTracker, optionsTracker *tracking.OptionsTracker, activityTracker scheduledNodesActivityTracker) *ScaleUpNodeProcessor {
 	return &ScaleUpNodeProcessor{
 		resizableVmManager:         resizableVmManager,
 		simulator:                  scheduling.NewHintingSimulator(),
@@ -128,6 +134,7 @@ func NewScaleUpNodeProcessor(cloudProvider cloudProvider, resizableVmManager ope
 		attemptsToScheduleOnUpsize: make(map[podId]int),
 		churnTracker:               churnTracker,
 		optionsTracker:             optionsTracker,
+		activityTracker:            activityTracker,
 	}
 }
 
@@ -135,7 +142,7 @@ func NewScaleUpNodeProcessor(cloudProvider cloudProvider, resizableVmManager ope
 // It readjusts the balloon pod size for simulation purposes and requests upsizes in Manager.
 func (p *ScaleUpNodeProcessor) Process(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, unschedulablePods []*v1.Pod) ([]*v1.Pod, error) {
 	resizableFamilies := p.mcp.AllResizableMachineFamilies()
-	remainingPods, err := p.process(autoscalingCtx, unschedulablePods, true, resizableFamilies)
+	remainingPods, err := p.process(autoscalingCtx, unschedulablePods, scaleUpProcessOptions{emitMetrics: true, recordActivity: true}, resizableFamilies)
 	// Process runs once per loop and similarly we want to update nodeHistories only once per loop.
 	// We can run updateChurnTrackerNodeHistory even if process() failed - if some pods that were simulated on some nodes (but not bound yet) in the previous loop, we might not update the nodeHistory.
 	// It will eventually be updated once we have a successful process(), but since the map update is lightweight, it won't add much overhead.
@@ -143,7 +150,12 @@ func (p *ScaleUpNodeProcessor) Process(ctx context.Context, autoscalingCtx *ca_c
 	return remainingPods, err
 }
 
-func (p *ScaleUpNodeProcessor) process(ctx *ca_context.AutoscalingContext, unschedulablePods []*v1.Pod, emitMetrics bool, resizableFamilies []machinetypes.MachineFamily) ([]*v1.Pod, error) {
+type scaleUpProcessOptions struct {
+	emitMetrics    bool
+	recordActivity bool
+}
+
+func (p *ScaleUpNodeProcessor) process(ctx *ca_context.AutoscalingContext, unschedulablePods []*v1.Pod, opts scaleUpProcessOptions, resizableFamilies []machinetypes.MachineFamily) ([]*v1.Pod, error) {
 	if !isAnyResizingEnabled(p.resizableVmManager, resizableFamilies) {
 		return unschedulablePods, nil
 	}
@@ -153,7 +165,7 @@ func (p *ScaleUpNodeProcessor) process(ctx *ca_context.AutoscalingContext, unsch
 		unschedulablePods, podsForcingScaleUp = filterPodsForcingScaleUp(unschedulablePods, p.attemptsToScheduleOnUpsize, p.customThresholdsProvider.GetUpsizeTriesThreshold())
 	}
 
-	if emitMetrics {
+	if opts.emitMetrics {
 		defer metrics.UpdateDurationFromStart(context.TODO(), processResizableVmUpsizes, time.Now())
 	}
 
@@ -287,7 +299,7 @@ func (p *ScaleUpNodeProcessor) process(ctx *ca_context.AutoscalingContext, unsch
 	}
 
 	klog.V(4).Infof("Filtering out %d pods moved to resized VMs.", len(schedulableStatuses))
-	if emitMetrics {
+	if opts.emitMetrics {
 		schedulableForMetrics := filterOutLookaheadPods(filterDaemonSetStatuses(schedulableStatuses))
 		schedulableForMetricsPerFamily := map[string]int{}
 		for _, status := range schedulableForMetrics {
@@ -305,6 +317,9 @@ func (p *ScaleUpNodeProcessor) process(ctx *ca_context.AutoscalingContext, unsch
 		}
 	}
 	err = clusterSnapshot.Commit()
+	if err == nil && opts.recordActivity {
+		p.recordScheduledPodsActivity(schedulableStatuses, resizableNodesSnapshot)
+	}
 
 	unschedulablePods = []*v1.Pod{}
 	filteredUnschedulableStatuses := filterDaemonSetStatuses(unschedulableStatuses)
@@ -337,7 +352,7 @@ func (p *ScaleUpNodeProcessor) ScheduleLookaheadPods(ctx *ca_context.Autoscaling
 	var err error
 	resizableFamilies := p.mcp.AllResizableMachineFamilies()
 	if len(laPods) != 0 {
-		unscheduledLAPods, err = p.process(ctx, laPods, false, resizableFamilies)
+		unscheduledLAPods, err = p.process(ctx, laPods, scaleUpProcessOptions{}, resizableFamilies)
 		if err != nil {
 			return unschedulablePods, fmt.Errorf("failed to schedule LA pods: %v", err)
 		}
@@ -359,6 +374,23 @@ func (p *ScaleUpNodeProcessor) updateChurnTrackerNodeHistory(ctx *ca_context.Aut
 		return
 	}
 	p.churnTracker.ProcessNodeInfos(nodeInfos)
+}
+
+// recordScheduledPodsActivity groups pods scheduled onto resizable nodes via upsizes by node and
+// reports them to the lookahead activity tracker (Signal 1).
+func (p *ScaleUpNodeProcessor) recordScheduledPodsActivity(schedulableStatuses []scheduling.Status, resizableNodesSnapshot operationtracker.ResizableNodesSnapshot) {
+	if p.activityTracker == nil || len(schedulableStatuses) == 0 {
+		return
+	}
+	podsByNode := make(map[*v1.Node][]*v1.Pod)
+	for _, status := range schedulableStatuses {
+		if rn, ok := resizableNodesSnapshot[status.NodeName]; ok && rn.Node != nil {
+			podsByNode[rn.Node] = append(podsByNode[rn.Node], status.Pod)
+		}
+	}
+	if len(podsByNode) > 0 {
+		p.activityTracker.RecordScheduledPods(podsByNode)
+	}
 }
 
 func (p *ScaleUpNodeProcessor) updateUnschedulableLAPodsMetrics(unscheduledLAPods []*v1.Pod, resizableFamilies []machinetypes.MachineFamily) {
