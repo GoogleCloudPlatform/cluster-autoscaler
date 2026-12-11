@@ -121,7 +121,7 @@ func (c *Controller) Refresh(ds *appsv1.DaemonSet) {
 
 // registerInformer registers AddFunc, UpdateFunc, and DeleteFunc handlers on the informer.
 func (c *Controller) registerInformer() {
-	c.dsInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+	if _, err := c.dsInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj interface{}) {
 			if ds, ok := obj.(*appsv1.DaemonSet); ok {
 				c.Refresh(ds)
@@ -146,7 +146,9 @@ func (c *Controller) registerInformer() {
 				}
 			}
 		},
-	})
+	}); err != nil {
+		klog.Errorf("[ds mutation] Failed to register DaemonSet informer event handler: %v", err)
+	}
 }
 
 func (c *Controller) runWorker() {

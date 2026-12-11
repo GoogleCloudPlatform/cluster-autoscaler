@@ -67,7 +67,7 @@ func TestInjectDaemonSetMutations_NoMatchingDaemonSet(t *testing.T) {
 	got := injector.InjectDaemonSetMutations(nodeInfos, []*appsv1.DaemonSet{ds})
 
 	assert.Equal(t, nodeInfos, got)
-	assert.Nil(t, got["test-group"].Pods()[0].Pod.Spec.Overhead)
+	assert.Nil(t, got["test-group"].Pods()[0].Spec.Overhead)
 }
 
 func TestInjectDaemonSetMutations_SuccessfulInjection(t *testing.T) {
@@ -121,7 +121,7 @@ func TestInjectDaemonSetMutations_CacheMissTriggersRefresh(t *testing.T) {
 		got := injector.InjectDaemonSetMutations(nodeInfos, []*appsv1.DaemonSet{ds})
 
 		// No overhead should be injected yet
-		assert.Nil(t, got["test-group"].Pods()[0].Pod.Spec.Overhead)
+		assert.Nil(t, got["test-group"].Pods()[0].Spec.Overhead)
 
 		// Wait for the background controller to process the queued job
 		synctest.Wait()
@@ -130,7 +130,7 @@ func TestInjectDaemonSetMutations_CacheMissTriggersRefresh(t *testing.T) {
 		got = injector.InjectDaemonSetMutations(nodeInfos, []*appsv1.DaemonSet{ds})
 
 		// Now overhead should be injected
-		assert.Equal(t, resource.MustParse("1000m"), got["test-group"].Pods()[0].Pod.Spec.Overhead[apiv1.ResourceCPU])
+		assert.Equal(t, resource.MustParse("1000m"), got["test-group"].Pods()[0].Spec.Overhead[apiv1.ResourceCPU])
 	})
 }
 
@@ -162,7 +162,7 @@ func TestInjectDaemonSetMutations_StaleCacheServesStaleAndTriggersRefresh(t *tes
 		got := injector.InjectDaemonSetMutations(nodeInfos, []*appsv1.DaemonSet{ds})
 
 		// Should return the stale overhead
-		assert.Equal(t, resource.MustParse("1000m"), got["test-group"].Pods()[0].Pod.Spec.Overhead[apiv1.ResourceCPU])
+		assert.Equal(t, resource.MustParse("1000m"), got["test-group"].Pods()[0].Spec.Overhead[apiv1.ResourceCPU])
 
 		// Wait for background controller to process the triggered refresh job
 		synctest.Wait()
@@ -171,7 +171,7 @@ func TestInjectDaemonSetMutations_StaleCacheServesStaleAndTriggersRefresh(t *tes
 		got = injector.InjectDaemonSetMutations(nodeInfos, []*appsv1.DaemonSet{ds})
 
 		// Should now return the updated overhead
-		assert.Equal(t, resource.MustParse("2000m"), got["test-group"].Pods()[0].Pod.Spec.Overhead[apiv1.ResourceCPU])
+		assert.Equal(t, resource.MustParse("2000m"), got["test-group"].Pods()[0].Spec.Overhead[apiv1.ResourceCPU])
 	})
 }
 
@@ -203,7 +203,7 @@ func TestInjectDaemonSetMutations_GenerationChangeInvalidatesCache(t *testing.T)
 		got := injector.InjectDaemonSetMutations(nodeInfos, []*appsv1.DaemonSet{ds})
 
 		// Should NOT return the old overhead (since generation changed, cache is invalid)
-		assert.Nil(t, got["test-group"].Pods()[0].Pod.Spec.Overhead)
+		assert.Nil(t, got["test-group"].Pods()[0].Spec.Overhead)
 
 		// Wait for background controller to resolve new mutation
 		synctest.Wait()
@@ -212,7 +212,7 @@ func TestInjectDaemonSetMutations_GenerationChangeInvalidatesCache(t *testing.T)
 		got = injector.InjectDaemonSetMutations(nodeInfos, []*appsv1.DaemonSet{ds})
 
 		// Should now return the updated overhead
-		assert.Equal(t, resource.MustParse("2000m"), got["test-group"].Pods()[0].Pod.Spec.Overhead[apiv1.ResourceCPU])
+		assert.Equal(t, resource.MustParse("2000m"), got["test-group"].Pods()[0].Spec.Overhead[apiv1.ResourceCPU])
 	})
 }
 
