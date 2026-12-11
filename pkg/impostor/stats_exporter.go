@@ -136,7 +136,7 @@ func (e *statsExporter) writeMetadata(filename string, nodeCount int, totalTime 
 		fmt.Sprintf("Final node count: %v", nodeCount),
 		fmt.Sprintf("Total pod eviction: %v", e.podEvictionsCount),
 		fmt.Sprintf("Test time: %v", totalTime),
-		fmt.Sprintf("Parameters:"),
+		"Parameters:",
 		fmt.Sprintf("Scale down unneeded time: %v", e.scaleDownUnneededTime),
 		fmt.Sprintf("Scale down utilization threshold: %v", e.scaleDownUtilThreshold),
 		fmt.Sprintf("Max scale down parallelism: %d", e.maxScaleDownParallelism),
