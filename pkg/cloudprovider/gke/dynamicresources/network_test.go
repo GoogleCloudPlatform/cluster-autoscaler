@@ -34,6 +34,27 @@ func TestNetworkResourceSlicesForNode(t *testing.T) {
 	tpuTemplateNode := test.BuildTestNode("node-tpu", 1, 1)
 	tpuTemplateNode.Labels[labels.TPULabel] = "exists"
 	noAcceleratorTemplateNode := test.BuildTestNode("node-no-accelerator", 1, 1)
+	a5xMetalDevices := withTCAttributes("", []resourceapi.Device{
+		// netdev.google.com
+		buildDRANETDevice("dra.net-device-0", "eth1", "additional-network-default-0", "Intel Corporation", 1460, false, false),
+		// irdma.google.com
+		buildDRANETDevice("dra.net-device-1", "irdma0", "additional-network-rdma-0", "Intel Corporation", 8896, false, true),
+		buildDRANETDevice("dra.net-device-2", "irdma1", "additional-network-rdma-1", "Intel Corporation", 8896, false, true),
+	})
+	a5xMetalDevices = append(a5xMetalDevices, withTCAttributes("cil_from_netdev,cil_to_netdev", []resourceapi.Device{
+		// mrdma.google.com
+		buildDRANETDevice("dra.net-device-3", "gpu0rdma0", "additional-network-rdma-2", "Mellanox Technologies", 8896, true, true),
+		buildDRANETDevice("dra.net-device-4", "gpu0rdma1", "additional-network-rdma-3", "Mellanox Technologies", 8896, true, true),
+		buildDRANETDevice("dra.net-device-5", "gpu1rdma0", "additional-network-rdma-4", "Mellanox Technologies", 8896, true, true),
+		buildDRANETDevice("dra.net-device-6", "gpu1rdma1", "additional-network-rdma-5", "Mellanox Technologies", 8896, true, true),
+		buildDRANETDevice("dra.net-device-7", "gpu2rdma0", "additional-network-rdma-6", "Mellanox Technologies", 8896, true, true),
+		buildDRANETDevice("dra.net-device-8", "gpu2rdma1", "additional-network-rdma-7", "Mellanox Technologies", 8896, true, true),
+		buildDRANETDevice("dra.net-device-9", "gpu3rdma0", "additional-network-rdma-8", "Mellanox Technologies", 8896, true, true),
+		buildDRANETDevice("dra.net-device-10", "gpu3rdma1", "additional-network-rdma-9", "Mellanox Technologies", 8896, true, true),
+	})...)
+	a5xMetalResourceSlices := []*resourceapi.ResourceSlice{
+		buildResourceSlice("node-gpu-dra.net-slice-0", "node-gpu", "node-gpu-dra.net", "dra.net", 1, a5xMetalDevices),
+	}
 
 	tests := map[string]struct {
 		templateNode           *apiv1.Node
@@ -117,6 +138,16 @@ func TestNetworkResourceSlicesForNode(t *testing.T) {
 				}),
 			},
 		},
+		"a5x-highgpu-4g-metal": {
+			templateNode:           gpuTemplateNode,
+			machineType:            "a5x-highgpu-4g-metal",
+			expectedResourceSlices: a5xMetalResourceSlices,
+		},
+		"a5x-highgpu-4g-metal-nolssd": {
+			templateNode:           gpuTemplateNode,
+			machineType:            "a5x-highgpu-4g-metal-nolssd",
+			expectedResourceSlices: a5xMetalResourceSlices,
+		},
 		"ct6e-standard-4t": {
 			templateNode: tpuTemplateNode,
 			machineType:  "ct6e-standard-4t",
@@ -178,6 +209,14 @@ func buildDRANETDevice(deviceName, ifName, networkName, pciVendor string, mtu in
 		Name:       deviceName,
 		Attributes: buildDRANETAttributes(ifName, networkName, pciVendor, mtu, hasEbpf, isRdma),
 	}
+}
+
+func withTCAttributes(tcxProgramNames string, devices []resourceapi.Device) []resourceapi.Device {
+	for _, device := range devices {
+		device.Attributes[dranet.AttrTCFilterNames] = resourceapi.DeviceAttribute{StringValue: ptr.To("")}
+		device.Attributes[dranet.AttrTCXProgramNames] = resourceapi.DeviceAttribute{StringValue: ptr.To(tcxProgramNames)}
+	}
+	return devices
 }
 
 func buildDRANETAttributes(ifName, networkName, pciVendor string, mtu int64, hasEbpf, isRdma bool) map[resourceapi.QualifiedName]resourceapi.DeviceAttribute {

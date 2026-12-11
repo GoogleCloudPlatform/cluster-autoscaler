@@ -61,6 +61,9 @@ func NewDranetConfigProvider() DranetConfigProvider {
 		"a4x-highgpu-4g":        a4xHighgpuNicAttributes,
 		"a4x-highgpu-4g-nolssd": a4xHighgpuNicAttributes,
 		"a4x-maxgpu-4g-metal":   a4xMaxgpuMetalNicAttributes,
+		// A5X
+		"a5x-highgpu-4g-metal":        a5xHighgpuMetalNicAttributes,
+		"a5x-highgpu-4g-metal-nolssd": a5xHighgpuMetalNicAttributes,
 		// CT6E
 		"ct6e-standard-1t": ct6eStandard1tNicAttributes,
 		"ct6e-standard-4t": ct6eStandard4tNicAttributes,
@@ -336,6 +339,71 @@ var (
 					},
 					dranet.GceAttrNetworkName: func(nicIdx int) resourceapi.DeviceAttribute {
 						return StringAttrValue(fmt.Sprintf("additional-network-rdma-%v", nicIdx))
+					},
+				},
+			},
+		},
+	}
+	// a5x-highgpu-4g-metal
+	// a5x-highgpu-4g-metal-nolssd
+	a5xHighgpuMetalNicAttributes = MultiNicConfig{
+		NicGroups: []NicGroupConfig{
+			{
+				NicCount: 1,
+				StaticAttributes: map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+					dranet.AttrMTU:             IntAttrValue(1460),
+					dranet.AttrPCIVendor:       StringAttrValue("Intel Corporation"),
+					dranet.AttrEBPF:            BoolAttrValue(false),
+					dranet.AttrRDMA:            BoolAttrValue(false),
+					dranet.AttrTCFilterNames:   StringAttrValue(""),
+					dranet.AttrTCXProgramNames: StringAttrValue(""),
+				},
+				DynamicAttributes: map[resourceapi.QualifiedName]dynamicDeviceAttribute{
+					dranet.AttrInterfaceName: func(nicIdx int) resourceapi.DeviceAttribute {
+						return StringAttrValue(fmt.Sprintf("eth%d", nicIdx+1))
+					},
+					dranet.GceAttrNetworkName: func(nicIdx int) resourceapi.DeviceAttribute {
+						return StringAttrValue(fmt.Sprintf("additional-network-default-%v", nicIdx))
+					},
+				},
+			},
+			{
+				NicCount: 2,
+				StaticAttributes: map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+					dranet.AttrMTU:             IntAttrValue(8896),
+					dranet.AttrPCIVendor:       StringAttrValue("Intel Corporation"),
+					dranet.AttrEBPF:            BoolAttrValue(false),
+					dranet.AttrRDMA:            BoolAttrValue(true),
+					dranet.AttrTCFilterNames:   StringAttrValue(""),
+					dranet.AttrTCXProgramNames: StringAttrValue(""),
+				},
+				DynamicAttributes: map[resourceapi.QualifiedName]dynamicDeviceAttribute{
+					dranet.AttrInterfaceName: func(nicIdx int) resourceapi.DeviceAttribute {
+						return StringAttrValue(fmt.Sprintf("irdma%d", nicIdx))
+					},
+					dranet.GceAttrNetworkName: func(nicIdx int) resourceapi.DeviceAttribute {
+						return StringAttrValue(fmt.Sprintf("additional-network-rdma-%v", nicIdx))
+					},
+				},
+			},
+			// DRANET publishes only the 8 ConnectX-9 SR-IOV VFs configured by asapd-lite (of 32 MRDMA NICs).
+			{
+				NicCount: 8,
+				StaticAttributes: map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+					dranet.AttrMTU:             IntAttrValue(8896),
+					dranet.AttrPCIVendor:       StringAttrValue("Mellanox Technologies"),
+					dranet.AttrEBPF:            BoolAttrValue(true),
+					dranet.AttrRDMA:            BoolAttrValue(true),
+					dranet.AttrTCFilterNames:   StringAttrValue(""),
+					dranet.AttrTCXProgramNames: StringAttrValue("cil_from_netdev,cil_to_netdev"),
+				},
+				DynamicAttributes: map[resourceapi.QualifiedName]dynamicDeviceAttribute{
+					// Placeholder; actual VF names are PCI-slot predictable (e.g. enP1p3s0f0v4).
+					dranet.AttrInterfaceName: func(nicIdx int) resourceapi.DeviceAttribute {
+						return StringAttrValue(fmt.Sprintf("gpu%drdma%d", nicIdx/2, nicIdx%2))
+					},
+					dranet.GceAttrNetworkName: func(nicIdx int) resourceapi.DeviceAttribute {
+						return StringAttrValue(fmt.Sprintf("additional-network-rdma-%v", nicIdx+2))
 					},
 				},
 			},
