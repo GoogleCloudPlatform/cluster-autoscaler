@@ -179,34 +179,55 @@ func TestSnapshotCache(t *testing.T) {
 	}
 }
 
-func TestUpdateSnapshot(t *testing.T) {
+func TestSetNodeSize(t *testing.T) {
 	for _, family := range []string{"ek", "e4a", "e4"} {
 		t.Run(family, func(t *testing.T) {
-			node := ekvms_test.NewNodeBuilder("node", 32, 128).Build()
-			nsm := &nodeStateManagerImpl{provider: newMockResizingProvider(func(string) bool { return true }),
+			testClock := clock.NewFakeClock(testStartTime)
+			staleNode := ekvms_test.NewNodeBuilder("node", 32, 128).Build()
+			latestNode := ekvms_test.NewNodeBuilder("node", 64, 128).Build()
+			backoffMock := &mockBackoff{}
+			backoffMock.On("DeleteNode", family, staleNode.Name).Once()
+			nsm := &nodeStateManagerImpl{
+				provider:       newMockResizingProvider(func(string) bool { return true }),
+				backoffManager: backoffMock,
 				nodes: ResizableNodesSnapshot{
-					node.Name: ResizableNode{
+					staleNode.Name: ResizableNode{
 						DesiredSize:       size.Allocatable{},
 						UpsizableMaxSize:  size.Allocatable{},
 						PhysicalMaxSize:   size.Allocatable{},
 						LastOperationTime: testStartTime,
-						Node:              node,
+						Node:              latestNode,
 						MachineFamily:     family,
 					},
 				},
 				nodeCountByFamily: map[string]int{family: 1},
-				clock:             clock.NewFakeClock(testStartTime),
+				clock:             testClock,
 			}
 
 			testingSize := size.Allocatable{MilliCpus: 5, KBytes: 5}
-			gotNode, exists := nsm.getNode(node.Name)
+			gotNode, exists := nsm.getNode(staleNode.Name)
 			assert.True(t, exists)
 			assert.NotEqual(t, testingSize, gotNode.DesiredSize)
-			nsm.setNodeSize(node, testingSize)
 
-			gotUpdatedNode, exists := nsm.getNode(node.Name)
+			opTime := testStartTime.Add(30 * time.Second)
+			testClock.SetTime(opTime)
+			// Passing staleNode must not overwrite latestNode stored concurrently.
+			nsm.setNodeSize(staleNode, testingSize)
+
+			gotUpdatedNode, exists := nsm.getNode(staleNode.Name)
 			assert.True(t, exists)
+			assert.Same(t, latestNode, gotUpdatedNode.Node)
 			assert.Equal(t, testingSize, gotUpdatedNode.DesiredSize)
+			assert.Equal(t, opTime, gotUpdatedNode.LastOperationTime)
+			assert.Equal(t, 1, nsm.nodesCount(family))
+
+			// Setting size for a deleted/unknown node is a no-op and must not resurrect it.
+			nsm.deleteNode(staleNode.Name)
+			nsm.setNodeSize(staleNode, testingSize)
+			_, exists = nsm.getNode(staleNode.Name)
+			assert.False(t, exists)
+			assert.Equal(t, 0, nsm.nodesCount(family))
+			backoffMock.AssertExpectations(t)
 		})
 	}
 }
@@ -829,6 +850,34 @@ func TestSetGetNode(t *testing.T) {
 			mockNodeSizeRecommender.AssertExpectations(t)
 		})
 	}
+}
+
+func TestUpdateNode(t *testing.T) {
+	testClock := clock.NewFakeClock(testStartTime)
+	node := ekvms_test.NewNodeBuilder("node-1", 32, 128).Build()
+	desiredSize := size.Allocatable{MilliCpus: 16000, KBytes: 64 * size.GiBToKiB}
+	nsm := NewNodeStateManager(newMockResizingProvider(func(string) bool { return true }), nil, &mockBackoff{}, &identitySizeCalculator{}, testClock)
+	nsm.setNode(node.Name, ResizableNode{
+		Node:              node,
+		MachineFamily:     "ek",
+		DesiredSize:       desiredSize,
+		LastOperationTime: testStartTime,
+	})
+
+	updatedNode := ekvms_test.NewNodeBuilder("node-1", 64, 128).Build()
+	assert.True(t, nsm.updateNode(updatedNode))
+
+	got, ok := nsm.getNode(node.Name)
+	assert.True(t, ok)
+	assert.Same(t, updatedNode, got.Node)
+	assert.Equal(t, desiredSize, got.DesiredSize)
+	assert.Equal(t, testStartTime, got.LastOperationTime)
+
+	// Updating an unknown node is a no-op and returns false.
+	unknownNode := ekvms_test.NewNodeBuilder("unknown-node", 32, 128).Build()
+	assert.False(t, nsm.updateNode(unknownNode))
+	_, ok = nsm.getNode("unknown-node")
+	assert.False(t, ok)
 }
 
 type minSizeRoundingCalculator struct {

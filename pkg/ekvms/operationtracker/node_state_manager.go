@@ -99,6 +99,7 @@ type nodeStateManager interface {
 	filteredNodesSnapshot(forceRefresh bool, mode SnapshotFilterMode) ResizableNodesSnapshot
 	getNode(string) (ResizableNode, bool)
 	setNode(string, ResizableNode)
+	updateNode(node *v1.Node) bool
 	setNodeSize(node *v1.Node, newSize size.Allocatable)
 	getUnhealthyNodesWithStatus(status UnhealthyResizableNodeStatus) []string
 	deleteNode(string)
@@ -286,16 +287,31 @@ func (m *nodeStateManagerImpl) setNode(nodeName string, node ResizableNode) {
 	m.nodes[nodeName] = node
 }
 
-// updateSnapshot updates the desired size of a node in the snapshot.
+// updateNode atomically updates the Node field for an already tracked node and reports whether it existed.
+func (m *nodeStateManagerImpl) updateNode(node *v1.Node) bool {
+	m.mux.Lock()
+	defer m.mux.Unlock()
+	resizableNode, exists := m.nodes[node.Name]
+	if !exists {
+		return false
+	}
+	resizableNode.Node = node
+	m.nodes[node.Name] = resizableNode
+	return true
+}
+
+// setNodeSize atomically updates DesiredSize and LastOperationTime for a tracked node.
 func (m *nodeStateManagerImpl) setNodeSize(node *v1.Node, newSize size.Allocatable) {
-	n, exist := m.getNode(node.Name)
+	m.mux.Lock()
+	defer m.mux.Unlock()
+	n, exist := m.nodes[node.Name]
 	if !exist {
 		klog.Errorf("%s unable to update resizable nodes snapshot for unknown node %q", nsmLogPrefix, node.Name)
 		return
 	}
 	n.DesiredSize = newSize
 	n.LastOperationTime = m.clock.Now()
-	m.setNode(node.Name, n)
+	m.nodes[node.Name] = n
 	klog.V(4).Infof("%s update completed for node %q. New desired size: %+v", nsmLogPrefix, node.Name, newSize)
 }
 

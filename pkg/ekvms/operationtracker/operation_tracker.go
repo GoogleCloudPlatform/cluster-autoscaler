@@ -390,13 +390,7 @@ func (o *operationTracker) tryToUpdate(node *v1.Node) bool {
 		return true
 	}
 
-	resizableNode, exists := o.nodeStateManager.getNode(node.Name)
-	if !exists {
-		return false
-	}
-	resizableNode.Node = node
-	o.nodeStateManager.setNode(node.Name, resizableNode)
-	return true
+	return o.nodeStateManager.updateNode(node)
 }
 
 func (o *operationTracker) handleNewNode(node *v1.Node, maxVmSize size.VmSize) {
