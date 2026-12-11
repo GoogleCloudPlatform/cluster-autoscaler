@@ -387,11 +387,11 @@ func (g *GkeCache) GetAvailableDiskTypes(zone string) (availableDiskTypes []stri
 	return diskTypes, zoneFound
 }
 
-// InvalidateAvailableDiskTypes invalidates availableDiskTypes in cache.
-func (g *GkeCache) InvalidateAvailableDiskTypes() {
+// InvalidateAvailableDiskTypes invalidates availableDiskTypes in cache for a single zone.
+func (g *GkeCache) InvalidateAvailableDiskTypes(zone string) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
-	g.availableDiskTypes = make(map[string][]string)
+	delete(g.availableDiskTypes, zone)
 }
 
 // MarkIrretrievableMig marks a MIG as irretrievable, blocks it after exceeding threshold

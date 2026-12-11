@@ -1270,7 +1270,11 @@ func (m *gkeManagerImpl) limitNodePoolLocations(
 		for _, testFunction := range testFunctions {
 			ok, reason, err := testFunction(location)
 			if err != nil {
-				return nil, err
+				if !isNonQuotaHTTP403Error(err) {
+					return nil, err
+				}
+				ok = false
+				reason = fmt.Sprintf("Zone %v is forbidden: %v", location, err)
 			}
 			if !ok {
 				oldReason := reasons[location]
