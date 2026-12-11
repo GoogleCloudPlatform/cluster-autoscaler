@@ -16,15 +16,22 @@
 package activity
 
 import (
+	"sync"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/eligibility"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podkind"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
 )
 
 const logPrefix = "[LA ActivityTracker]"
@@ -35,6 +42,9 @@ type Trigger string
 const (
 	// TriggerNone represents no recorded trigger.
 	TriggerNone Trigger = ""
+	// TriggerPodScheduled indicates activity triggered by real user pods scheduling via resizable
+	// VM upsize or triggering a new resizable node scale-up (Signal 1).
+	TriggerPodScheduled Trigger = "pod_scheduled"
 	// TriggerCPUSpike indicates activity triggered by requested CPU growth exceeding the threshold
 	// (Signal 2).
 	TriggerCPUSpike Trigger = "cpu_spike"
@@ -50,27 +60,120 @@ type WorkloadState struct {
 
 // Tracker tracks workload activity signals per (machineFamily, workloadID) for
 // activity-aware lookahead decay.
+// RecordScheduled, RecordScheduledPods, and WorkloadState are safe for concurrent use because
+// ScaleUpStatusProcessor callbacks may run asynchronously; RecordRequestedCPU must be called from
+// the main autoscaler loop so strategyProvider is never accessed concurrently.
 type Tracker struct {
-	strategyProvider strategyProvider
-	mcpGetter        machineConfigProviderGetter
-	clock            clock.PassiveClock
+	strategyProvider     strategyProvider
+	mcpGetter            machineConfigProviderGetter
+	systemPodsClassifier systempods.Classifier
+	cccLister            lister.Lister
+	taintConfig          taints.TaintConfig
+	clock                clock.PassiveClock
 
+	mu                   sync.RWMutex
+	enabledConfigs       map[string]*strategy.ActivityAwareConfig
 	latestEvents         map[workloadKey]WorkloadState
 	userPodsCPUBaselines map[workloadKey]*cpuBaseline
 }
 
 // NewTracker returns a new initialized Tracker.
-func NewTracker(provider strategyProvider, mcpGetter machineConfigProviderGetter, c clock.PassiveClock) *Tracker {
+func NewTracker(
+	provider strategyProvider,
+	mcpGetter machineConfigProviderGetter,
+	systemPodsClassifier systempods.Classifier,
+	cccLister lister.Lister,
+	taintConfig taints.TaintConfig,
+	c clock.PassiveClock,
+) *Tracker {
+	if systemPodsClassifier == nil {
+		systemPodsClassifier = systempods.NewClassifier(nil)
+	}
 	if c == nil {
 		c = clock.RealClock{}
 	}
 	return &Tracker{
 		strategyProvider:     provider,
 		mcpGetter:            mcpGetter,
+		systemPodsClassifier: systemPodsClassifier,
+		cccLister:            cccLister,
+		taintConfig:          taintConfig,
 		clock:                c,
+		enabledConfigs:       make(map[string]*strategy.ActivityAwareConfig),
 		latestEvents:         make(map[workloadKey]WorkloadState),
 		userPodsCPUBaselines: make(map[workloadKey]*cpuBaseline),
 	}
+}
+
+// RecordScheduled records Signal 1 activity for each lookahead-eligible node belonging to a
+// machine family with a cached enabled activityAwareConfig.
+func (t *Tracker) RecordScheduled(nodes []*apiv1.Node) {
+	if t == nil || len(nodes) == 0 {
+		return
+	}
+
+	t.mu.RLock()
+	enabledConfigs := t.enabledConfigs
+	t.mu.RUnlock()
+	if len(enabledConfigs) == 0 || t.mcpGetter == nil {
+		return
+	}
+	mcp := t.mcpGetter.MachineConfigProvider()
+	if mcp == nil {
+		return
+	}
+
+	var eligibleKeys []workloadKey
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		family, err := utils.GetMachineFamilyName(node)
+		if err != nil {
+			klog.V(4).Infof("%s Skipping node %q: cannot retrieve machine family: %v", logPrefix, node.Name, err)
+			continue
+		}
+		if _, ok := enabledConfigs[family]; !ok {
+			continue
+		}
+		if !eligibility.IsNodeSupported(node, &t.taintConfig, mcp, t.cccLister) {
+			klog.V(4).Infof("%s Skipping node %q: not eligible for lookahead", logPrefix, node.Name)
+			continue
+		}
+		eligibleKeys = append(eligibleKeys, workloadKey{
+			machineFamily: family,
+			workloadID:    podrequirements.ExtractWorkloadID(node),
+		})
+	}
+	if len(eligibleKeys) == 0 {
+		return
+	}
+
+	now := t.clock.Now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, key := range eligibleKeys {
+		if _, ok := t.enabledConfigs[key.machineFamily]; !ok {
+			continue
+		}
+		t.record(key.machineFamily, key.workloadID, now, TriggerPodScheduled)
+	}
+}
+
+// RecordScheduledPods records Signal 1 activity for each node in podsByNode that received at least
+// one real user workload pod (excluding system, DaemonSet, and synthetic CA-injected pods).
+func (t *Tracker) RecordScheduledPods(podsByNode map[*apiv1.Node][]*apiv1.Pod) {
+	if t == nil || len(podsByNode) == 0 {
+		return
+	}
+	nodes := make([]*apiv1.Node, 0, len(podsByNode))
+	for node, pods := range podsByNode {
+		if node == nil || !hasRealUserWorkload(pods, t.systemPodsClassifier) {
+			continue
+		}
+		nodes = append(nodes, node)
+	}
+	t.RecordScheduled(nodes)
 }
 
 // RecordRequestedCPU evaluates Signal 2 (requested CPU growth) for each (machineFamily, workloadID)
@@ -85,7 +188,10 @@ func (t *Tracker) RecordRequestedCPU(requestsByFamily map[string]map[string]apiv
 	}
 
 	now := t.clock.Now()
-	configs := t.enabledConfigs()
+	configs := t.fetchEnabledConfigs()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.enabledConfigs = configs
 	t.pruneDisabledFamilies(configs)
 	if len(configs) == 0 {
 		return
@@ -123,6 +229,8 @@ func (t *Tracker) WorkloadState(machineFamily, workloadID string) (WorkloadState
 	if t == nil {
 		return WorkloadState{}, false
 	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
 	state, ok := t.latestEvents[workloadKey{machineFamily: machineFamily, workloadID: workloadID}]
 	return state, ok
 }
@@ -148,7 +256,7 @@ type machineConfigProviderGetter interface {
 	MachineConfigProvider() *machinetypes.MachineConfigProvider
 }
 
-func (t *Tracker) enabledConfigs() map[string]*strategy.ActivityAwareConfig {
+func (t *Tracker) fetchEnabledConfigs() map[string]*strategy.ActivityAwareConfig {
 	configs := map[string]*strategy.ActivityAwareConfig{}
 	if t.strategyProvider == nil || t.mcpGetter == nil {
 		return configs
@@ -273,4 +381,23 @@ func (b *cpuBaseline) update(currentMilliCPU, thresholdMilliCPU int64, smoothing
 func (b *cpuBaseline) isExpired() bool {
 	_, err := b.cpuHistory.MaxMilliCpus()
 	return err != nil
+}
+
+// isRealUserWorkload reports whether p represents real customer workload demand for activity
+// tracking (i.e. not synthetic per podkind.IsSynthetic and a user workload per
+// systempods.IsUserWorkload).
+func isRealUserWorkload(p *apiv1.Pod, classifier systempods.Classifier) bool {
+	if podkind.IsSynthetic(p) {
+		return false
+	}
+	return systempods.IsUserWorkload(p, classifier)
+}
+
+func hasRealUserWorkload(pods []*apiv1.Pod, classifier systempods.Classifier) bool {
+	for _, p := range pods {
+		if isRealUserWorkload(p, classifier) {
+			return true
+		}
+	}
+	return false
 }
