@@ -60,6 +60,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/placement"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/tpu"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/gkedebuggingsnapshot"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/manager"
@@ -2390,6 +2391,7 @@ func TestGkeMigGetOptions(t *testing.T) {
 		scaleDownUtilizationThresholdOverride    *float64
 		scaleDownGpuUtilizationThresholdOverride *float64
 		maxNodeProvisionTimeOverride             *time.Duration
+		experimentFlags                          map[string]string
 		capacityCheckWaitTime                    *time.Duration
 		capacityCheckWaitTimeErr                 error
 		want                                     *config.NodeGroupAutoscalingOptions
@@ -2490,6 +2492,88 @@ func TestGkeMigGetOptions(t *testing.T) {
 			},
 		},
 		{
+			name: "Bare-metal Mig - MaxNodeProvisionTime raised to bare-metal minimum",
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					MachineType: "a5x-highgpu-4g-metal",
+				},
+			},
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             defaultBareMetalMaxNodeProvisionTime,
+			},
+		},
+		{
+			name: "Bare-metal Mig - Giraffe flag overrides MaxNodeProvisionTime",
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					MachineType: "a5x-highgpu-4g-metal",
+				},
+			},
+			experimentFlags: map[string]string{experiments.NodeProvisionTimeBareMetal: "3600"},
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             60 * time.Minute,
+			},
+		},
+		{
+			name: "Bare-metal Mig - non-positive Giraffe flag falls back to default",
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					MachineType: "a5x-highgpu-4g-metal",
+				},
+			},
+			experimentFlags: map[string]string{experiments.NodeProvisionTimeBareMetal: "0"},
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             defaultBareMetalMaxNodeProvisionTime,
+			},
+		},
+		{
+			name: "Bare-metal DWS Flex Start Mig - MaxNodeProvisionTime bare-metal provision time longer than CapacityCheckWaitTime",
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					FlexStart:   true,
+					MachineType: "a5x-highgpu-4g-metal",
+				},
+			},
+			capacityCheckWaitTime: ptr.To(17 * time.Minute),
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             17*time.Minute + defaultBareMetalMaxNodeProvisionTime,
+			},
+		},
+		{
+			name: "Bare-metal DWS Flex Start Mig - Giraffe flag overrides registration offset",
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					FlexStart:   true,
+					MachineType: "a5x-highgpu-4g-metal",
+				},
+			},
+			experimentFlags:       map[string]string{experiments.NodeProvisionTimeBareMetal: "900"},
+			capacityCheckWaitTime: ptr.To(17 * time.Minute),
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             17*time.Minute + 15*time.Minute,
+			},
+		},
+		{
 			name: "DWS Flex Start Multi host TPU Mig - MaxNodeProvisionTime 15 min longer than CapacityCheckWaitTime",
 			mig: &GkeMig{
 				spec: &gkeclient.NodePoolSpec{
@@ -2573,6 +2657,42 @@ func TestGkeMigGetOptions(t *testing.T) {
 				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
 				MaxNodeProvisionTime:             13*time.Minute + maxNodeProvisionTimeOffset,
 				ZeroOrMaxNodeScaling:             false,
+			},
+		},
+		{
+			name: "Bare-metal Tpu Device mig - uses default offset and ignores non-TPU bare-metal flag",
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					TpuType:     "tpu8i",
+					MachineType: "tpu8i-standard-2t-metal",
+				},
+			},
+			experimentFlags:       map[string]string{experiments.NodeProvisionTimeBareMetal: "7200"},
+			capacityCheckWaitTime: ptr.To(13 * time.Minute),
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             13*time.Minute + maxNodeProvisionTimeOffset,
+			},
+		},
+		{
+			name: "Bare-metal Tpu Device mig - TPU bare-metal Giraffe flag overrides registration offset",
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					TpuType:     "tpu8i",
+					MachineType: "tpu8i-standard-2t-metal",
+				},
+			},
+			experimentFlags:       map[string]string{experiments.NodeProvisionTimeBareMetalTPU: "3600"},
+			capacityCheckWaitTime: ptr.To(13 * time.Minute),
+			want: &config.NodeGroupAutoscalingOptions{
+				ScaleDownUtilizationThreshold:    defaults.ScaleDownUtilizationThreshold,
+				ScaleDownGpuUtilizationThreshold: defaults.ScaleDownGpuUtilizationThreshold,
+				ScaleDownUnneededTime:            defaults.ScaleDownUnneededTime,
+				ScaleDownUnreadyTime:             defaults.ScaleDownUnreadyTime,
+				MaxNodeProvisionTime:             13*time.Minute + 60*time.Minute,
 			},
 		},
 		{
@@ -2690,6 +2810,9 @@ func TestGkeMigGetOptions(t *testing.T) {
 				gkeManagerMock.On("GetMaxNodeProvisioningTimeOverride", tt.mig).Return(*tt.maxNodeProvisionTimeOverride, true)
 			} else {
 				gkeManagerMock.On("GetMaxNodeProvisioningTimeOverride", tt.mig).Return(time.Duration(0), false)
+			}
+			if tt.experimentFlags != nil {
+				gkeManagerMock.On("ExperimentsManager").Return(experiments.NewMockManagerWithOptions(version.Version{}, nil, tt.experimentFlags))
 			}
 
 			tt.mig.gkeManager = &gkeManagerMock

@@ -58,6 +58,8 @@ const CapacityCheckWaitTimeSecondsDefaultValueGpuFlag = "CapacityCheckWaitTimeSe
 const CapacityCheckWaitTimeSecondsNonFlexValueMultiHostTpuFlag = "CapacityCheckWaitTimeSecondsMultiHostTpu::NonFlexValue"
 const CapacityCheckWaitTimeSecondsFlexValueMultiHostTpuFlag = "CapacityCheckWaitTimeSecondsMultiHostTpu::FlexValue"
 const NodeProvisionTimeSingleHostTPU = "NodeProvisionTime::SingleHostTPU"
+const NodeProvisionTimeBareMetal = "NodeProvisionTime::BareMetal"
+const NodeProvisionTimeBareMetalTPU = "NodeProvisionTime::BareMetalTPU"
 
 const EkLookaheadPodsV1Flag = "AutopilotEk::LookaheadPodsV1"
 
