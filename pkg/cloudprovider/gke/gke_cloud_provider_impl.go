@@ -110,6 +110,10 @@ const (
 	// resulting in their corresponding Resize Requests getting cancelled by GCE.
 	DefaultFlexStartCapacityCheckWaitTime = 15 * time.Minute
 	maxNodeProvisionTimeOffset            = 15 * time.Minute
+	// defaultBareMetalMaxNodeProvisionTime matches GKE server's bare-metal provisioning timeout
+	// to accommodate Attested Power Cycle STAGING time (p99 55-79m). Overridable via
+	// experiments.NodeProvisionTimeBareMetal.
+	defaultBareMetalMaxNodeProvisionTime = 100 * time.Minute
 )
 
 // gkeCloudProviderImpl implements various CloudProvider sub-interfaces.
@@ -2082,19 +2086,20 @@ func (mig *GkeMig) getMaxNodeProvisionTime(defaultValue time.Duration) time.Dura
 		return queuedProvisioningMaxNodeProvisionTime
 	}
 	if mig.FlexStartNonQueued() {
+		offset := mig.registrationOffset()
 		customTime, err := mig.CapacityCheckWaitTimeSeconds()
 		if err == nil {
 			// `MaxNodeProvisionTime` is set to be `CapacityCheckWaitTimeSeconds` + an offset for the VM to actually register.
-			return customTime + maxNodeProvisionTimeOffset
+			return customTime + offset
 		}
 		klogx.V(3).Infof("Unable to fetch CapacityCheckWaitTimeSeconds value (mig=%s): %v", mig.Id(), err)
-		return DefaultFlexStartCapacityCheckWaitTime + maxNodeProvisionTimeOffset
+		return DefaultFlexStartCapacityCheckWaitTime + offset
 	}
 	if mig.IsTpuMig() {
 		customTime, err := mig.CapacityCheckWaitTimeSeconds()
 		if err == nil {
 			// `MaxNodeProvisionTime` is set to be `CapacityCheckWaitTimeSeconds` + an offset for the VM to actually register.
-			return customTime + maxNodeProvisionTimeOffset
+			return customTime + mig.registrationOffset()
 		}
 		klogx.V(3).Infof("Unable to fetch CapacityCheckWaitTimeSeconds value (mig=%s): %v", mig.Id(), err)
 		if overrideValue, hasOverride := mig.gkeManager.GetMaxNodeProvisioningTimeOverride(mig); hasOverride {
@@ -2102,7 +2107,34 @@ func (mig *GkeMig) getMaxNodeProvisionTime(defaultValue time.Duration) time.Dura
 		}
 		return tpuMigMaxNodeProvisionTime
 	}
+	if machinetypes.IsBareMetal(mig.MachineType()) {
+		return max(defaultValue, mig.bareMetalMaxNodeProvisionTime(experiments.NodeProvisionTimeBareMetal, defaultBareMetalMaxNodeProvisionTime))
+	}
 
+	return defaultValue
+}
+
+func (mig *GkeMig) registrationOffset() time.Duration {
+	if !machinetypes.IsBareMetal(mig.MachineType()) {
+		return maxNodeProvisionTimeOffset
+	}
+	if mig.IsTpuMig() {
+		return mig.bareMetalMaxNodeProvisionTime(experiments.NodeProvisionTimeBareMetalTPU, maxNodeProvisionTimeOffset)
+	}
+	return mig.bareMetalMaxNodeProvisionTime(experiments.NodeProvisionTimeBareMetal, defaultBareMetalMaxNodeProvisionTime)
+}
+
+func (mig *GkeMig) bareMetalMaxNodeProvisionTime(flagName string, defaultValue time.Duration) time.Duration {
+	if mig.gkeManager == nil {
+		return defaultValue
+	}
+	em := mig.gkeManager.ExperimentsManager()
+	if em == nil {
+		return defaultValue
+	}
+	if d := em.EvaluateDurationSecondsFlagOrFailsafe(flagName, defaultValue); d > 0 {
+		return d
+	}
 	return defaultValue
 }
 
