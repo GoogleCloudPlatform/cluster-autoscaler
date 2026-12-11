@@ -37,16 +37,18 @@ type Client struct {
 	sync.Mutex
 
 	// --- Internal State ---
-	cluster               *gkeapibeta.Cluster
-	operations            map[string]*gkeapibeta.Operation
-	gceClient             *fakegce.GceClient
-	project               string
-	location              string
-	opCounter             int64
-	maxNodePoolCount      int
-	disableOperationDelay bool
-	createNodePoolDelay   time.Duration
-	getClusterDelay       time.Duration
+	cluster                  *gkeapibeta.Cluster
+	operations               map[string]*gkeapibeta.Operation
+	operationStartTimes      map[string]time.Time
+	gceClient                *fakegce.GceClient
+	project                  string
+	location                 string
+	opCounter                int64
+	maxNodePoolCount         int
+	disableOperationDelay    bool
+	operationCompletionDelay time.Duration
+	createNodePoolDelay      time.Duration
+	getClusterDelay          time.Duration
 
 	k8s *fakek8s.Kubernetes
 }
@@ -54,9 +56,10 @@ type Client struct {
 // NewClient creates a new fake client.
 func NewClient(gceClient *fakegce.GceClient, k8s *fakek8s.Kubernetes) *Client {
 	return &Client{
-		operations: make(map[string]*gkeapibeta.Operation),
-		gceClient:  gceClient,
-		k8s:        k8s,
+		operations:          make(map[string]*gkeapibeta.Operation),
+		operationStartTimes: make(map[string]time.Time),
+		gceClient:           gceClient,
+		k8s:                 k8s,
 	}
 }
 
@@ -285,6 +288,7 @@ func (f *Client) CreateNodePool(clusterPath string, req *gkeapibeta.CreateNodePo
 	opName := f.generateOpName("createNodePool")
 	operation := f.newOperation(opName, "RUNNING", "CREATE_NODE_POOL", firstZone, fmt.Sprintf("%s/nodePools/%s", clusterPath, npName))
 	f.operations[opName] = operation
+	f.operationStartTimes[opName] = time.Now()
 	return operation, nil
 }
 
@@ -328,6 +332,7 @@ func (f *Client) DeleteNodePool(nodePoolPath string) (*gkeapibeta.Operation, err
 	zone := targetPool.Locations[0]
 	operation := f.newOperation(opName, "RUNNING", "DELETE_NODE_POOL", zone, nodePoolPath)
 	f.operations[opName] = operation
+	f.operationStartTimes[opName] = time.Now()
 	return operation, nil
 }
 
@@ -354,6 +359,11 @@ func (f *Client) GetOperation(operationPath string) (*gkeapibeta.Operation, erro
 	if f.disableOperationDelay {
 		opCopy.Status = "DONE"
 		op.Status = "DONE"
+	} else if f.operationCompletionDelay > 0 {
+		if time.Since(f.operationStartTimes[opName]) >= f.operationCompletionDelay {
+			opCopy.Status = "DONE"
+			op.Status = "DONE"
+		}
 	} else if op.Status == "RUNNING" {
 		op.Status = "DONE"
 	}
@@ -482,4 +492,12 @@ func (f *Client) SetCreateNodePoolDelay(delay time.Duration) {
 	f.Lock()
 	defer f.Unlock()
 	f.createNodePoolDelay = delay
+}
+
+// SetOperationCompletionDelay sets how long a RUNNING operation stays in
+// progress before GetOperation reports it as DONE.
+func (f *Client) SetOperationCompletionDelay(delay time.Duration) {
+	f.Lock()
+	defer f.Unlock()
+	f.operationCompletionDelay = delay
 }
