@@ -16,6 +16,7 @@ package conditions
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 )
 
@@ -25,16 +26,8 @@ type machineTypeConfigChecker struct {
 }
 
 func (ch *machineTypeConfigChecker) checkRule(rule rules.Rule) *metav1.Condition {
-	var zones []string
-	if len(rule.Zones()) > 0 {
-		// If zones are available in the rule, use them.
-		zones = rule.Zones()
-	} else {
-		// If zones are not specified, fallback to autoprovisioning locations.
-		zones = ch.provider.GetAutoprovisioningLocations()
-	}
-
-	if len(zones) <= 0 {
+	zones := ch.candidateZones(rule)
+	if len(zones) == 0 {
 		return nil
 	}
 
@@ -55,6 +48,31 @@ func (ch *machineTypeConfigChecker) checkRule(rule rules.Rule) *metav1.Condition
 	}
 
 	return UnavailableMachineTypeCondition(machineType, lastError)
+}
+
+// candidateZones returns the zones where NAP can provision nodes for the rule:
+// each reservation's explicit zones, falling back to defaultZones when omitted.
+func (ch *machineTypeConfigChecker) candidateZones(rule rules.Rule) []string {
+	if len(rule.Reservations()) == 0 {
+		return ch.defaultZones(rule)
+	}
+
+	zones := sets.New[string]()
+	for _, r := range rule.Reservations() {
+		rz := r.Zones()
+		if len(rz) == 0 {
+			rz = ch.defaultZones(rule)
+		}
+		zones.Insert(rz...)
+	}
+	return sets.List(zones)
+}
+
+func (ch *machineTypeConfigChecker) defaultZones(rule rules.Rule) []string {
+	if len(rule.Zones()) > 0 {
+		return rule.Zones()
+	}
+	return ch.provider.GetAutoprovisioningLocations()
 }
 
 func (ch *machineTypeConfigChecker) conditionType() string {
