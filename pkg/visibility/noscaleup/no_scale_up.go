@@ -114,14 +114,16 @@ func (ns *throttledNoScaleUp) getFlexAdvisorConstrainedScopes(scaleUpStatus *vis
 }
 
 func (ns *throttledNoScaleUp) computeTopLevel(result status.ScaleUpResult) *vistypes.Message {
-	if result == status.ScaleUpError {
+	switch result {
+	case status.ScaleUpError:
 		return vistypes.NewNoScaleUpUnexpectedErrorMsg()
-	} else if result == status.ScaleUpNotTried {
+	case status.ScaleUpNotTried:
 		return vistypes.NewNoScaleUpNotTriedMsg()
-	} else if result == status.ScaleUpInCooldown {
+	case status.ScaleUpInCooldown:
 		return vistypes.NewNoScaleUpInBackoffMsg()
+	default:
+		return nil
 	}
-	return nil
 }
 
 func (ns *throttledNoScaleUp) computeTopLevelNap(scaleUpStatus *vistypes.ScaleUpStatus, napStatus *vistypes.NapStatus) *vistypes.Message {
