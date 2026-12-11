@@ -67,6 +67,11 @@ const EkLookaheadPodsV1Flag = "AutopilotEk::LookaheadPodsV1"
 // It takes precedence over EkLookaheadPodsV1Flag; CA falls back to V1 when V2 resolves to an
 // unspecified strategy. See go/gke-ek-lookahead-time-dimension.
 const EkLookaheadPodsV2Flag = "AutopilotEk::LookaheadPodsV2"
+
+// EkLookaheadPodsV3Flag configures the EK lookahead pod strategy with activity-aware decay.
+// It takes precedence over EkLookaheadPodsV2Flag and EkLookaheadPodsV1Flag; CA falls back to V2
+// (then V1) when V3 resolves to an unspecified strategy. See go/gke-ek-lookahead-activity-awareness.
+const EkLookaheadPodsV3Flag = "AutopilotEk::LookaheadPodsV3"
 const EkLookaheadMaxWorkloadSeparationsFlag = "AutopilotEk::LookaheadMaxWorkloadSeparations"
 const EkPreventScheduleOnLookaheadNodesFlag = "AutopilotEk::PreventScheduleOnLookaheadNodes"
 const ConsumableReservationExperimentName = "ClusterAutoscaler::UseConsumableReservationsApi"

@@ -624,7 +624,8 @@ func (b *Builder) Build(
 	// strategy is used.
 	experimentFlags := map[string][]string{
 		// TODO(b/582686667): Remove EkLookaheadPodsV1Flag once LookaheadPodsV2 reaches 100% rollout.
-		machinetypes.EK.Name():  {experiments.EkLookaheadPodsV2Flag, experiments.EkLookaheadPodsV1Flag},
+		// TODO(b/598175797): Remove EkLookaheadPodsV2Flag once LookaheadPodsV3 reaches 100% rollout.
+		machinetypes.EK.Name():  {experiments.EkLookaheadPodsV3Flag, experiments.EkLookaheadPodsV2Flag, experiments.EkLookaheadPodsV1Flag},
 		machinetypes.E4A.Name(): {experiments.E4aLookaheadPodsV1Flag},
 		machinetypes.E4.Name():  {experiments.E4LookaheadPodsV1Flag},
 	}
