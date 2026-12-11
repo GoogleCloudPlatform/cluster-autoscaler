@@ -33,22 +33,27 @@ const (
 	maxMachinesCacheRefreshBackoff         = 30 * time.Minute
 	maxMachinesCacheAsyncRefreshFailures   = 3
 	defaultMachinesCacheRefreshHttpTimeout = 3 * time.Minute
+	initialForbiddenZoneBackoff            = 15 * time.Minute
+	maxForbiddenZoneBackoff                = 30 * time.Minute
 )
 
 type machinesCacheRefresher struct {
 	gkeManager            *gkeManagerImpl
-	refreshFailuresCount  int
-	nextRefreshAt         time.Time
-	mutex                 sync.Mutex
-	asyncRefreshMutex     sync.Mutex
 	missingZoneLogLimiter *rate.Limiter
-	fetchedZones          atomic.Pointer[sets.Set[string]]
+	zoneState             atomic.Pointer[machinesCacheZoneState]
+	asyncRefreshMutex     sync.Mutex
+
+	mutex                sync.Mutex
+	refreshFailuresCount int
+	nextRefreshAt        time.Time
+	forbiddenZones       map[string]forbiddenZoneBackoff
 }
 
 func newMachinesCacheRefresher(gkeManager *gkeManagerImpl) *machinesCacheRefresher {
 	return &machinesCacheRefresher{
 		gkeManager:            gkeManager,
 		missingZoneLogLimiter: rate.NewLimiter(rate.Every(time.Minute), 5),
+		forbiddenZones:        make(map[string]forbiddenZoneBackoff),
 	}
 }
 
@@ -174,17 +179,28 @@ func (r *machinesCacheRefresher) getZonesToFetch() ([]string, error) {
 }
 
 // hasUnfetchedZones reports whether getZonesToFetch currently returns any zone that is not yet in
-// fetchedZones. Zone removals do not trigger an immediate refresh.
+// fetchedZones and is not currently in forbidden-zone retry backoff. Zone removals do not trigger
+// an immediate refresh. Caller must hold r.mutex.
 func (r *machinesCacheRefresher) hasUnfetchedZones() (bool, error) {
 	currentZones, err := r.getZonesToFetch()
 	if err != nil {
 		return false, err
 	}
 	var fetchedZones sets.Set[string]
-	if loaded := r.fetchedZones.Load(); loaded != nil {
-		fetchedZones = *loaded
+	if state := r.zoneState.Load(); state != nil {
+		fetchedZones = state.fetchedZones
 	}
-	return !fetchedZones.HasAll(currentZones...), nil
+	now := time.Now()
+	for _, zone := range currentZones {
+		if fetchedZones.Has(zone) {
+			continue
+		}
+		if fb, ok := r.forbiddenZones[zone]; ok && fb.isActive(now) {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func (r *machinesCacheRefresher) fetchMachines(lockAcquired bool) error {
@@ -192,10 +208,30 @@ func (r *machinesCacheRefresher) fetchMachines(lockAcquired bool) error {
 	if err != nil {
 		return err
 	}
+
+	skippedForbiddenZones := r.activeForbiddenZones(time.Now(), lockAcquired)
+
 	machinesCache := make(map[gce.MachineTypeKey]gce.MachineType)
+	var succeededZones []string
+	var newlyForbiddenZones map[string]error
+	var firstForbiddenErr error
 	for _, location := range allZones {
+		if skippedForbiddenZones.Has(location) {
+			continue
+		}
 		machineTypes, err := r.gkeManager.gceService.FetchMachineTypes(location)
 		if err != nil {
+			if isNonQuotaHTTP403Error(err) {
+				klog.Warningf("Skipping forbidden zone %q while refreshing machine types cache: %v", location, err)
+				if newlyForbiddenZones == nil {
+					newlyForbiddenZones = make(map[string]error)
+				}
+				newlyForbiddenZones[location] = err
+				if firstForbiddenErr == nil {
+					firstForbiddenErr = err
+				}
+				continue
+			}
 			return err
 		}
 		for _, machineType := range machineTypes {
@@ -209,20 +245,110 @@ func (r *machinesCacheRefresher) fetchMachines(lockAcquired bool) error {
 			}
 			machinesCache[gce.MachineTypeKey{Zone: location, MachineTypeName: machineType.Name}] = gceMt
 		}
+		succeededZones = append(succeededZones, location)
+	}
 
+	if len(succeededZones) == 0 && firstForbiddenErr != nil {
+		return firstForbiddenErr
 	}
 
 	if !lockAcquired {
 		r.mutex.Lock()
 		defer r.mutex.Unlock()
 	}
-	r.gkeManager.cache.SetMachines(machinesCache)
-	fetchedZones := sets.New(allZones...)
-	r.fetchedZones.Store(&fetchedZones)
-	r.nextRefreshAt = time.Now().Add(r.refreshInterval())
+	now := time.Now()
+	r.nextRefreshAt = now.Add(r.refreshInterval())
 	r.refreshFailuresCount = 0
+	if len(allZones) > 0 && len(succeededZones) == 0 {
+		// Every zone was skipped due to active forbidden backoff; preserve cached
+		// machine types and fetchedZones. hasUnfetchedZones will retry once backoff expires.
+		return nil
+	}
+	snapshot := r.updateForbiddenZones(allZones, succeededZones, newlyForbiddenZones, now)
+	snapshot.machines = machinesCache
+	r.gkeManager.cache.SetMachines(machinesCache)
+	r.zoneState.Store(snapshot)
 
-	klog.V(2).Infof("Refreshed machine types for zones=%v, nextRefreshAt=%v", allZones, r.nextRefreshAt)
+	klog.V(2).Infof("Refreshed machine types for zones=%v (forbidden=%v), nextRefreshAt=%v", succeededZones, sets.List(sets.KeySet(r.forbiddenZones)), r.nextRefreshAt)
 
 	return nil
+}
+
+func (r *machinesCacheRefresher) activeForbiddenZones(now time.Time, lockAcquired bool) sets.Set[string] {
+	if !lockAcquired {
+		r.mutex.Lock()
+		defer r.mutex.Unlock()
+	}
+	var active sets.Set[string]
+	for zone, fb := range r.forbiddenZones {
+		if fb.isActive(now) {
+			if active == nil {
+				active = sets.New[string]()
+			}
+			active.Insert(zone)
+		}
+	}
+	return active
+}
+
+// updateForbiddenZones prunes zones no longer in allZones, clears recovered zones,
+// advances backoff for newly forbidden zones, and returns the immutable zoneState snapshot
+// to publish after SetMachines. Caller must hold r.mutex.
+func (r *machinesCacheRefresher) updateForbiddenZones(allZones, succeededZones []string, newlyForbiddenZones map[string]error, now time.Time) *machinesCacheZoneState {
+	allZonesSet := sets.New(allZones...)
+	for zone := range r.forbiddenZones {
+		if !allZonesSet.Has(zone) {
+			delete(r.forbiddenZones, zone)
+		}
+	}
+	for _, zone := range succeededZones {
+		delete(r.forbiddenZones, zone)
+	}
+	for zone, err := range newlyForbiddenZones {
+		r.forbiddenZones[zone] = r.forbiddenZones[zone].next(now, err)
+	}
+	var forbiddenErrs map[string]error
+	if len(r.forbiddenZones) > 0 {
+		forbiddenErrs = make(map[string]error, len(r.forbiddenZones))
+		for zone, fb := range r.forbiddenZones {
+			if fb.err != nil {
+				forbiddenErrs[zone] = fb.err
+			}
+		}
+	}
+	return &machinesCacheZoneState{
+		fetchedZones:  sets.New(succeededZones...),
+		forbiddenErrs: forbiddenErrs,
+	}
+}
+
+// machinesCacheZoneState is an immutable snapshot published atomically after each
+// machines cache refresh so GetMachineType can observe fetchedZones, machine types,
+// and forbidden zone errors consistently without locking machinesCacheRefresher.mutex.
+type machinesCacheZoneState struct {
+	fetchedZones  sets.Set[string]
+	machines      map[gce.MachineTypeKey]gce.MachineType
+	forbiddenErrs map[string]error
+}
+
+type forbiddenZoneBackoff struct {
+	retryAt time.Time
+	backoff time.Duration
+	err     error
+}
+
+func (b forbiddenZoneBackoff) isActive(now time.Time) bool {
+	return b.retryAt.After(now)
+}
+
+func (b forbiddenZoneBackoff) next(now time.Time, err error) forbiddenZoneBackoff {
+	backoff := initialForbiddenZoneBackoff
+	if b.backoff > 0 {
+		backoff = min(b.backoff*2, maxForbiddenZoneBackoff)
+	}
+	return forbiddenZoneBackoff{
+		retryAt: now.Add(backoff),
+		backoff: backoff,
+		err:     err,
+	}
 }

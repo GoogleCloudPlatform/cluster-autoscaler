@@ -415,6 +415,24 @@ func TestMachineTypeErrorCachePolicy(t *testing.T) {
 			wantShouldCache: true,
 		},
 		{
+			name: "403 non-quota forbidden error is cacheable with 15m TTL",
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Forbidden",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+			},
+			wantTTL:         initialForbiddenZoneBackoff,
+			wantShouldCache: true,
+		},
+		{
+			name: "403 rate-limit error is not cacheable",
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Rate Limit Exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "rateLimitExceeded"}},
+			},
+		},
+		{
 			name:            "500 API error is not cacheable",
 			err:             &googleapi.Error{Code: http.StatusInternalServerError, Message: "Internal Server Error"},
 			wantTTL:         0,

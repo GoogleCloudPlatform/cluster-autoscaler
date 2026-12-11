@@ -55,6 +55,7 @@ func TestRefreshMachinesCache(t *testing.T) {
 		invalidLocation             bool
 		wantFetch                   bool
 		fetchFails                  bool
+		zoneErrors                  map[string]mockZoneResponse
 		wantAsync                   bool
 		wantErr                     bool
 		wantRefreshed               bool
@@ -89,6 +90,25 @@ func TestRefreshMachinesCache(t *testing.T) {
 			name:                     "never refreshed, fetch fails - returns error",
 			wantFetch:                true,
 			fetchFails:               true,
+			wantErr:                  true,
+			wantFailures:             1,
+			wantNextRefreshUnchanged: true,
+		},
+		{
+			name:      "never refreshed, all zones 403 - returns error",
+			wantFetch: true,
+			zoneErrors: map[string]mockZoneResponse{
+				zoneB: {status: http.StatusForbidden, body: forbiddenLocationPolicyBody},
+				zoneC: {status: http.StatusForbidden, body: forbiddenLocationPolicyBody},
+			},
+			wantErr:                  true,
+			wantFailures:             1,
+			wantNextRefreshUnchanged: true,
+		},
+		{
+			name:                     "never refreshed, rate limit 403 - returns error",
+			wantFetch:                true,
+			zoneErrors:               map[string]mockZoneResponse{zoneC: {status: http.StatusForbidden, body: forbiddenRateLimitBody}},
 			wantErr:                  true,
 			wantFailures:             1,
 			wantNextRefreshUnchanged: true,
@@ -238,8 +258,9 @@ func TestRefreshMachinesCache(t *testing.T) {
 			}
 			g.machinesCacheRefresher.nextRefreshAt = initialNextRefresh
 			if tc.initialFetchedZones != nil {
-				initialZones := sets.New(tc.initialFetchedZones...)
-				g.machinesCacheRefresher.fetchedZones.Store(&initialZones)
+				g.machinesCacheRefresher.zoneState.Store(&machinesCacheZoneState{
+					fetchedZones: sets.New(tc.initialFetchedZones...),
+				})
 			}
 			g.machinesCacheRefresher.refreshFailuresCount = tc.previousFailures
 
@@ -247,11 +268,18 @@ func TestRefreshMachinesCache(t *testing.T) {
 			fetchInProgress := make(chan struct{})
 			releaseFetch := make(chan time.Time)
 			if tc.wantFetch {
+				zoneBStatus, zoneBResponse := http.StatusOK, listMachineTypesResponse
 				zoneCStatus, zoneCResponse := http.StatusOK, listMachineTypesResponse
 				if tc.fetchFails {
 					zoneCStatus, zoneCResponse = http.StatusInternalServerError, "Internal Server Error"
 				}
-				server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Run(func(mock.Arguments) {
+				if resp, ok := tc.zoneErrors[zoneB]; ok {
+					zoneBStatus, zoneBResponse = resp.status, resp.body
+				}
+				if resp, ok := tc.zoneErrors[zoneC]; ok {
+					zoneCStatus, zoneCResponse = resp.status, resp.body
+				}
+				server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(zoneBStatus, zoneBResponse).Run(func(mock.Arguments) {
 					close(fetchInProgress)
 				}).Once()
 				server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(zoneCStatus, zoneCResponse).WaitUntil(releaseFetch).Once()
@@ -293,17 +321,17 @@ func TestRefreshMachinesCache(t *testing.T) {
 			nextRefresh, failuresCount := machinesCacheRefreshState(g)
 			assert.Equal(t, tc.wantFailures, failuresCount)
 			if tc.wantRefreshed {
-				fetchedZones := g.machinesCacheRefresher.fetchedZones.Load()
-				if assert.NotNil(t, fetchedZones) {
-					assert.Equal(t, sets.New(zoneB, zoneC), *fetchedZones)
+				state := g.machinesCacheRefresher.zoneState.Load()
+				if assert.NotNil(t, state) {
+					assert.Equal(t, sets.New(zoneB, zoneC), state.fetchedZones)
 				}
 			} else if tc.initialFetchedZones != nil {
-				fetchedZones := g.machinesCacheRefresher.fetchedZones.Load()
-				if assert.NotNil(t, fetchedZones) {
-					assert.Equal(t, sets.New(tc.initialFetchedZones...), *fetchedZones)
+				state := g.machinesCacheRefresher.zoneState.Load()
+				if assert.NotNil(t, state) {
+					assert.Equal(t, sets.New(tc.initialFetchedZones...), state.fetchedZones)
 				}
 			} else {
-				assert.Nil(t, g.machinesCacheRefresher.fetchedZones.Load())
+				assert.Nil(t, g.machinesCacheRefresher.zoneState.Load())
 			}
 			if tc.wantNextRefreshUnchanged {
 				assert.Equal(t, initialNextRefresh, nextRefresh)
@@ -316,6 +344,223 @@ func TestRefreshMachinesCache(t *testing.T) {
 			}
 		})
 	}
+}
+
+const (
+	forbiddenLocationPolicyBody = `{"error":{"code":403,"message":"Location policy violated","errors":[{"domain":"global","reason":"forbidden","message":"Location policy violated"}]}}`
+	forbiddenRateLimitBody      = `{"error":{"code":403,"message":"Rate Limit Exceeded","errors":[{"domain":"usageLimits","reason":"rateLimitExceeded","message":"Rate Limit Exceeded"}]}}`
+)
+
+func waitForAsyncRefreshDone(t *testing.T, g *gkeManagerImpl, check func() bool) {
+	t.Helper()
+	assert.Eventually(t, func() bool {
+		if !g.machinesCacheRefresher.asyncRefreshMutex.TryLock() {
+			return false
+		}
+		g.machinesCacheRefresher.asyncRefreshMutex.Unlock()
+		return check()
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestRefreshMachinesCacheForbiddenZoneBackoffAndRecovery(t *testing.T) {
+	server := test.NewHttpServerMock(test.MockFieldStatusCode, test.MockFieldResponse)
+	defer server.Close()
+
+	g := newTestGkeManager(t, server.URL, napEnabled, false, false, nil, false, nil)
+	g.cache.SetZonesInRegion(region, []string{zoneA, zoneB, zoneC})
+
+	// Initial synchronous refresh: zoneA returns 403, zoneB & zoneC succeed.
+	server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusForbidden, forbiddenLocationPolicyBody).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	_, foundB := g.cache.GetMachine("f1-micro", zoneB)
+	_, foundC := g.cache.GetMachine("f1-micro", zoneC)
+	_, foundA := g.cache.GetMachine("f1-micro", zoneA)
+	assert.True(t, foundB)
+	assert.True(t, foundC)
+	assert.False(t, foundA)
+	_, getErr := g.GetMachineType("f1-micro", zoneA)
+	assert.True(t, isNonQuotaHTTP403Error(getErr), "expected wrapped non-quota 403 error from GetMachineType after initial 403 refresh, got %v", getErr)
+
+	initialNextRefresh, failures := machinesCacheRefreshState(g)
+	assert.Equal(t, 0, failures)
+	g.machinesCacheRefresher.mutex.Lock()
+	fb, hasForbidden := g.machinesCacheRefresher.forbiddenZones[zoneA]
+	g.machinesCacheRefresher.mutex.Unlock()
+	assert.True(t, hasForbidden)
+	assert.Equal(t, initialForbiddenZoneBackoff, fb.backoff)
+	assert.WithinDuration(t, time.Now().Add(initialForbiddenZoneBackoff), fb.retryAt, 10*time.Second)
+
+	// Within the 15m backoff window, subsequent refreshes make no GCE calls.
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool { return true })
+	nextRefreshAfter, failuresAfter := machinesCacheRefreshState(g)
+	assert.True(t, nextRefreshAfter.Equal(initialNextRefresh))
+	assert.Equal(t, 0, failuresAfter)
+	mock.AssertExpectationsForObjects(t, server)
+
+	// When a full refresh runs while zoneA is still in active backoff, fetchMachines skips zoneA
+	// and only queries healthy zones.
+	g.machinesCacheRefresher.mutex.Lock()
+	g.machinesCacheRefresher.nextRefreshAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.mutex.Unlock()
+	server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool {
+		nextRefresh, _ := machinesCacheRefreshState(g)
+		return nextRefresh.After(time.Now())
+	})
+	mock.AssertExpectationsForObjects(t, server)
+
+	// Verify the skipped full refresh left zoneA's backoff unchanged, then expire retryAt
+	// to trigger async retry; still 403 doubles backoff to 30m cap.
+	g.machinesCacheRefresher.mutex.Lock()
+	fbAfter := g.machinesCacheRefresher.forbiddenZones[zoneA]
+	assert.Equal(t, fb, fbAfter)
+	fbAfter.retryAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.forbiddenZones[zoneA] = fbAfter
+	g.machinesCacheRefresher.mutex.Unlock()
+	_, getErr = g.GetMachineType("f1-micro", zoneA)
+	assert.True(t, isNonQuotaHTTP403Error(getErr), "expected wrapped non-quota 403 error from GetMachineType after skipped refresh and expired retryAt, got %v", getErr)
+
+	server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusForbidden, forbiddenLocationPolicyBody).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool {
+		g.machinesCacheRefresher.mutex.Lock()
+		defer g.machinesCacheRefresher.mutex.Unlock()
+		return g.machinesCacheRefresher.forbiddenZones[zoneA].backoff == maxForbiddenZoneBackoff
+	})
+	mock.AssertExpectationsForObjects(t, server)
+
+	// Another 403 at maxForbiddenZoneBackoff stays capped at 30m.
+	g.machinesCacheRefresher.mutex.Lock()
+	fbCapped := g.machinesCacheRefresher.forbiddenZones[zoneA]
+	fbCapped.retryAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.forbiddenZones[zoneA] = fbCapped
+	g.machinesCacheRefresher.mutex.Unlock()
+
+	server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusForbidden, forbiddenLocationPolicyBody).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool {
+		g.machinesCacheRefresher.mutex.Lock()
+		defer g.machinesCacheRefresher.mutex.Unlock()
+		zoneBackoff := g.machinesCacheRefresher.forbiddenZones[zoneA]
+		return zoneBackoff.backoff == maxForbiddenZoneBackoff && zoneBackoff.retryAt.After(time.Now())
+	})
+	_, getErr = g.GetMachineType("f1-micro", zoneA)
+	assert.True(t, isNonQuotaHTTP403Error(getErr), "expected wrapped non-quota 403 error from GetMachineType after capped 30m retry, got %v", getErr)
+	mock.AssertExpectationsForObjects(t, server)
+
+	// When every remaining zone in allZones is in active backoff, refresh preserves existing cache and fetchedZones
+	// while advancing nextRefreshAt and resetting refreshFailuresCount so refreshIfStale does not spin.
+	g.cache.SetZonesInRegion(region, []string{zoneA})
+	g.machinesCacheRefresher.mutex.Lock()
+	g.machinesCacheRefresher.nextRefreshAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.refreshFailuresCount = 1
+	g.machinesCacheRefresher.mutex.Unlock()
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool {
+		nextRefresh, failureCount := machinesCacheRefreshState(g)
+		return nextRefresh.After(time.Now()) && failureCount == 0
+	})
+	_, foundB = g.cache.GetMachine("f1-micro", zoneB)
+	assert.True(t, foundB)
+	assert.Equal(t, sets.New(zoneB, zoneC), g.machinesCacheRefresher.zoneState.Load().fetchedZones)
+	mock.AssertExpectationsForObjects(t, server)
+
+	// Recover zoneA while it is still in forbiddenZones -> populates zoneA and clears its backoff via succeededZones.
+	g.cache.SetZonesInRegion(region, []string{zoneA, zoneB, zoneC})
+	g.machinesCacheRefresher.mutex.Lock()
+	fbRecover := g.machinesCacheRefresher.forbiddenZones[zoneA]
+	fbRecover.retryAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.forbiddenZones[zoneA] = fbRecover
+	g.machinesCacheRefresher.nextRefreshAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.mutex.Unlock()
+
+	server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool {
+		state := g.machinesCacheRefresher.zoneState.Load()
+		g.machinesCacheRefresher.mutex.Lock()
+		defer g.machinesCacheRefresher.mutex.Unlock()
+		_, stillForbidden := g.machinesCacheRefresher.forbiddenZones[zoneA]
+		return state != nil && state.fetchedZones.Has(zoneA) && !stillForbidden
+	})
+	_, foundA = g.cache.GetMachine("f1-micro", zoneA)
+	assert.True(t, foundA)
+	_, getErr = g.GetMachineType("f1-micro", zoneA)
+	assert.NoError(t, getErr)
+	_, missErr := g.GetMachineType("nonexistent-machine", zoneA)
+	assert.Error(t, missErr)
+	assert.False(t, isNonQuotaHTTP403Error(missErr), "recovered zone miss must not return stale 403 error, got %v", missErr)
+	assert.Empty(t, g.machinesCacheRefresher.zoneState.Load().forbiddenErrs)
+	mock.AssertExpectationsForObjects(t, server)
+
+	// A zone no longer in the region is pruned from forbiddenZones and zoneState.forbiddenErrs on refresh.
+	const removedZone = "us-central1-f"
+	g.machinesCacheRefresher.mutex.Lock()
+	g.machinesCacheRefresher.forbiddenZones[removedZone] = forbiddenZoneBackoff{
+		retryAt: time.Now().Add(time.Hour),
+		backoff: initialForbiddenZoneBackoff,
+		err:     fb.err,
+	}
+	g.machinesCacheRefresher.nextRefreshAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.mutex.Unlock()
+
+	server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool {
+		g.machinesCacheRefresher.mutex.Lock()
+		defer g.machinesCacheRefresher.mutex.Unlock()
+		_, stillForbidden := g.machinesCacheRefresher.forbiddenZones[removedZone]
+		return !stillForbidden
+	})
+	assert.Empty(t, g.machinesCacheRefresher.zoneState.Load().forbiddenErrs)
+	mock.AssertExpectationsForObjects(t, server)
+
+	// A previously fetched zone that starts returning 403 has its stale cache entries and
+	// fetchedZones entry evicted on the next refresh, and enters forbidden-zone backoff.
+	assert.True(t, g.machinesCacheRefresher.zoneState.Load().fetchedZones.Has(zoneB))
+	g.machinesCacheRefresher.mutex.Lock()
+	g.machinesCacheRefresher.nextRefreshAt = time.Now().Add(-time.Second)
+	g.machinesCacheRefresher.mutex.Unlock()
+
+	server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusForbidden, forbiddenLocationPolicyBody).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-c/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+
+	assert.NoError(t, g.refreshMachinesCacheIfStale())
+	waitForAsyncRefreshDone(t, g, func() bool {
+		return !g.machinesCacheRefresher.zoneState.Load().fetchedZones.Has(zoneB)
+	})
+	assert.Equal(t, sets.New(zoneA, zoneC), g.machinesCacheRefresher.zoneState.Load().fetchedZones)
+	_, foundB = g.cache.GetMachine("f1-micro", zoneB)
+	assert.False(t, foundB, "stale cache entries for newly forbidden zone should be evicted")
+	_, foundA = g.cache.GetMachine("f1-micro", zoneA)
+	assert.True(t, foundA)
+	g.machinesCacheRefresher.mutex.Lock()
+	fbB, hasForbiddenB := g.machinesCacheRefresher.forbiddenZones[zoneB]
+	g.machinesCacheRefresher.mutex.Unlock()
+	assert.True(t, hasForbiddenB)
+	assert.Equal(t, initialForbiddenZoneBackoff, fbB.backoff)
+	_, getErr = g.GetMachineType("f1-micro", zoneB)
+	assert.True(t, isNonQuotaHTTP403Error(getErr), "expected wrapped non-quota 403 error from GetMachineType for newly forbidden zone, got %v", getErr)
+	mock.AssertExpectationsForObjects(t, server)
 }
 
 func TestTryLockAsyncRefresh(t *testing.T) {
@@ -540,6 +785,7 @@ func TestMachinesCacheHasUnfetchedZones(t *testing.T) {
 		autoprovisioningLocations   []string
 		migZones                    []string
 		fetchedZones                []string
+		forbiddenZones              map[string]forbiddenZoneBackoff
 		cachedZonesInRegion         []string
 		location                    string
 		wantUnfetchedZones          bool
@@ -640,6 +886,32 @@ func TestMachinesCacheHasUnfetchedZones(t *testing.T) {
 			location:            "invalid",
 			wantErr:             true,
 		},
+		{
+			name:                "unfetched zone in active forbidden backoff - returns false",
+			fetchedZones:        []string{zoneB, zoneC},
+			cachedZonesInRegion: []string{zoneA, zoneB, zoneC},
+			forbiddenZones: map[string]forbiddenZoneBackoff{
+				zoneA: {
+					retryAt: time.Now().Add(time.Hour),
+					backoff: initialForbiddenZoneBackoff,
+				},
+			},
+			location:           region,
+			wantUnfetchedZones: false,
+		},
+		{
+			name:                "unfetched zone with expired forbidden backoff - returns true",
+			fetchedZones:        []string{zoneB, zoneC},
+			cachedZonesInRegion: []string{zoneA, zoneB, zoneC},
+			forbiddenZones: map[string]forbiddenZoneBackoff{
+				zoneA: {
+					retryAt: time.Now().Add(-time.Second),
+					backoff: initialForbiddenZoneBackoff,
+				},
+			},
+			location:           region,
+			wantUnfetchedZones: true,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -669,8 +941,12 @@ func TestMachinesCacheHasUnfetchedZones(t *testing.T) {
 				},
 			})
 			if tc.fetchedZones != nil {
-				zones := sets.New(tc.fetchedZones...)
-				r.fetchedZones.Store(&zones)
+				r.zoneState.Store(&machinesCacheZoneState{
+					fetchedZones: sets.New(tc.fetchedZones...),
+				})
+			}
+			if tc.forbiddenZones != nil {
+				r.forbiddenZones = tc.forbiddenZones
 			}
 
 			got, err := r.hasUnfetchedZones()
