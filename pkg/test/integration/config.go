@@ -812,6 +812,22 @@ func WithNapMaxNodes(napMaxNodes int) Option[*config.AutoscalingOptions] {
 	}
 }
 
+// WithUserAnyZoneSelection sets EnableUserAnyZoneSelection in AutoscalingOptions.
+func WithUserAnyZoneSelection(enabled bool) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.EnableUserAnyZoneSelection = enabled
+		return o
+	}
+}
+
+// WithBootDiskSelectorEnabled enables boot disk selector support in AutoscalingOptions.
+func WithBootDiskSelectorEnabled() Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.BootDiskSelectorEnabled = true
+		return o
+	}
+}
+
 // WithMultiNetworkSupportEnabled enables multi-network support in autoscaling options.
 func WithMultiNetworkSupportEnabled() Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
@@ -1029,10 +1045,11 @@ func WithNodePoolName(name string) Option[*gke_api_beta.NodePool] {
 }
 
 // WithNodePoolSize sets the initial and minimum node count for the pool.
+// When total limits are already configured (TotalMaxNodeCount > 0), per-zone MinNodeCount is left unset.
 func WithNodePoolSize(size int64) Option[*gke_api_beta.NodePool] {
 	return func(np *gke_api_beta.NodePool) *gke_api_beta.NodePool {
 		np.InitialNodeCount = size
-		if np.Autoscaling != nil {
+		if np.Autoscaling != nil && np.Autoscaling.TotalMaxNodeCount == 0 {
 			np.Autoscaling.MinNodeCount = size
 		}
 		return np
@@ -1081,6 +1098,31 @@ func WithNodePoolLocationPolicy(policy string) Option[*gke_api_beta.NodePool] {
 			np.Autoscaling = &gke_api_beta.NodePoolAutoscaling{}
 		}
 		np.Autoscaling.LocationPolicy = policy
+		return np
+	}
+}
+
+// WithNodePoolTotalLimits sets total min/max node count limits and zeroes per-zone limits.
+func WithNodePoolTotalLimits(totalMin, totalMax int64) Option[*gke_api_beta.NodePool] {
+	return func(np *gke_api_beta.NodePool) *gke_api_beta.NodePool {
+		if np.Autoscaling == nil {
+			np.Autoscaling = &gke_api_beta.NodePoolAutoscaling{}
+		}
+		np.Autoscaling.MinNodeCount = 0
+		np.Autoscaling.MaxNodeCount = 0
+		np.Autoscaling.TotalMinNodeCount = totalMin
+		np.Autoscaling.TotalMaxNodeCount = totalMax
+		return np
+	}
+}
+
+// WithNodePoolAutoprovisioned sets whether the node pool is marked as autoprovisioned.
+func WithNodePoolAutoprovisioned(enabled bool) Option[*gke_api_beta.NodePool] {
+	return func(np *gke_api_beta.NodePool) *gke_api_beta.NodePool {
+		if np.Autoscaling == nil {
+			np.Autoscaling = &gke_api_beta.NodePoolAutoscaling{}
+		}
+		np.Autoscaling.Autoprovisioned = enabled
 		return np
 	}
 }
