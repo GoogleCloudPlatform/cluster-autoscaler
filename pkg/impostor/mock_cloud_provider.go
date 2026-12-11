@@ -84,9 +84,8 @@ var machineTypeSizes = map[string]machineTypeSize{
 func BuildTestGcpNode(nodeName, machineType string, gpusCount int64, maxPodPerNodeCount int64) *apiv1.Node {
 	node := &apiv1.Node{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:     nodeName,
-			SelfLink: fmt.Sprintf("/api/v1/nodes/%s", nodeName),
-			Labels:   map[string]string{},
+			Name:   nodeName,
+			Labels: map[string]string{},
 		},
 		Spec: apiv1.NodeSpec{
 			ProviderID: nodeName,
@@ -296,7 +295,7 @@ func NewMockNodeGroup(cloudProvider *MockCloudProvider, id string, maxSize, minS
 		extraResources: extraResources,
 		kubeClient:     kubeClient,
 	}
-	ng.TestNodeGroup.SetOptions(&config.NodeGroupAutoscalingOptions{ScaleDownUnneededTime: scaleDownUnneededTime, ScaleDownUtilizationThreshold: scaleDownUtilThreshold})
+	ng.SetOptions(&config.NodeGroupAutoscalingOptions{ScaleDownUnneededTime: scaleDownUnneededTime, ScaleDownUtilizationThreshold: scaleDownUtilThreshold})
 	return ng
 }
 

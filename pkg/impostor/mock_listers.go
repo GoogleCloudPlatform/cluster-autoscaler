@@ -33,7 +33,6 @@ import (
 	v1lister "k8s.io/client-go/listers/core/v1"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/kubernetes"
-	kubeutil "sigs.k8s.io/cluster-autoscaler/pkg/utils/kubernetes"
 )
 
 type listerRegistry struct {
@@ -48,8 +47,8 @@ type listerRegistry struct {
 }
 
 func newListerRegistry(scheduledPods *sync.Map, pdbs []*policyv1.PodDisruptionBudget, clusterSnapshot clustersnapshot.ClusterSnapshot, clusterSnapshotMutex *sync.Mutex) *listerRegistry {
-	rcLister, _ := kubeutil.NewTestReplicationControllerLister([]*apiv1.ReplicationController{})
-	jobLister, _ := kubeutil.NewTestJobLister([]*batchv1.Job{})
+	rcLister, _ := kubernetes.NewTestReplicationControllerLister([]*apiv1.ReplicationController{})
+	jobLister, _ := kubernetes.NewTestJobLister([]*batchv1.Job{})
 	pLister := &podLister{scheduledPods}
 	return &listerRegistry{
 		nodeLister:                  &nodeLister{clusterSnapshot: clusterSnapshot, clusterSnapshotMutex: clusterSnapshotMutex},

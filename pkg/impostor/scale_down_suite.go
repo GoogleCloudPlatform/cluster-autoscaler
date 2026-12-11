@@ -49,10 +49,7 @@ type ScaleDownSuite struct {
 func SetUpDefaultSuite(p *SdTestParameters, scaleDownUnneededTime time.Duration, scaleDownUtilThreshold float64, maxGracefulTerminationSec int, testName string) *ScaleDownSuite {
 	nodes := &sync.Map{}
 	pods := &sync.Map{}
-	ctx, cancel := context.WithCancel(context.Background())
-	fakeRecorder := kube_record.NewFakeRecorder(100)
-	go clearRecorder(ctx, fakeRecorder)
-	defer cancel()
+	fakeRecorder := &kube_record.FakeRecorder{}
 	var pdbs []*policyv1.PodDisruptionBudget
 	sE := NewStatsExporter(p, testName, scaleDownUnneededTime, scaleDownUtilThreshold)
 	kubeClient, mockListers := NewMockKubeClient(pods, pdbs)
@@ -132,16 +129,6 @@ func (s *ScaleDownSuite) ScaleDownUntilConditionMet(ctx context.Context, expecte
 func getNodeCount(client *MockKubeClient) int {
 	nodes, _ := client.CoreV1().Nodes().List(context.TODO(), metav1.ListOptions{})
 	return len(nodes.Items)
-}
-
-func clearRecorder(ctx context.Context, recorder *kube_record.FakeRecorder) {
-	for {
-		select {
-		case <-recorder.Events:
-		case <-ctx.Done():
-			break
-		}
-	}
 }
 
 func newQuotasTrackerFactory(autoscalingCtx *cacontext.AutoscalingContext, p *ca_processors.AutoscalingProcessors) *resourcequotas.TrackerFactory {

@@ -183,8 +183,7 @@ func (sd *ScaleDown) Run(currentTime time.Time) error {
 			sd.lastScaleDownDeleteTime = currentTime
 		}
 
-		if scaleDownStatus.Result == status.ScaleDownNoNodeDeleted &&
-			sd.AutoscalingContext.AutoscalingOptions.MaxBulkSoftTaintCount != 0 {
+		if scaleDownStatus.Result == status.ScaleDownNoNodeDeleted && sd.MaxBulkSoftTaintCount != 0 {
 			taintableUnneededNodes := sd.scaleDownPlanner.UnneededNodes()
 			taintableNodes := retrieveNodes(taintableUnneededNodes)
 			untaintableNodes := subtractNodes(allNodes, taintableNodes)
