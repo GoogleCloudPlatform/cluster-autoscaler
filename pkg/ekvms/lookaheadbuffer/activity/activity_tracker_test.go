@@ -16,6 +16,7 @@ package activity
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,9 +24,23 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
+	ekvms_test "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/test"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
 	fakeclock "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/cluster-autoscaler/pkg/config"
+	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/fake"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
 const testWorkloadID = "NoSchedule:group:one"
@@ -43,6 +58,343 @@ type fakeMCPGetter struct {
 
 func (f fakeMCPGetter) MachineConfigProvider() *machinetypes.MachineConfigProvider {
 	return f.mcp
+}
+
+func TestRecordScheduled(t *testing.T) {
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	tMinus2h := now.Add(-2 * time.Hour)
+
+	ekDefaultNode := ekvms_test.EkNode32("ek-default-node", 1000, 1000)
+	ekSeparatedNode := withWorkloadSeparation(ekvms_test.EkNode32("ek-sep-node", 1000, 1000))
+	e4aSeparatedNode := withWorkloadSeparation(ekvms_test.E4aNode32("e4a-sep-node", 1000, 1000))
+	ekSpotNode := ekvms_test.NewNodeBuilderFromNode(ekvms_test.EkNode32("ek-spot-node", 1000, 1000)).
+		WithLabel(gkelabels.PreemptibleLabel, "true").Build()
+	ekUnsupportedTaintNode := ekvms_test.NewNodeBuilderFromNode(ekvms_test.EkNode32("ek-tainted-node", 1000, 1000)).
+		WithTaint(apiv1.Taint{Key: "custom-taint", Value: "true", Effect: apiv1.TaintEffectNoSchedule}).Build()
+	ekStartupTaintNode := ekvms_test.NewNodeBuilderFromNode(ekvms_test.EkNode32("ek-startup-taint-node", 1000, 1000)).
+		WithTaint(apiv1.Taint{Key: "startup-taint", Value: "true", Effect: apiv1.TaintEffectNoSchedule}).Build()
+	ekEligibleCCNode := ekvms_test.NewNodeBuilderFromNode(ekvms_test.EkNode32("ek-cc-node", 1000, 1000)).
+		WithLabel(gkelabels.ComputeClassLabel, "autopilot").
+		WithTaint(apiv1.Taint{Key: gkelabels.ComputeClassLabel, Value: "autopilot", Effect: apiv1.TaintEffectNoSchedule}).Build()
+	ekIneligibleCCNode := ekvms_test.NewNodeBuilderFromNode(ekvms_test.EkNode32("ek-spot-cc-node", 1000, 1000)).
+		WithLabel(gkelabels.ComputeClassLabel, "autopilot-spot").
+		WithTaint(apiv1.Taint{Key: gkelabels.ComputeClassLabel, Value: "autopilot-spot", Effect: apiv1.TaintEffectNoSchedule}).Build()
+	nonResizableNode := nonResizableTestNode("n2-node")
+	noMachineTypeNode := test.BuildTestNode("no-type-node", 1000, 1000)
+
+	autopilotCRD := crd.NewTestCrd(
+		crd.WithName("autopilot"),
+		crd.WithLabel(gkelabels.ComputeClassLabel),
+		crd.WithAutopilotManaged(),
+		crd.WithRules([]rules.Rule{
+			rules.NewRule(rules.WithPodFamilyRule(ptr.To("general-purpose"))),
+		}),
+	)
+	autopilotSpotCRD := crd.NewTestCrd(
+		crd.WithName("autopilot-spot"),
+		crd.WithLabel(gkelabels.ComputeClassLabel),
+		crd.WithAutopilotManaged(),
+		crd.WithRules([]rules.Rule{
+			rules.NewRule(rules.WithPodFamilyRule(ptr.To("general-purpose")), rules.WithSpotRule(ptr.To(true))),
+		}),
+	)
+
+	ekDefaultKey := workloadKey{machineFamily: ekFamily}
+	ekSepKey := workloadKey{machineFamily: ekFamily, workloadID: testWorkloadID}
+	ekAutopilotCCKey := workloadKey{machineFamily: ekFamily, workloadID: "NoSchedule:cloud.google.com/compute-class:autopilot"}
+	e4aSepKey := workloadKey{machineFamily: e4aFamily, workloadID: testWorkloadID}
+
+	enabledAll := &fakeStrategyProvider{
+		strategies: map[string]strategy.LookaheadPodStrategy{
+			ekFamily:  enabledActivityStrategy(),
+			e4aFamily: enabledActivityStrategy(),
+		},
+	}
+
+	for _, tc := range []struct {
+		desc               string
+		provider           strategyProvider
+		mcpGetter          machineConfigProviderGetter
+		crds               []crd.CRD
+		ignoredTaints      []string
+		skipInitialRefresh bool
+		latestEventsBefore map[workloadKey]WorkloadState
+		nodes              []*apiv1.Node
+		wantLatestEvents   map[workloadKey]WorkloadState
+	}{
+		{
+			desc:      "records default EK workload activity",
+			provider:  enabledAll,
+			mcpGetter: testMCPGetter,
+			nodes:     []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekDefaultKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc:      "records separated EK workload activity",
+			provider:  enabledAll,
+			mcpGetter: testMCPGetter,
+			nodes:     []*apiv1.Node{ekSeparatedNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekSepKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc:      "refreshes existing workload activity timestamp and trigger",
+			provider:  enabledAll,
+			mcpGetter: testMCPGetter,
+			latestEventsBefore: map[workloadKey]WorkloadState{
+				ekDefaultKey: {LastActivityTime: tMinus2h, LastTrigger: TriggerCPUSpike},
+				ekSepKey:     {LastActivityTime: tMinus2h, LastTrigger: TriggerCPUSpike},
+			},
+			nodes: []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekDefaultKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+				ekSepKey:     {LastActivityTime: tMinus2h, LastTrigger: TriggerCPUSpike},
+			},
+		},
+		{
+			desc:      "records multiple machine families and workload IDs independently",
+			provider:  enabledAll,
+			mcpGetter: testMCPGetter,
+			nodes:     []*apiv1.Node{ekDefaultNode, ekSeparatedNode, e4aSeparatedNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekDefaultKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+				ekSepKey:     {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+				e4aSepKey:    {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc:      "duplicate nodes for same workload separation produce single entry",
+			provider:  enabledAll,
+			mcpGetter: testMCPGetter,
+			nodes:     []*apiv1.Node{ekDefaultNode, ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekDefaultKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc:             "skips nil, non-resizable, and unlabeled nodes",
+			provider:         enabledAll,
+			mcpGetter:        testMCPGetter,
+			nodes:            []*apiv1.Node{nil, nonResizableNode, noMachineTypeNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc:             "skips spot or preemptible EK node without waking default workload separation",
+			provider:         enabledAll,
+			mcpGetter:        testMCPGetter,
+			nodes:            []*apiv1.Node{ekSpotNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc:      "skips ineligible compute class and records eligible compute class",
+			provider:  enabledAll,
+			mcpGetter: testMCPGetter,
+			crds:      []crd.CRD{autopilotCRD, autopilotSpotCRD},
+			nodes:     []*apiv1.Node{ekIneligibleCCNode, ekEligibleCCNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekAutopilotCCKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc:             "skips node with unsupported taint",
+			provider:         enabledAll,
+			mcpGetter:        testMCPGetter,
+			ignoredTaints:    []string{"startup-taint"},
+			nodes:            []*apiv1.Node{ekUnsupportedTaintNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc:          "records node with ignored startup taint",
+			provider:      enabledAll,
+			mcpGetter:     testMCPGetter,
+			ignoredTaints: []string{"startup-taint"},
+			nodes:         []*apiv1.Node{ekStartupTaintNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekDefaultKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc: "skips family when activityAwareConfig is disabled",
+			provider: &fakeStrategyProvider{
+				strategies: map[string]strategy.LookaheadPodStrategy{
+					ekFamily: {
+						Status:              strategy.Enabled,
+						ActivityAwareConfig: &strategy.ActivityAwareConfig{Enabled: false},
+					},
+					e4aFamily: enabledActivityStrategy(),
+				},
+			},
+			mcpGetter: testMCPGetter,
+			nodes:     []*apiv1.Node{ekDefaultNode, e4aSeparatedNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				e4aSepKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc: "skips family when activityAwareConfig is nil (V1 or V2 strategy)",
+			provider: &fakeStrategyProvider{
+				strategies: map[string]strategy.LookaheadPodStrategy{
+					ekFamily: {Status: strategy.Enabled},
+				},
+			},
+			mcpGetter:        testMCPGetter,
+			nodes:            []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc: "skips family when strategy status is not enabled",
+			provider: &fakeStrategyProvider{
+				strategies: map[string]strategy.LookaheadPodStrategy{
+					ekFamily: {
+						Status:              strategy.Disabled,
+						ActivityAwareConfig: &strategy.ActivityAwareConfig{Enabled: true},
+					},
+				},
+			},
+			mcpGetter:        testMCPGetter,
+			nodes:            []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc: "skips family when strategyProvider returns an error",
+			provider: &fakeStrategyProvider{
+				errs: map[string]error{ekFamily: errors.New("boom")},
+			},
+			mcpGetter:        testMCPGetter,
+			nodes:            []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc:             "no-op when strategyProvider is nil",
+			provider:         nil,
+			mcpGetter:        testMCPGetter,
+			nodes:            []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc:             "no-op when mcpGetter is nil",
+			provider:         enabledAll,
+			mcpGetter:        nil,
+			nodes:            []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc:             "no-op when MachineConfigProvider returns nil",
+			provider:         enabledAll,
+			mcpGetter:        fakeMCPGetter{mcp: nil},
+			nodes:            []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents: map[workloadKey]WorkloadState{},
+		},
+		{
+			desc:               "no-op before initial RecordRequestedCPU refresh",
+			provider:           enabledAll,
+			mcpGetter:          testMCPGetter,
+			skipInitialRefresh: true,
+			nodes:              []*apiv1.Node{ekDefaultNode},
+			wantLatestEvents:   map[workloadKey]WorkloadState{},
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			cccLister := lister.NewMockCrdListerWithLabel(tc.crds, gkelabels.ComputeClassLabel)
+			taintConfig := taints.NewTaintConfig(config.AutoscalingOptions{
+				StartupTaints: tc.ignoredTaints,
+			})
+			tracker := NewTracker(tc.provider, tc.mcpGetter, nil, cccLister, taintConfig, fakeclock.NewFakePassiveClock(now))
+			if !tc.skipInitialRefresh {
+				tracker.RecordRequestedCPU(nil)
+			}
+			if tc.latestEventsBefore != nil {
+				tracker.latestEvents = tc.latestEventsBefore
+			}
+
+			tracker.RecordScheduled(tc.nodes)
+
+			if diff := cmp.Diff(tc.wantLatestEvents, tracker.latestEvents, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("RecordScheduled() (%s) latestEvents diff (-want +got):\n%s", tc.desc, diff)
+			}
+		})
+	}
+}
+
+func TestRecordScheduledNilTracker(t *testing.T) {
+	var tracker *Tracker
+	tracker.RecordScheduled([]*apiv1.Node{ekvms_test.EkNode32("ek-node", 1000, 1000)})
+}
+
+func TestRecordScheduledPods(t *testing.T) {
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	classifier := systempods.NewClassifier([]string{metav1.NamespaceSystem, "gke-managed-system"})
+	ekDefaultNode := ekvms_test.EkNode32("ek-default-node", 1000, 1000)
+	ekSepNode := withWorkloadSeparation(ekvms_test.EkNode32("ek-sep-node", 1000, 1000))
+	ekDefaultKey := workloadKey{machineFamily: ekFamily}
+	ekSepKey := workloadKey{machineFamily: ekFamily, workloadID: testWorkloadID}
+
+	userPod := test.BuildTestPod("user-pod", 100, 100)
+	systemPod := test.BuildTestPod("sys-pod", 100, 100, func(p *apiv1.Pod) {
+		p.Namespace = metav1.NamespaceSystem
+	})
+	customSystemPod := test.BuildTestPod("custom-sys-pod", 100, 100, func(p *apiv1.Pod) {
+		p.Namespace = "gke-managed-system"
+	})
+	dsPod := test.BuildTestPod("ds-pod", 100, 100, func(p *apiv1.Pod) {
+		p.OwnerReferences = []metav1.OwnerReference{{Kind: "DaemonSet", Controller: ptr.To(true)}}
+	})
+	fakePod := test.BuildTestPod("fake-pod", 100, 100, func(p *apiv1.Pod) {
+		p.Annotations = map[string]string{fake.FakePodAnnotationKey: fake.FakePodAnnotationValue}
+	})
+	defragPod := test.BuildTestPod("defrag-pod", 100, 100, func(p *apiv1.Pod) {
+		p.Annotations = map[string]string{defrag.ActiveMigrationPodAnnotation: "true"}
+	})
+	minCapacityPod := test.BuildTestPod("min-capacity-pod", 100, 100, func(p *apiv1.Pod) {
+		p.Annotations = map[string]string{crd.MinCapacityFakePodAnnotation: "true"}
+	})
+	laPod := lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, ekFamily)
+
+	for _, tc := range []struct {
+		desc             string
+		podsByNode       map[*apiv1.Node][]*apiv1.Pod
+		wantLatestEvents map[workloadKey]WorkloadState
+	}{
+		{
+			desc: "records only nodes receiving at least one real user workload pod",
+			podsByNode: map[*apiv1.Node][]*apiv1.Pod{
+				nil:           {userPod},
+				ekDefaultNode: {nil, laPod, systemPod, customSystemPod, dsPod, fakePod, defragPod, minCapacityPod},
+				ekSepNode:     {laPod, userPod},
+			},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekSepKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+		{
+			desc: "multiple real user pods on same node record single entry",
+			podsByNode: map[*apiv1.Node][]*apiv1.Pod{
+				ekDefaultNode: {userPod, test.BuildTestPod("user-pod-2", 100, 100)},
+			},
+			wantLatestEvents: map[workloadKey]WorkloadState{
+				ekDefaultKey: {LastActivityTime: now, LastTrigger: TriggerPodScheduled},
+			},
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			tracker := NewTracker(
+				&fakeStrategyProvider{strategies: map[string]strategy.LookaheadPodStrategy{ekFamily: enabledActivityStrategy()}},
+				testMCPGetter,
+				classifier,
+				nil,
+				taints.TaintConfig{},
+				fakeclock.NewFakePassiveClock(now),
+			)
+			tracker.RecordRequestedCPU(nil)
+			tracker.RecordScheduledPods(tc.podsByNode)
+			if diff := cmp.Diff(tc.wantLatestEvents, tracker.latestEvents, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("RecordScheduledPods() (%s) latestEvents diff (-want +got):\n%s", tc.desc, diff)
+			}
+		})
+	}
 }
 
 func TestEnabledConfigs(t *testing.T) {
@@ -136,13 +488,47 @@ func TestEnabledConfigs(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			tracker := NewTracker(tc.provider, tc.mcp, fakeclock.NewFakeClock(time.Now()))
-			got := tracker.enabledConfigs()
+			tracker := NewTracker(tc.provider, tc.mcp, nil, nil, taints.TaintConfig{}, fakeclock.NewFakeClock(time.Now()))
+			got := tracker.fetchEnabledConfigs()
 			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("enabledConfigs() (%s) diff (-want +got):\n%s", tc.desc, diff)
+				t.Errorf("fetchEnabledConfigs() (%s) diff (-want +got):\n%s", tc.desc, diff)
 			}
 		})
 	}
+}
+
+func TestTrackerConcurrentRecordRequestedCPUAndRecordScheduled(t *testing.T) {
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	provider := &fakeStrategyProvider{
+		strategies: map[string]strategy.LookaheadPodStrategy{
+			ekFamily: enabledActivityStrategy(),
+		},
+	}
+	tracker := NewTracker(provider, testMCPGetter, nil, nil, taints.TaintConfig{}, fakeclock.NewFakePassiveClock(now))
+	node := ekvms_test.EkNode32("ek-node", 1000, 1000)
+
+	const iterations = 100
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			tracker.RecordRequestedCPU(nil)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			tracker.RecordScheduled([]*apiv1.Node{node})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			tracker.WorkloadState(ekFamily, "")
+		}
+	}()
+	wg.Wait()
 }
 
 func TestRecordRequestedCPU(t *testing.T) {
@@ -203,13 +589,13 @@ func TestRecordRequestedCPU(t *testing.T) {
 			desc:     "first CPU observation after existing event preserves timestamp and trigger",
 			provider: ekOnlyProvider,
 			latestEventsBefore: map[workloadKey]WorkloadState{
-				ekDefaultKey: {LastActivityTime: t0.Add(-5 * time.Minute), LastTrigger: TriggerCPUSpike},
+				ekDefaultKey: {LastActivityTime: t0.Add(-5 * time.Minute), LastTrigger: TriggerPodScheduled},
 			},
 			steps: []cpuStep{
 				{at: t0, requests: cpuRequests(map[workloadKey]int64{ekDefaultKey: 4000})},
 			},
 			wantLatestEvents: map[workloadKey]WorkloadState{
-				ekDefaultKey: {LastActivityTime: t0.Add(-5 * time.Minute), LastTrigger: TriggerCPUSpike},
+				ekDefaultKey: {LastActivityTime: t0.Add(-5 * time.Minute), LastTrigger: TriggerPodScheduled},
 			},
 			wantBaselines: map[workloadKey]int64{
 				ekDefaultKey: 4000,
@@ -330,16 +716,16 @@ func TestRecordRequestedCPU(t *testing.T) {
 			desc:     "prunes stale CPU baselines after smoothing window expires while preserving recorded activity events within decay window",
 			provider: ekOnlyProvider,
 			latestEventsBefore: map[workloadKey]WorkloadState{
-				ekDefaultKey: {LastActivityTime: t0, LastTrigger: TriggerCPUSpike},
-				ekSepKey:     {LastActivityTime: t0, LastTrigger: TriggerCPUSpike},
+				ekDefaultKey: {LastActivityTime: t0, LastTrigger: TriggerPodScheduled},
+				ekSepKey:     {LastActivityTime: t0, LastTrigger: TriggerPodScheduled},
 			},
 			steps: []cpuStep{
 				{at: t0, requests: cpuRequests(map[workloadKey]int64{ekDefaultKey: 4000, ekSepKey: 3000})},
 				{at: t0.Add(16 * time.Minute), requests: cpuRequests(map[workloadKey]int64{ekDefaultKey: 4000})},
 			},
 			wantLatestEvents: map[workloadKey]WorkloadState{
-				ekDefaultKey: {LastActivityTime: t0, LastTrigger: TriggerCPUSpike},
-				ekSepKey:     {LastActivityTime: t0, LastTrigger: TriggerCPUSpike},
+				ekDefaultKey: {LastActivityTime: t0, LastTrigger: TriggerPodScheduled},
+				ekSepKey:     {LastActivityTime: t0, LastTrigger: TriggerPodScheduled},
 			},
 			wantBaselines: map[workloadKey]int64{
 				ekDefaultKey: 4000,
@@ -493,7 +879,7 @@ func TestRecordRequestedCPU(t *testing.T) {
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			fakeClock := fakeclock.NewFakePassiveClock(t0)
-			tracker := NewTracker(tc.provider, testMCPGetter, fakeClock)
+			tracker := NewTracker(tc.provider, testMCPGetter, nil, nil, taints.TaintConfig{}, fakeClock)
 			if tc.latestEventsBefore != nil {
 				tracker.latestEvents = tc.latestEventsBefore
 			}
@@ -527,12 +913,17 @@ func TestRecordRequestedCPUNilTracker(t *testing.T) {
 
 func TestWorkloadState(t *testing.T) {
 	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+
 	populatedTracker := NewTracker(
 		&fakeStrategyProvider{strategies: map[string]strategy.LookaheadPodStrategy{ekFamily: enabledActivityStrategy()}},
 		testMCPGetter,
+		nil,
+		nil,
+		taints.TaintConfig{},
 		fakeclock.NewFakeClock(now),
 	)
-	populatedTracker.record(ekFamily, "", now, TriggerCPUSpike)
+	populatedTracker.RecordRequestedCPU(nil)
+	populatedTracker.RecordScheduled([]*apiv1.Node{ekvms_test.EkNode32("ek-node", 1000, 1000)})
 
 	for _, tc := range []struct {
 		desc          string
@@ -552,7 +943,7 @@ func TestWorkloadState(t *testing.T) {
 			desc:          "recorded workload returns activity state",
 			tracker:       populatedTracker,
 			machineFamily: ekFamily,
-			want:          WorkloadState{LastActivityTime: now, LastTrigger: TriggerCPUSpike},
+			want:          WorkloadState{LastActivityTime: now, LastTrigger: TriggerPodScheduled},
 			wantOK:        true,
 		},
 		{
@@ -579,6 +970,19 @@ func TestWorkloadState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func withWorkloadSeparation(node *apiv1.Node) *apiv1.Node {
+	return ekvms_test.NewNodeBuilderFromNode(node).
+		WithLabel("group", "one").
+		WithTaint(apiv1.Taint{Key: "group", Value: "one", Effect: apiv1.TaintEffectNoSchedule}).
+		Build()
+}
+
+func nonResizableTestNode(name string) *apiv1.Node {
+	node := test.BuildTestNode(name, 1000, 1000)
+	node.Labels[apiv1.LabelInstanceTypeStable] = "n2-standard-4"
+	return node
 }
 
 func cpuRequests(milliCPUByKey map[workloadKey]int64) map[string]map[string]apiv1.ResourceList {
