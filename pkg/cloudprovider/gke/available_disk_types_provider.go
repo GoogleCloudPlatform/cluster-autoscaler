@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+	"k8s.io/klog/v2"
 )
 
 // AvailableDiskTypesProvider allows obtaining what disk types are available in which zones
@@ -31,20 +32,23 @@ type AvailableDiskTypesProvider interface {
 
 // CachingAvailableDiskTypesProvider is caching implementation of AvailableDiskTypesProvider
 type CachingAvailableDiskTypesProvider struct {
-	mutex                        sync.Mutex
 	cache                        *GkeCache
-	lastRefresh                  map[string]time.Time
-	jitteredCacheRefreshInterval time.Duration
 	gceClient                    gce.AutoscalingGceClient
+	jitteredCacheRefreshInterval time.Duration
+
+	mutex          sync.Mutex
+	lastRefresh    map[string]time.Time
+	forbiddenZones map[string]forbiddenZoneBackoff
 }
 
 // NewCachingAvailableDiskTypesProvider creates an instance of caching AvailableDiskTypesProvider
 func NewCachingAvailableDiskTypesProvider(cache *GkeCache, gceClient gce.AutoscalingGceClient) *CachingAvailableDiskTypesProvider {
 	return &CachingAvailableDiskTypesProvider{
 		cache:                        cache,
-		lastRefresh:                  make(map[string]time.Time),
 		gceClient:                    gceClient,
 		jitteredCacheRefreshInterval: time.Duration(0.9*float64(baseCacheRefreshInterval) + rand.Float64()*0.2*float64(baseCacheRefreshInterval)),
+		lastRefresh:                  make(map[string]time.Time),
+		forbiddenZones:               make(map[string]forbiddenZoneBackoff),
 	}
 }
 
@@ -53,8 +57,13 @@ func (p *CachingAvailableDiskTypesProvider) GetAvailableDiskTypes(zone string) (
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 
-	if p.lastRefresh[zone].Add(p.jitteredCacheRefreshInterval).Before(time.Now()) {
-		p.cache.InvalidateAvailableDiskTypes()
+	now := time.Now()
+	if fb, ok := p.forbiddenZones[zone]; ok && fb.isActive(now) {
+		return nil, fb.err
+	}
+
+	if p.lastRefresh[zone].Add(p.jitteredCacheRefreshInterval).Before(now) {
+		p.cache.InvalidateAvailableDiskTypes(zone)
 	}
 
 	availableDiskTypes, found := p.cache.GetAvailableDiskTypes(zone)
@@ -62,7 +71,16 @@ func (p *CachingAvailableDiskTypesProvider) GetAvailableDiskTypes(zone string) (
 		var err error
 		availableDiskTypes, err = p.gceClient.FetchAvailableDiskTypes(zone)
 		if err != nil {
+			if isNonQuotaHTTP403Error(err) {
+				next := p.forbiddenZones[zone].next(time.Now(), err)
+				p.forbiddenZones[zone] = next
+				klog.Warningf("Zone %q failed disk types fetch with HTTP 403; backing off for %v: %v", zone, next.backoff, err)
+			}
 			return nil, err
+		}
+		if _, wasForbidden := p.forbiddenZones[zone]; wasForbidden {
+			delete(p.forbiddenZones, zone)
+			klog.Infof("Zone %q recovered from forbidden disk types backoff", zone)
 		}
 		p.cache.SetAvailableDiskTypes(zone, availableDiskTypes)
 		p.lastRefresh[zone] = time.Now()

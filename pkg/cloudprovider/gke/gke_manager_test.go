@@ -1496,6 +1496,17 @@ func TestLimitNodePoolLocations(t *testing.T) {
 		zoneAIB: {"pd-balanced"},
 	}
 
+	forbiddenErr := &googleapi.Error{
+		Code:    http.StatusForbidden,
+		Message: "Location policy violated",
+		Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+	}
+	rateLimitErr := &googleapi.Error{
+		Code:    http.StatusForbidden,
+		Message: "Rate limit exceeded",
+		Errors:  []googleapi.ErrorItem{{Reason: "rateLimitExceeded"}},
+	}
+
 	testCases := []struct {
 		scenario           string
 		machineType        string
@@ -1508,6 +1519,7 @@ func TestLimitNodePoolLocations(t *testing.T) {
 		specifiedLocations []string
 		compactPlacement   bool
 		rsvSpecific        bool
+		diskTypeErrors     map[string]error
 		expectErrorMessage string
 		expectedLocations  []string
 	}{
@@ -1862,6 +1874,36 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			allAvailableZones: []string{zoneA, zoneB, zoneC, zoneAIA},
 			expectedLocations: []string{zoneA, zoneB, zoneAIA},
 		},
+		{
+			scenario:          "forbidden 403 disk types zone is filtered out while keeping healthy zones",
+			machineType:       machineTypeA,
+			diskType:          "pd-balanced",
+			zone:              zoneB,
+			locations:         []string{zoneA, zoneB, zoneC},
+			allAvailableZones: []string{zoneA, zoneB, zoneC},
+			diskTypeErrors:    map[string]error{zoneA: forbiddenErr},
+			expectedLocations: []string{zoneB, zoneC},
+		},
+		{
+			scenario:           "forbidden 403 disk types in master zone returns error",
+			machineType:        machineTypeA,
+			diskType:           "pd-balanced",
+			zone:               zoneA,
+			locations:          []string{zoneA, zoneB, zoneC},
+			allAvailableZones:  []string{zoneA, zoneB, zoneC},
+			diskTypeErrors:     map[string]error{zoneA: forbiddenErr},
+			expectErrorMessage: fmt.Sprintf("cannot create node pool for master location %v; Zone %v is forbidden: %v", zoneA, zoneA, forbiddenErr),
+		},
+		{
+			scenario:           "rate limit 403 disk types still returns error",
+			machineType:        machineTypeA,
+			diskType:           "pd-balanced",
+			zone:               zoneB,
+			locations:          []string{zoneA, zoneB},
+			allAvailableZones:  []string{zoneA, zoneB},
+			diskTypeErrors:     map[string]error{zoneA: rateLimitErr},
+			expectErrorMessage: rateLimitErr.Error(),
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.scenario, func(t *testing.T) {
@@ -1870,6 +1912,13 @@ func TestLimitNodePoolLocations(t *testing.T) {
 			g.MachineConfigValidator = &testMachineConfigValidator{}
 			g.gkeConfigurationCache.setAutoprovisioningLocations(tc.locations)
 			g.availableDiskTypesProvider = NewStaticAvailableDiskTypesProvider(availableDiskTypes)
+			if tc.diskTypeErrors != nil {
+				g.availableDiskTypesProvider = NewCachingAvailableDiskTypesProvider(g.cache, &stubDiskTypesGceClient{
+					results: availableDiskTypes,
+					errs:    tc.diskTypeErrors,
+					calls:   map[string]int{},
+				})
+			}
 			g.availableCpuPlatformsProvider = NewStaticAvailableCpuPlatformsProvider(availableCpuPlatforms)
 			// override all available zones.
 			if tc.allAvailableZones != nil {
