@@ -149,10 +149,10 @@ func buildTestKubeEnv(labels map[string]string, taints []string) string {
 			pairs = append(pairs, fmt.Sprintf("%s=%s", k, v))
 		}
 		sort.Strings(pairs)
-		b.WriteString(fmt.Sprintf("NODE_LABELS: %s\n", strings.Join(pairs, ",")))
+		_, _ = fmt.Fprintf(&b, "NODE_LABELS: %s\n", strings.Join(pairs, ","))
 	}
 	if len(taints) > 0 {
-		b.WriteString(fmt.Sprintf("NODE_TAINTS: %s\n", strings.Join(taints, ",")))
+		_, _ = fmt.Fprintf(&b, "NODE_TAINTS: %s\n", strings.Join(taints, ","))
 	}
 	return b.String()
 }
