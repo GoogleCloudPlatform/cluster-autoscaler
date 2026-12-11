@@ -818,8 +818,23 @@ func (m *autoscalingGkeClientV1beta1) CreateNodePool(name string, spec *NodePool
 	if err != nil {
 		return parseNodePoolCreationError(err, createRequest.NodePool.PlacementPolicy, spec)
 	}
-	statusErr, timedOut := m.waitForGkeOp(createOp, "create")
+	statusErr, timedOut := m.waitForGkeOpWithTimeout(createOp, "create", m.createOperationWaitTimeout(createRequest.NodePool))
 	return parseOperationError(statusErr, timedOut)
+}
+
+func (m *autoscalingGkeClientV1beta1) createOperationWaitTimeout(pool *gke_api_beta.NodePool) time.Duration {
+	if !hasAcceleratorNetworkProfile(pool) {
+		return m.operationWaitTimeout
+	}
+	anpTimeout := defaultANPOperationWaitTimeout
+	if m.experimentsManager != nil {
+		anpTimeout = m.experimentsManager.EvaluateDurationSecondsFlagOrFailsafe(experiments.ANPCreateOperationWaitTimeoutSecondsFlag, anpTimeout)
+	}
+	return max(m.operationWaitTimeout, anpTimeout)
+}
+
+func hasAcceleratorNetworkProfile(pool *gke_api_beta.NodePool) bool {
+	return pool != nil && pool.Config != nil && pool.Config.Labels[labels.AcceleratorNetworkProfileLabel] != ""
 }
 
 func (m *autoscalingGkeClientV1beta1) createNodePoolRequest(name string, spec *NodePoolSpec) (gke_api_beta.CreateNodePoolRequest, error) {
@@ -1196,10 +1211,14 @@ func (m *autoscalingGkeClientV1beta1) applyDefaults(request *gke_api_beta.Create
 // and whether CA stopped waiting before the operation finished. On timeout, the returned status
 // describes the timeout rather than the outcome of the operation, which may still be running.
 func (m *autoscalingGkeClientV1beta1) waitForGkeOp(originalOp *gke_api_beta.Operation, opType string) (*gke_api_beta.Status, bool) {
-	klog.V(4).Infof("Waiting for operation %s %s %s", originalOp.OperationType, originalOp.TargetLink, originalOp.Name)
+	return m.waitForGkeOpWithTimeout(originalOp, opType, m.operationWaitTimeout)
+}
+
+func (m *autoscalingGkeClientV1beta1) waitForGkeOpWithTimeout(originalOp *gke_api_beta.Operation, opType string, timeout time.Duration) (*gke_api_beta.Status, bool) {
+	klog.V(4).Infof("Waiting up to %v for operation %s %s %s", timeout, originalOp.OperationType, originalOp.TargetLink, originalOp.Name)
 	resource := "operations_node_pools_" + opType
 	start := time.Now()
-	for time.Since(start) < m.operationWaitTimeout {
+	for time.Since(start) < timeout {
 		requestStart := time.Now()
 		freshOp, err := m.apiClient.GetOperation(fmt.Sprintf(m.operationPath, originalOp.Name))
 		gke_metrics.EmitGkeLatency(resource, "get", freshOp, err, requestStart)

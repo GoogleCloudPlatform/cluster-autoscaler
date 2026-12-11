@@ -61,6 +61,11 @@ const NodeProvisionTimeSingleHostTPU = "NodeProvisionTime::SingleHostTPU"
 const NodeProvisionTimeBareMetal = "NodeProvisionTime::BareMetal"
 const NodeProvisionTimeBareMetalTPU = "NodeProvisionTime::BareMetalTPU"
 
+// ANPCreateOperationWaitTimeoutSecondsFlag overrides the CreateNodePool
+// operation wait timeout (in seconds) for Accelerator Network Profile node
+// pools (default: 600s; values <= 120s fall back to the 120s default).
+const ANPCreateOperationWaitTimeoutSecondsFlag = "ANP::CreateOperationWaitTimeoutSeconds"
+
 const EkLookaheadPodsV1Flag = "AutopilotEk::LookaheadPodsV1"
 
 // EkLookaheadPodsV2Flag configures the EK lookahead pod strategy with cluster-age based tiering.

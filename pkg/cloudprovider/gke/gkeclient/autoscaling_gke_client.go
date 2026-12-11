@@ -45,6 +45,10 @@ func init() {
 const (
 	defaultOperationWaitTimeout  = 120 * time.Second
 	defaultOperationPollInterval = 1 * time.Second
+	// defaultANPOperationWaitTimeout covers ANP VPC/subnet provisioning before
+	// MIG creation, which can exceed 4 minutes. It is overridable via
+	// experiments.ANPCreateOperationWaitTimeoutSecondsFlag.
+	defaultANPOperationWaitTimeout = 10 * time.Minute
 
 	// ServiceAccountDeleted represents a deleted service account error.
 	ServiceAccountDeleted = "serviceAccountDeleted"
