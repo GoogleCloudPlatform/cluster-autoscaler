@@ -88,6 +88,7 @@ type ProcessTestCase struct {
 	expectedNewlyScheduledLAPodsCount int
 	expectedUnschedulable             []*v1.Pod
 	expectedTotalUpsizable            *size.Allocatable
+	expectedActivityPodsByNode        map[string][]string
 }
 
 func TestProcess(t *testing.T) {
@@ -285,9 +286,10 @@ func TestProcess(t *testing.T) {
 					MilliCpus: 2500,
 					KBytes:    200 * miBToKiB,
 				},
-				expectedScheduledPods:  map[string][]*v1.Pod{"node": {balloonPod(t, "node", 0, 50*size.MiB)}},
-				expectedUnschedulable:  []*v1.Pod{userPod("pod2", 250, 50*size.MiB)},
-				expectedTotalUpsizable: &size.Allocatable{MilliCpus: 0, KBytes: 0 * miBToKiB},
+				expectedScheduledPods:      map[string][]*v1.Pod{"node": {balloonPod(t, "node", 0, 50*size.MiB)}},
+				expectedUnschedulable:      []*v1.Pod{userPod("pod2", 250, 50*size.MiB)},
+				expectedTotalUpsizable:     &size.Allocatable{MilliCpus: 0, KBytes: 0 * miBToKiB},
+				expectedActivityPodsByNode: map[string][]string{},
 			},
 			{
 				desc: "Mixed - upsized allocatable",
@@ -315,9 +317,10 @@ func TestProcess(t *testing.T) {
 					MilliCpus: 1750,
 					KBytes:    200 * miBToKiB,
 				},
-				expectedScheduledPods:  map[string][]*v1.Pod{"node": {userPod("pod2", 250, 50*size.MiB), balloonPod(t, "node", 750, 50*size.MiB)}},
-				expectedUnschedulable:  []*v1.Pod{userPod("pod3", 500, 100*size.MiB)},
-				expectedTotalUpsizable: &size.Allocatable{MilliCpus: 750, KBytes: 0 * miBToKiB},
+				expectedScheduledPods:      map[string][]*v1.Pod{"node": {userPod("pod2", 250, 50*size.MiB), balloonPod(t, "node", 750, 50*size.MiB)}},
+				expectedUnschedulable:      []*v1.Pod{userPod("pod3", 500, 100*size.MiB)},
+				expectedTotalUpsizable:     &size.Allocatable{MilliCpus: 750, KBytes: 0 * miBToKiB},
+				expectedActivityPodsByNode: map[string][]string{"node": {"pod2"}},
 			},
 			{
 				desc: "Mixed - upsized allocatable with initially scheduled lookahead pod",
@@ -1120,11 +1123,17 @@ func TestProcess(t *testing.T) {
 				optsTracker := tracking.StaticOptionsTracker(internalopts.AutoscalingOptions{
 					InternalOptions: internalopts.InternalOptions{ResizableVmUpsizeBeforeIpprPreemptionEnabled: tc.upsizeBeforeIPPRPreemptionEnabled},
 				})
-				p := NewScaleUpNodeProcessor(cp, manager, calculator, metrics, nil, cccLister, nil, nil, optsTracker)
+				var activityTracker scheduledNodesActivityTracker
+				var fakeTracker *fakeActivityTracker
+				if tc.expectedActivityPodsByNode != nil {
+					fakeTracker = &fakeActivityTracker{}
+					activityTracker = fakeTracker
+				}
+				p := NewScaleUpNodeProcessor(cp, manager, calculator, metrics, nil, cccLister, nil, nil, optsTracker, activityTracker)
 				unschedulable, err := p.Process(context.TODO(), autoscalingCtx, tc.unschedulable)
 				assert.NoError(t, err)
 
-				verifyResults(t, tc, snapshot, unschedulable, metrics, family)
+				verifyResults(t, tc, snapshot, unschedulable, metrics, family, fakeTracker)
 			})
 		}
 	}
@@ -1189,7 +1198,7 @@ func setupMetrics(tc ProcessTestCase, family string) *mockScaleUpMetrics {
 	return metrics
 }
 
-func verifyResults(t *testing.T, tc ProcessTestCase, snapshot clustersnapshot.ClusterSnapshot, unschedulable []*v1.Pod, metrics *mockScaleUpMetrics, family string) {
+func verifyResults(t *testing.T, tc ProcessTestCase, snapshot clustersnapshot.ClusterSnapshot, unschedulable []*v1.Pod, metrics *mockScaleUpMetrics, family string, activityTracker *fakeActivityTracker) {
 	nodeInfos, err := snapshot.ListNodeInfos()
 	assert.NoError(t, err)
 	assert.Len(t, nodeInfos, len(tc.nodes))
@@ -1208,6 +1217,15 @@ func verifyResults(t *testing.T, tc ProcessTestCase, snapshot clustersnapshot.Cl
 	}
 	if tc.expectedTotalUpsizable != nil {
 		metrics.AssertCalled(t, "UpdateResizableVmTotalNodesLookaheadSpace", family, *tc.expectedTotalUpsizable)
+	}
+	if tc.expectedActivityPodsByNode != nil {
+		if len(tc.expectedActivityPodsByNode) == 0 {
+			assert.Equal(t, 0, activityTracker.calls)
+			assert.Empty(t, activityTracker.podsByNode)
+		} else {
+			assert.Equal(t, 1, activityTracker.calls)
+			assert.Equal(t, tc.expectedActivityPodsByNode, activityTracker.podsByNode)
+		}
 	}
 }
 
@@ -1505,9 +1523,11 @@ func TestScheduleLookaheadPods(t *testing.T) {
 				cccLister := lister.NewMockCrdListerWithLabel([]crd.CRD{}, gkelabels.ComputeClassLabel)
 				cp := &gke.GkeCloudProviderMock{}
 				cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-				p := NewScaleUpNodeProcessor(cp, m, calc, metrics, nil, cccLister, nil, nil, nil)
+				fakeTracker := &fakeActivityTracker{}
+				p := NewScaleUpNodeProcessor(cp, m, calc, metrics, nil, cccLister, nil, nil, nil, fakeTracker)
 				unschedulable, err := p.ScheduleLookaheadPods(autoscalingCtx, tc.unschedulable)
 				assert.NoError(t, err)
+				assert.Equal(t, 0, fakeTracker.calls)
 				nodeInfos, err := snapshot.ListNodeInfos()
 				assert.NoError(t, err)
 				assert.Len(t, nodeInfos, len(tc.nodes))
@@ -1903,7 +1923,7 @@ func TestSchedulePods(t *testing.T) {
 				cccLister := lister.NewMockCrdListerWithLabel(tc.cccCrds, gkelabels.ComputeClassLabel)
 				cloudProvider := &gke.GkeCloudProviderMock{}
 				cloudProvider.On("IsAutopilotEnabled", mock.Anything).Return(true)
-				p := NewScaleUpNodeProcessor(cloudProvider, m, calculator_test.New(), nil, b, cccLister, nil, nil, nil)
+				p := NewScaleUpNodeProcessor(cloudProvider, m, calculator_test.New(), nil, b, cccLister, nil, nil, nil, nil)
 
 				snapshot := testsnapshot.NewCustomTestSnapshotOrDie(t, store.NewDeltaSnapshotStore())
 				for _, nodeWithPods := range tc.nodes {
@@ -2093,7 +2113,7 @@ func TestPreprocess(t *testing.T) {
 			}
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil, nil)
 			err = p.Preprocess(autoscalingCtx)
 			assert.NoError(t, err)
 			nodeInfos, err := snapshot.ListNodeInfos()
@@ -2161,7 +2181,7 @@ func TestPreprocessRemovesBPResizeTaint(t *testing.T) {
 
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil, nil)
 
 			err := p.Preprocess(ctx)
 			assert.NoError(t, err)
@@ -2205,7 +2225,7 @@ func TestPreprocessInjectsDefaultBalloonPods(t *testing.T) {
 		true)
 	cp := &gke.GkeCloudProviderMock{}
 	cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-	p := NewScaleUpNodeProcessor(cp, m, calculator_test.NewWithProvider(machinetypes.NewMachineConfigProvider(nil)), nil, nil, nil, nil, nil, nil)
+	p := NewScaleUpNodeProcessor(cp, m, calculator_test.NewWithProvider(machinetypes.NewMachineConfigProvider(nil)), nil, nil, nil, nil, nil, nil, nil)
 	err = p.Preprocess(autoscalingCtx)
 	assert.NoError(t, err)
 
@@ -2391,7 +2411,7 @@ func TestTryScheduleCCCPods(t *testing.T) {
 			})
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, nil, nil, b, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, nil, nil, b, nil, nil, nil, nil, nil)
 
 			snapshot := testsnapshot.NewCustomTestSnapshotOrDie(t, store.NewDeltaSnapshotStore())
 			for _, nodeWithPods := range tc.nodes {
@@ -2545,7 +2565,7 @@ func TestTrySchedulePodsOnSpecifiedNodes(t *testing.T) {
 			m.On("IsNodeInProcess", mock.AnythingOfType("string")).Return(false)
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, calculator_test.New(), nil, nil, nil, nil, nil, nil, nil)
 			nodeFilter := p.createNodeFilterForPodNodeState(tc.resizableNodesSnapshot, tc.nodesStateForSchedule)
 
 			var podsStatuses []scheduling.Status
@@ -2649,7 +2669,7 @@ func TestTrySchedulePods(t *testing.T) {
 			m.On("IsNodeInProcess", mock.AnythingOfType("string")).Return(false)
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, m, nil, nil, nil, nil, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cp, m, nil, nil, nil, nil, nil, nil, nil, nil)
 			snapshot := testsnapshot.NewCustomTestSnapshotOrDie(t, store.NewDeltaSnapshotStore())
 			for _, nodeWithPods := range tc.nodes {
 				err := snapshot.AddNodeInfo(framework.NewTestNodeInfo(nodeWithPods.node, nodeWithPods.pods...))
@@ -2839,7 +2859,7 @@ func TestOrganizeByCCCByRule(t *testing.T) {
 			}
 
 			cccLister := lister.NewMockCrdListerWithLabel(cccCrds, gkelabels.ComputeClassLabel)
-			p := NewScaleUpNodeProcessor(cloudProvider, nil, nil, nil, nil, cccLister, nil, nil, nil)
+			p := NewScaleUpNodeProcessor(cloudProvider, nil, nil, nil, nil, cccLister, nil, nil, nil, nil)
 
 			resizableNodesSnapshots := p.organizeByCCCByRule(resizableNodesSnapshot)
 			assert.Equal(t, tc.expectedResizableNodesSnapshots, resizableNodesSnapshots)
@@ -3098,7 +3118,7 @@ func TestUpdateChurnTrackerNodeHistory(t *testing.T) {
 			fakeTracker := &fakeChurnTracker{}
 			cp := &gke.GkeCloudProviderMock{}
 			cp.On("MachineConfigProvider").Return(machinetypes.NewMachineConfigProvider(nil))
-			p := NewScaleUpNodeProcessor(cp, nil, nil, nil, nil, nil, nil, fakeTracker, nil)
+			p := NewScaleUpNodeProcessor(cp, nil, nil, nil, nil, nil, nil, fakeTracker, nil, nil)
 
 			p.updateChurnTrackerNodeHistory(autoscalingCtx)
 
@@ -3355,5 +3375,23 @@ func (f *fakeChurnTracker) ProcessNodeInfos(nodeInfos []*framework.NodeInfo) {
 	f.calls++
 	for _, ni := range nodeInfos {
 		f.nodeNames = append(f.nodeNames, ni.Node().Name)
+	}
+}
+
+// fakeActivityTracker counts RecordScheduledPods calls and collects pod names grouped by node name.
+type fakeActivityTracker struct {
+	calls      int
+	podsByNode map[string][]string
+}
+
+func (f *fakeActivityTracker) RecordScheduledPods(podsByNode map[*v1.Node][]*v1.Pod) {
+	f.calls++
+	if f.podsByNode == nil {
+		f.podsByNode = make(map[string][]string, len(podsByNode))
+	}
+	for n, pods := range podsByNode {
+		for _, p := range pods {
+			f.podsByNode[n.Name] = append(f.podsByNode[n.Name], p.Name)
+		}
 	}
 }
