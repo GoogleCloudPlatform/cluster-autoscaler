@@ -197,7 +197,6 @@ func (m *kwokNodeMapper) mapInstanceToNode(ctx context.Context, inst *gce_api.In
 
 	node.Status.NodeInfo = apiv1.NodeSystemInfo{
 		KubeletVersion:          "v1.35.1-kwok",
-		KubeProxyVersion:        "v1.35.1-kwok",
 		OperatingSystem:         osName,
 		Architecture:            archName,
 		ContainerRuntimeVersion: "kwok-0.8.0",
