@@ -310,6 +310,104 @@ func TestUnreachableZoneBlockingPerGceError(t *testing.T) {
 			},
 			wantBlocked: false,
 		},
+		"ForbiddenLocationPolicyViolated403": {
+			err:         locationPolicyViolated403Error(unreachableZone),
+			wantBlocked: true,
+		},
+		"ForbiddenGeneric403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Required permission missing",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden", Message: "Forbidden"}},
+			},
+			wantBlocked: true,
+		},
+		"QuotaExceededReason403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Quota exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "quotaExceeded", Message: "Quota exceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"LimitExceeded403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "limitExceeded", Message: "Limit exceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"DailyLimitExceeded403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Daily limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "dailyLimitExceeded", Message: "Daily limit exceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"ResourceOperationRateExceeded403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Resource operation rate exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "resourceOperationRateExceeded", Message: "Resource operation rate exceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"UserRateLimitExceeded403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "User rate limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "userRateLimitExceeded", Message: "User rate limit exceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"ServingLimitExceeded403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Serving limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "servingLimitExceeded", Message: "Serving limit exceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"ConcurrentLimitExceeded403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Concurrent limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "concurrentLimitExceeded", Message: "Concurrent limit exceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"RateLimitExceededErrorInfo403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Rate limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden", Message: "Forbidden"}},
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "RATE_LIMIT_EXCEEDED",
+						"domain": "compute.googleapis.com",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
+		"ResourceQuotaExceededErrorInfo403": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Resource quota exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden", Message: "Forbidden"}},
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "RESOURCE_QUOTA_EXCEEDED",
+						"domain": "compute.googleapis.com",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
 	}
 
 	for name, tc := range tests {

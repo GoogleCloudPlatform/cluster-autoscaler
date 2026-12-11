@@ -96,11 +96,12 @@ type GceClient struct {
 	zoneWriteErrors map[string]error // Key: zoneName
 
 	// --- Call tracking
-	fetchMigCalls         map[gceinternal.GceRef]int
-	fetchMigTemplateCalls map[gceinternal.GceRef]int
-	fetchAllMigsCalls     map[string]int
-	zoneCalls             map[string]int
-	createInstancesCalls  map[string]int
+	fetchMigCalls          map[gceinternal.GceRef]int
+	fetchMigTemplateCalls  map[gceinternal.GceRef]int
+	fetchAllMigsCalls      map[string]int
+	fetchMachineTypesCalls map[string]int
+	zoneCalls              map[string]int
+	createInstancesCalls   map[string]int
 }
 
 // NewGceClient creates a new, empty fake GCE client.
@@ -132,6 +133,7 @@ func NewGceClient(t testing.TB, k8s *fakek8s.Kubernetes) *GceClient {
 		fetchMigCalls:              make(map[gceinternal.GceRef]int),
 		fetchMigTemplateCalls:      make(map[gceinternal.GceRef]int),
 		fetchAllMigsCalls:          make(map[string]int),
+		fetchMachineTypesCalls:     make(map[string]int),
 		zoneCalls:                  make(map[string]int),
 		createInstancesCalls:       make(map[string]int),
 		k8s:                        k8s,
@@ -691,6 +693,7 @@ func (g *GceClient) FetchMachineType(ctx context.Context, zone, machineType stri
 func (g *GceClient) FetchMachineTypes(zone string) ([]*gcev1.MachineType, error) {
 	g.Lock()
 	defer g.Unlock()
+	g.fetchMachineTypesCalls[zone]++
 	if err := g.zoneCallLocked(zone); err != nil {
 		return nil, err
 	}
@@ -912,6 +915,13 @@ func (g *GceClient) FetchAllMigsCalls(zone string) int {
 	return g.fetchAllMigsCalls[zone]
 }
 
+// FetchMachineTypesCalls returns number of FetchMachineTypes calls for a given zone.
+func (g *GceClient) FetchMachineTypesCalls(zone string) int {
+	g.Lock()
+	defer g.Unlock()
+	return g.fetchMachineTypesCalls[zone]
+}
+
 // TotalCallsForZone returns the number of zone/MIG-scoped calls, reads and writes,
 // issued against the given zone.
 func (g *GceClient) TotalCallsForZone(zone string) int {
@@ -936,6 +946,7 @@ func (g *GceClient) ResetCallCounts() {
 	g.fetchMigCalls = make(map[gceinternal.GceRef]int)
 	g.fetchMigTemplateCalls = make(map[gceinternal.GceRef]int)
 	g.fetchAllMigsCalls = make(map[string]int)
+	g.fetchMachineTypesCalls = make(map[string]int)
 	g.zoneCalls = make(map[string]int)
 	g.createInstancesCalls = make(map[string]int)
 }
