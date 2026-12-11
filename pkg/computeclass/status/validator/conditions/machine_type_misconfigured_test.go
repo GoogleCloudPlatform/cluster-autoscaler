@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/reservations"
 )
 
 func TestValidateMachineTypeConfig(t *testing.T) {
@@ -31,10 +32,22 @@ func TestValidateMachineTypeConfig(t *testing.T) {
 	customMachineType4 := "n2-custom-4-32768"
 	customMachineType5 := "n2-custom-8-65536"
 	customMachineType6 := "n4-custom-4-16384"
+	aiZoneMachineType := "a5x-highgpu-4g-metal"
 
 	zoneA := "zone-a"
 	zoneB := "zone-b"
 	zoneC := "zone-c"
+	// aiZone is outside of autoprovisioning locations.
+	aiZone := "zone-ai"
+
+	specificReservation := func(zones ...string) rules.RuleOption {
+		return rules.WithReservationsRule(rules.NewReservation().
+			WithReservationName("reservation").
+			WithReservationAffinity(reservations.SpecificAffinity).
+			WithReservationZones(zones))
+	}
+	anyReservation := rules.WithReservationsRule(rules.NewReservation().
+		WithReservationAffinity(reservations.AnyAffinity))
 
 	validMachineTypes := []gce.MachineTypeKey{
 		{
@@ -60,6 +73,10 @@ func TestValidateMachineTypeConfig(t *testing.T) {
 		{
 			MachineTypeName: customMachineType6,
 			Zone:            zoneA,
+		},
+		{
+			MachineTypeName: aiZoneMachineType,
+			Zone:            aiZone,
 		},
 	}
 
@@ -98,6 +115,20 @@ func TestValidateMachineTypeConfig(t *testing.T) {
 			rule:        rules.NewRule(rules.WithMachineTypeRule(&customMachineType4)),
 			wantReason:  UnavailableMachineTypeReason,
 			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, customMachineType4, fmt.Errorf("machine type %s is not available in zone %s", customMachineType4, zoneC)),
+		},
+		{
+			name: "machine type available only in reservation zones",
+			rule: rules.NewRule(rules.WithMachineTypeRule(&aiZoneMachineType), specificReservation(aiZone)),
+		},
+		{
+			name:        "reservation zones take precedence over location zones",
+			rule:        rules.NewRule(rules.WithMachineTypeRule(&customMachineType1), rules.WithLocationRule([]string{zoneA}), specificReservation(aiZone)),
+			wantReason:  UnavailableMachineTypeReason,
+			wantMessage: fmt.Sprintf(UnavailableMachineTypeMessage, customMachineType1, fmt.Errorf("machine type %s is not available in zone %s", customMachineType1, aiZone)),
+		},
+		{
+			name: "reservation without zones falls back to location zones",
+			rule: rules.NewRule(rules.WithMachineTypeRule(&customMachineType1), rules.WithLocationRule([]string{zoneA}), specificReservation(aiZone), anyReservation),
 		},
 	}
 
