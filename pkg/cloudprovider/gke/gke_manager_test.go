@@ -3665,12 +3665,18 @@ const listMachineTypesResponse = `{
  "selfLink": "https://www.googleapis.com/compute/v1/projects/project1/zones/us-central1-c/machineTypes"
 }`
 
+type mockZoneResponse struct {
+	status int
+	body   string
+}
+
 func TestLegacyRefreshMachinesCache(t *testing.T) {
 	testCases := []struct {
 		name           string
 		lastRefreshAgo time.Duration
 		wantFetch      bool
 		fetchFails     bool
+		zoneErrors     map[string]mockZoneResponse
 		wantErr        bool
 		wantRefreshed  bool
 	}{
@@ -3695,6 +3701,27 @@ func TestLegacyRefreshMachinesCache(t *testing.T) {
 			fetchFails: true,
 			wantErr:    true,
 		},
+		{
+			name:          "authoritative cache disabled, single zone 403 - skips forbidden zone and refreshes healthy zone",
+			wantFetch:     true,
+			zoneErrors:    map[string]mockZoneResponse{zoneA: {status: http.StatusForbidden, body: forbiddenLocationPolicyBody}},
+			wantRefreshed: true,
+		},
+		{
+			name:      "authoritative cache disabled, all zones 403 - returns error",
+			wantFetch: true,
+			zoneErrors: map[string]mockZoneResponse{
+				zoneA: {status: http.StatusForbidden, body: forbiddenLocationPolicyBody},
+				zoneB: {status: http.StatusForbidden, body: forbiddenLocationPolicyBody},
+			},
+			wantErr: true,
+		},
+		{
+			name:       "authoritative cache disabled, rate limit 403 - returns error",
+			wantFetch:  true,
+			zoneErrors: map[string]mockZoneResponse{zoneA: {status: http.StatusForbidden, body: forbiddenRateLimitBody}},
+			wantErr:    true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -3714,12 +3741,19 @@ func TestLegacyRefreshMachinesCache(t *testing.T) {
 			g.machinesCacheLastRefresh = initialLastRefresh
 
 			if tc.wantFetch {
-				if tc.fetchFails {
-					server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusInternalServerError, "Internal Server Error").Maybe()
-					server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusInternalServerError, "Internal Server Error").Maybe()
-				} else {
-					server.On("handle", "/projects/project1/zones/us-central1-a/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
-					server.On("handle", "/projects/project1/zones/us-central1-b/machineTypes").Return(http.StatusOK, listMachineTypesResponse).Once()
+				for _, zone := range []string{zoneA, zoneB} {
+					status, body := http.StatusOK, listMachineTypesResponse
+					if resp, ok := tc.zoneErrors[zone]; ok {
+						status, body = resp.status, resp.body
+					} else if tc.fetchFails {
+						status, body = http.StatusInternalServerError, "Internal Server Error"
+					}
+					call := server.On("handle", "/projects/project1/zones/"+zone+"/machineTypes").Return(status, body)
+					if tc.wantErr {
+						call.Maybe()
+					} else {
+						call.Once()
+					}
 				}
 			}
 
@@ -3731,10 +3765,13 @@ func TestLegacyRefreshMachinesCache(t *testing.T) {
 				assert.NoError(t, err)
 			}
 			_, oldMachineFound := g.cache.GetMachine(machineTypeA, zoneB)
-			_, newMachineFound := g.cache.GetMachine("f1-micro", zoneB)
 			assert.Equal(t, !tc.wantRefreshed, oldMachineFound)
-			assert.Equal(t, tc.wantRefreshed, newMachineFound)
-			assert.Nil(t, g.machinesCacheRefresher.fetchedZones.Load())
+			for _, zone := range []string{zoneA, zoneB} {
+				_, found := g.cache.GetMachine("f1-micro", zone)
+				_, zoneFailed := tc.zoneErrors[zone]
+				assert.Equal(t, tc.wantRefreshed && !zoneFailed, found)
+			}
+			assert.Nil(t, g.machinesCacheRefresher.zoneState.Load())
 			if tc.wantRefreshed {
 				assert.WithinDuration(t, time.Now(), g.machinesCacheLastRefresh, 10*time.Second)
 			} else {
@@ -3871,8 +3908,9 @@ func TestGetMachineType(t *testing.T) {
 				g.managerOptions.AuthoritativeMachinesCacheEnabled = false
 			}
 			if tc.fetchedZones != nil {
-				fetchedZones := sets.New(tc.fetchedZones...)
-				g.machinesCacheRefresher.fetchedZones.Store(&fetchedZones)
+				g.machinesCacheRefresher.zoneState.Store(&machinesCacheZoneState{
+					fetchedZones: sets.New(tc.fetchedZones...),
+				})
 			}
 			if tc.wantGcePath != "" {
 				server.On("handle", tc.wantGcePath).Return(tc.gceStatusCode, tc.gceResponse).Once()
@@ -3891,12 +3929,12 @@ func TestGetMachineType(t *testing.T) {
 				assert.Equal(t, tc.wantMemory, machine.Memory)
 			}
 			if tc.wantZonesAfter != nil {
-				gotZones := g.machinesCacheRefresher.fetchedZones.Load()
-				if assert.NotNil(t, gotZones) {
-					assert.Equal(t, sets.New(tc.wantZonesAfter...), *gotZones)
+				gotState := g.machinesCacheRefresher.zoneState.Load()
+				if assert.NotNil(t, gotState) {
+					assert.Equal(t, sets.New(tc.wantZonesAfter...), gotState.fetchedZones)
 				}
 			} else {
-				assert.Nil(t, g.machinesCacheRefresher.fetchedZones.Load())
+				assert.Nil(t, g.machinesCacheRefresher.zoneState.Load())
 			}
 			mock.AssertExpectationsForObjects(t, server)
 			if tc.wantGcePath == "" {
@@ -3932,6 +3970,12 @@ func TestGetMachineTypeErrorCache(t *testing.T) {
 			shouldCache: true,
 		},
 		{
+			name:        "403 Forbidden (non-quota) - cached",
+			statusCode:  http.StatusForbidden,
+			response:    forbiddenLocationPolicyBody,
+			shouldCache: true,
+		},
+		{
 			name:        "503 Service Unavailable - not cached",
 			statusCode:  http.StatusServiceUnavailable,
 			response:    "Service Unavailable",
@@ -3961,11 +4005,133 @@ func TestGetMachineTypeErrorCache(t *testing.T) {
 				_, err2 := g.GetMachineType(machineName, "us-central1-g")
 				assert.Error(t, err2)
 				assert.Equal(t, err1, err2)
+
+				// Once a refresh populates the machine type in cache, GetMachineType recovers immediately
+				// without waiting for the negative-cache TTL to expire.
+				wantMachine := gce.MachineType{Name: machineName, CPU: 4, Memory: 15360 * 1024 * 1024}
+				g.cache.SetMachines(map[gce.MachineTypeKey]gce.MachineType{
+					{Zone: "us-central1-g", MachineTypeName: machineName}: wantMachine,
+				})
+				gotMachine, err3 := g.GetMachineType(machineName, "us-central1-g")
+				assert.NoError(t, err3)
+				assert.Equal(t, wantMachine, gotMachine)
 			} else {
 				// Second call: Should not hit the cache, so it must call GCE API again.
 				server.On("handle", path).Return(tc.statusCode, tc.response).Once()
 				_, err2 := g.GetMachineType(machineName, "us-central1-g")
 				assert.Error(t, err2)
+			}
+			mock.AssertExpectationsForObjects(t, server)
+		})
+	}
+}
+
+func TestValidateLocationForMachineConfigAuthoritative(t *testing.T) {
+	testCases := []struct {
+		name           string
+		forbiddenErr   error
+		wantReasonPart string
+		wantErr        bool
+	}{
+		{
+			name: "forbidden zone returns unavailable",
+			forbiddenErr: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Location policy violated",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+			},
+			wantReasonPart: "is not available in zone",
+		},
+		{
+			name:    "non-forbidden missing zone returns error",
+			wantErr: true,
+		},
+	}
+
+	accel := &gke_api_beta.AcceleratorConfig{
+		AcceleratorType:  "nvidia-tesla-t4",
+		AcceleratorCount: 1,
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := NewHttpServerMock(MockFieldStatusCode, MockFieldResponse)
+			defer server.Close()
+			g := newTestGkeManager(t, server.URL, napDisabled, false, false, nil, false, nil)
+			g.managerOptions.AuthoritativeMachinesCacheEnabled = true
+			g.MachineConfigValidator = &testMachineConfigValidator{}
+			state := &machinesCacheZoneState{
+				fetchedZones: sets.New(zoneB),
+			}
+			if tc.forbiddenErr != nil {
+				state.forbiddenErrs = map[string]error{zoneA: tc.forbiddenErr}
+			}
+			g.machinesCacheRefresher.zoneState.Store(state)
+
+			ok, reason, err := g.validateLocationForMachineConfig(zoneA, machineTypeA, accel)
+			assert.False(t, ok)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Contains(t, reason, tc.wantReasonPart)
+			}
+		})
+	}
+}
+
+func TestValidateLocationForMachineConfigLegacy(t *testing.T) {
+	testCases := []struct {
+		name           string
+		statusCode     int
+		response       string
+		wantReasonPart string
+		wantErr        bool
+	}{
+		{
+			name:           "non-quota 403 returns unavailable",
+			statusCode:     http.StatusForbidden,
+			response:       forbiddenLocationPolicyBody,
+			wantReasonPart: "is not available in zone",
+		},
+		{
+			name:       "rate-limit 403 returns error",
+			statusCode: http.StatusForbidden,
+			response:   forbiddenRateLimitBody,
+			wantErr:    true,
+		},
+		{
+			name:       "500 returns error",
+			statusCode: http.StatusInternalServerError,
+			response:   "Internal Server Error",
+			wantErr:    true,
+		},
+	}
+
+	accel := &gke_api_beta.AcceleratorConfig{
+		AcceleratorType:  "nvidia-tesla-t4",
+		AcceleratorCount: 1,
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := NewHttpServerMock(MockFieldStatusCode, MockFieldResponse)
+			defer server.Close()
+			g := newTestGkeManager(t, server.URL, napDisabled, false, false, nil, false, nil)
+			g.managerOptions.AuthoritativeMachinesCacheEnabled = false
+			g.cache.InvalidateAllMachines()
+			g.MachineConfigValidator = &testMachineConfigValidator{}
+
+			path := fmt.Sprintf("/projects/project1/zones/%s/machineTypes/%s", zoneA, machineTypeA)
+			server.On("handle", path).Return(tc.statusCode, tc.response).Once()
+
+			ok, reason, err := g.validateLocationForMachineConfig(zoneA, machineTypeA, accel)
+			assert.False(t, ok)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Contains(t, reason, tc.wantReasonPart)
 			}
 			mock.AssertExpectationsForObjects(t, server)
 		})

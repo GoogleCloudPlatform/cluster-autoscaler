@@ -1178,8 +1178,11 @@ func (m *gkeManagerImpl) validateLocationForMachineConfig(location string, machi
 	}
 	machine, err := m.GetMachineType(machineType, location)
 	if err != nil {
+		if isNonQuotaHTTP403Error(err) {
+			return false, fmt.Sprintf("Machine type %s is not available in zone %v", machineType, location), nil
+		}
 		return false, "",
-			fmt.Errorf("couldn't get cpus and mem for machineType %s in zone %s; %v", machineType, location, err)
+			fmt.Errorf("couldn't get cpus and mem for machineType %s in zone %s; %w", machineType, location, err)
 	}
 	// We provide an empty gpuPartitionSize and gpuMaxSharedClients because the accelerator count was already recalculated according to partitioning.
 	err = m.ValidateGpuConfig(acceleratorConfig.AcceleratorType, "", "", "", machineType, acceleratorConfig.AcceleratorCount, location, machine.CPU, machine.Memory)
@@ -1600,11 +1603,21 @@ func (m *gkeManagerImpl) legacyRefreshMachinesCacheIfStale() error {
 		}
 	}
 	machinesCache := make(map[gce.MachineTypeKey]gce.MachineType)
+	var firstForbiddenErr error
+	succeededZones := 0
 	for location := range locations {
 		machineTypes, err := m.gceService.FetchMachineTypes(location)
 		if err != nil {
+			if isNonQuotaHTTP403Error(err) {
+				klog.Warningf("Skipping forbidden zone %q while refreshing machine types cache: %v", location, err)
+				if firstForbiddenErr == nil {
+					firstForbiddenErr = err
+				}
+				continue
+			}
 			return err
 		}
+		succeededZones++
 		for _, machineType := range machineTypes {
 			gceMt, err := gce.NewMachineTypeFromAPI(machineType.Name, machineType)
 			if err != nil {
@@ -1613,7 +1626,9 @@ func (m *gkeManagerImpl) legacyRefreshMachinesCacheIfStale() error {
 			}
 			machinesCache[gce.MachineTypeKey{Zone: location, MachineTypeName: machineType.Name}] = gceMt
 		}
-
+	}
+	if len(locations) > 0 && succeededZones == 0 && firstForbiddenErr != nil {
+		return firstForbiddenErr
 	}
 	m.cache.SetMachines(machinesCache)
 	nextRefresh := time.Now()
@@ -2909,15 +2924,16 @@ func (m *gkeManagerImpl) legacyGetMachineType(machineName string, zone string) (
 		return gce.NewCustomMachineType(machineName)
 	}
 
-	// Check the error cache first to avoid GCE API call spam if the machine type is known to be malformed, non-existent, or unavailable in the zone.
+	// Cache hit: return the machine type immediately (also supersedes any prior
+	// negatively cached error after a successful cache refresh).
+	if machine, found := m.cache.GetMachine(machineName, zone); found {
+		return machine, nil
+	}
+
+	// Check the error cache to avoid GCE API call spam if the machine type is known to be malformed, non-existent, or unavailable in the zone.
 	if err, found := m.cache.GetMachineTypeError(machineName, zone); found {
 		klog.V(5).Infof("GetMachineType: negative cache hit for machine type %q in zone %q; returning cached error: %v", machineName, zone, err)
 		return gce.MachineType{}, err
-	}
-
-	// Cache hit: return the machine type immediately.
-	if machine, found := m.cache.GetMachine(machineName, zone); found {
-		return machine, nil
 	}
 
 	// Cache miss: fetch from GCE API.
@@ -2948,21 +2964,38 @@ func (m *gkeManagerImpl) GetMachineType(machineName string, zone string) (gce.Ma
 		return gce.NewCustomMachineType(machineName)
 	}
 
-	if fetchedZones := m.machinesCacheRefresher.fetchedZones.Load(); fetchedZones != nil && !fetchedZones.Has(zone) {
-		// Use rate.Limiter.Allow() instead of logging.NewLogRateLimiter so that sets.List(*fetchedZones)
+	state := m.machinesCacheRefresher.zoneState.Load()
+	if state != nil && !state.fetchedZones.Has(zone) {
+		// Use rate.Limiter.Allow() instead of logging.NewLogRateLimiter so that sets.List(state.fetchedZones)
 		// is not evaluated (avoiding slice allocation and sorting) when the log is rate-limited.
 		if m.machinesCacheRefresher.missingZoneLogLimiter.Allow() {
-			klog.Warningf("GetMachineType: requested zone=%v not present in fetchedZones=%v", zone, sets.List(*fetchedZones))
+			klog.Warningf("GetMachineType: requested zone=%v not present in fetchedZones=%v", zone, sets.List(state.fetchedZones))
 		}
-		return gce.MachineType{}, fmt.Errorf("machine %s not available in %s", machineName, zone)
+		return gce.MachineType{}, machineNotAvailableErr(machineName, zone, state)
 	}
 
-	// Cache hit: return the machine type immediately.
+	if state != nil && state.machines != nil {
+		if machine, found := state.machines[gce.MachineTypeKey{Zone: zone, MachineTypeName: machineName}]; found {
+			return machine, nil
+		}
+		return gce.MachineType{}, machineNotAvailableErr(machineName, zone, state)
+	}
+
+	// Fallback for pre-refresh state or unit tests that populate m.cache directly.
 	if machine, found := m.cache.GetMachine(machineName, zone); found {
 		return machine, nil
 	}
 
-	return gce.MachineType{}, fmt.Errorf("machine %s not available in %s", machineName, zone)
+	return gce.MachineType{}, machineNotAvailableErr(machineName, zone, state)
+}
+
+func machineNotAvailableErr(machineName, zone string, state *machinesCacheZoneState) error {
+	if state != nil {
+		if err := state.forbiddenErrs[zone]; err != nil {
+			return fmt.Errorf("machine %s not available in zone %s due to error while fetching GCE endpoints: %w", machineName, zone, err)
+		}
+	}
+	return fmt.Errorf("machine %s not available in %s", machineName, zone)
 }
 
 func (m *gkeManagerImpl) IsDataplaneV2Enabled() bool {

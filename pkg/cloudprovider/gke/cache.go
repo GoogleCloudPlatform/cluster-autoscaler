@@ -664,6 +664,11 @@ func machineTypeErrorCachePolicy(err error) (time.Duration, bool) {
 		return MachineTypeErrorCacheValidity, true
 	case http.StatusTooManyRequests:
 		return machineTypeRateLimitCacheValidity, true
+	case http.StatusForbidden:
+		if isNonQuotaHTTP403Error(err) {
+			return initialForbiddenZoneBackoff, true
+		}
+		return 0, false
 	default:
 		return 0, false
 	}
