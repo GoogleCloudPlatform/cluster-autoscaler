@@ -35,7 +35,6 @@ import (
 type AutoscalingStatusVisibilityProcessor struct {
 	logger                    visibility.EventLogger // optional
 	failedScaleUpLogger       events.FailedScaleUpEventLogger
-	opts                      visibility.VisibilityOptions
 	data                      *SharedData
 	lastStatusEventReportTime time.Time
 	lastReportedCurrentSize   int
@@ -50,8 +49,8 @@ type visibilityClusterStateRegistry interface {
 }
 
 // NewAutoscalingStatusVisibilityProcessor creates and returns a default instance of AutoscalingStatusVisibilityProcessor.
-func NewAutoscalingStatusVisibilityProcessor(logger visibility.EventLogger, opts visibility.VisibilityOptions, data *SharedData, failedEventLogger events.FailedScaleUpEventLogger) *AutoscalingStatusVisibilityProcessor {
-	return &AutoscalingStatusVisibilityProcessor{logger: logger, opts: opts, data: data, lastReportedTargetSize: -1, lastReportedCurrentSize: -1, failedScaleUpLogger: failedEventLogger}
+func NewAutoscalingStatusVisibilityProcessor(logger visibility.EventLogger, data *SharedData, failedEventLogger events.FailedScaleUpEventLogger) *AutoscalingStatusVisibilityProcessor {
+	return &AutoscalingStatusVisibilityProcessor{logger: logger, data: data, lastReportedTargetSize: -1, lastReportedCurrentSize: -1, failedScaleUpLogger: failedEventLogger}
 }
 
 // Process processes the cluster state and logs appropriate events.
@@ -168,9 +167,7 @@ func (p *AutoscalingStatusVisibilityProcessor) processClusterStatusEvent(csr vis
 		AutoscaledNodesTarget: int32(targetSize),
 	}
 
-	if p.opts.IncludePerMigStatuses {
-		// TODO(b/517098459): Implement per-MIG statuses.
-	}
+	// TODO(b/517098459): Implement per-MIG statuses when IncludePerMigStatuses is enabled.
 
 	return &vispb.AutoscalerEvent{
 		EventOneof: &vispb.AutoscalerEvent_Status{Status: s},

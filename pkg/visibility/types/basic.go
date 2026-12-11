@@ -141,7 +141,7 @@ func ConvertPod(pod *apiv1.Pod) *Pod {
 		Namespace:  pod.Namespace,
 	}
 
-	for _, ownerRef := range pod.ObjectMeta.OwnerReferences {
+	for _, ownerRef := range pod.OwnerReferences {
 		if ownerRef.Controller != nil && *ownerRef.Controller {
 			result.Controller = &PodController{
 				Uid:        string(ownerRef.UID),

@@ -281,7 +281,7 @@ func initVisibilityProcessors(options internalopts.AutoscalingOptions, provider 
 		ScaleUpSimulationForSkippedNodeGroupsEnabled: options.ScaleUpSimulationForSkippedNodeGroupsEnabled}
 
 	failedScaleUpEventLogger := events.NewFailedScaleUpEventLogger()
-	autoscalingStatusProcessor := viz_processors.NewAutoscalingStatusVisibilityProcessor(logger, opts, sharedData, failedScaleUpEventLogger)
+	autoscalingStatusProcessor := viz_processors.NewAutoscalingStatusVisibilityProcessor(logger, sharedData, failedScaleUpEventLogger)
 	scaleUpStatusProcessor := viz_processors.NewScaleUpStatusVisibilityProcessor(logger, opts, sharedData, failedScaleUpEventLogger, scaleUpLimiterTracker)
 	scaleDownStatusProcessor := viz_processors.NewScaleDownStatusVisibilityProcessor(logger, opts, sharedData)
 

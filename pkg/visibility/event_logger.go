@@ -16,15 +16,14 @@ package visibility
 
 import (
 	"github.com/stretchr/testify/mock"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/visibility/proto"
 	vispb "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/visibility/proto"
 )
 
 // EventLogger is capable of logging visibility events.
 type EventLogger interface {
 	Close() error
-	LogEvent(event *proto.AutoscalerEvent) error
-	LogEventWithDefaults(event *proto.AutoscalerEvent) error
+	LogEvent(event *vispb.AutoscalerEvent) error
+	LogEventWithDefaults(event *vispb.AutoscalerEvent) error
 }
 
 // NoOpEventLogger is a no-op implementation of the EventLogger interface.
@@ -37,12 +36,12 @@ func (l *NoOpEventLogger) Close() error {
 }
 
 // LogEvent is a no-op.
-func (l *NoOpEventLogger) LogEvent(event *proto.AutoscalerEvent) error {
+func (l *NoOpEventLogger) LogEvent(event *vispb.AutoscalerEvent) error {
 	return nil
 }
 
 // LogEventWithDefaults is a no-op.
-func (l *NoOpEventLogger) LogEventWithDefaults(event *proto.AutoscalerEvent) error {
+func (l *NoOpEventLogger) LogEventWithDefaults(event *vispb.AutoscalerEvent) error {
 	return nil
 }
 

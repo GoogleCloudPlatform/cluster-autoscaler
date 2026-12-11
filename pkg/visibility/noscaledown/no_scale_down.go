@@ -58,15 +58,16 @@ func (ns *throttledNoScaleDown) GetNewReasons(scaleDownStatus *vistypes.ScaleDow
 }
 
 func (ns *throttledNoScaleDown) computeTopLevel(result status.ScaleDownResult) *vistypes.Message {
-	if result == status.ScaleDownError {
+	switch result {
+	case status.ScaleDownError:
 		return vistypes.NewNoScaleDownUnexpectedErrorMsg()
-	} else if result == status.ScaleDownInCooldown {
+	case status.ScaleDownInCooldown:
 		return vistypes.NewNoScaleDownInBackoffMsg()
-	} else if result == status.ScaleDownInProgress {
+	case status.ScaleDownInProgress:
 		return vistypes.NewNoScaleDownInProgressMsg()
-	} else if result == status.ScaleDownNotTried {
+	case status.ScaleDownNotTried:
 		return vistypes.NewNoScaleDownNotTriedMsg()
-	} else {
+	default:
 		return nil
 	}
 }
@@ -87,19 +88,20 @@ func (ns *throttledNoScaleDown) computeUnremovableNodes(scaleDownStatus *vistype
 }
 
 func (ns *throttledNoScaleDown) computeNodeReasonMsg(unremovableNode *vistypes.UnremovableNode) *vistypes.Message {
-	if unremovableNode.Reason == simulator.ScaleDownDisabledAnnotation {
+	switch unremovableNode.Reason {
+	case simulator.ScaleDownDisabledAnnotation:
 		return ns.computeScaleDownDisabledReasonMsg(unremovableNode.Node.BlockingLabel)
-	} else if unremovableNode.Reason == simulator.NodeGroupMinSizeReached {
+	case simulator.NodeGroupMinSizeReached:
 		return vistypes.NewNoScaleDownNodeNodeGroupMinSizeReachedMsg()
-	} else if unremovableNode.Reason == simulator.MinimalResourceLimitExceeded {
+	case simulator.MinimalResourceLimitExceeded:
 		return vistypes.NewNoScaleDownNodeMinimalResourceLimitsExceededMsg()
-	} else if unremovableNode.Reason == simulator.NoPlaceToMovePods {
+	case simulator.NoPlaceToMovePods:
 		return vistypes.NewNoScaleDownNodeNoPlaceToMovePodsMsg()
-	} else if unremovableNode.Reason == simulator.UnexpectedError {
+	case simulator.UnexpectedError:
 		return vistypes.NewNoScaleDownNodeUnexpectedErrorMsg()
-	} else if unremovableNode.Reason == simulator.BlockedByPod {
+	case simulator.BlockedByPod:
 		return ns.computeNodeReasonMsgFromBlockingPod(unremovableNode.BlockingPod)
-	} else {
+	default:
 		return nil
 	}
 }
@@ -121,21 +123,22 @@ func (ns *throttledNoScaleDown) computeScaleDownDisabledReasonMsg(blockingLabel 
 }
 
 func (ns *throttledNoScaleDown) computeNodeReasonMsgFromBlockingPod(blockingPod *vistypes.BlockingPod) *vistypes.Message {
-	if blockingPod.Reason == drain.ControllerNotFound {
+	switch blockingPod.Reason {
+	case drain.ControllerNotFound:
 		return vistypes.NewNoScaleDownNodePodControllerNotFoundMsg(blockingPod.Pod.Name)
-	} else if blockingPod.Reason == drain.MinReplicasReached {
+	case drain.MinReplicasReached:
 		return vistypes.NewNoScaleDownNodePodMinReplicasReachedMsg(blockingPod.Pod.Name)
-	} else if blockingPod.Reason == drain.NotReplicated {
+	case drain.NotReplicated:
 		return vistypes.NewNoScaleDownNodePodNotBackedByControllerMsg(blockingPod.Pod.Name)
-	} else if blockingPod.Reason == drain.LocalStorageRequested {
+	case drain.LocalStorageRequested:
 		return vistypes.NewNoScaleDownNodePodHasLocalStorageMsg(blockingPod.Pod.Name)
-	} else if blockingPod.Reason == drain.NotSafeToEvictAnnotation {
+	case drain.NotSafeToEvictAnnotation:
 		return vistypes.NewNoScaleDownNodePodNotSafeToEvictAnnotationMsg(blockingPod.Pod.Name)
-	} else if blockingPod.Reason == drain.UnmovableKubeSystemPod {
+	case drain.UnmovableKubeSystemPod:
 		return vistypes.NewNoScaleDownNodePodKubeSystemUnmovableMsg(blockingPod.Pod.Name)
-	} else if blockingPod.Reason == drain.NotEnoughPdb {
+	case drain.NotEnoughPdb:
 		return vistypes.NewNoScaleDownNodePodNotEnoughPdbMsg(blockingPod.Pod.Name)
-	} else {
+	default:
 		return vistypes.NewNoScaleDownNodePodUnexpectedErrorMsg(blockingPod.Pod.Name)
 	}
 }

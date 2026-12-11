@@ -30,7 +30,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/nodetemplate"
 	internal_customresources "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/processors/customresources"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/visibility"
@@ -265,10 +264,6 @@ func TestProcessClusterStatusEvent(t *testing.T) {
 	assertResultsEventsEqual(t, expectedResultsEvent, resultsEvent)
 }
 
-func createSimpleTestMig(name string) *gke.GkeMig {
-	return createTestMigWithZone(name, "")
-}
-
 func createTestMigWithZone(name, zone string) *gke.GkeMig {
 	return gke.NewTestGkeMigBuilder().
 		SetId(name).
@@ -342,7 +337,7 @@ func TestStatusEventThrottling(t *testing.T) {
 		CloudProvider: provider,
 	}
 	logger := new(visibility.MockEventLogger)
-	processor := NewAutoscalingStatusVisibilityProcessor(logger, visibility.VisibilityOptions{}, NewSharedData(), nil)
+	processor := NewAutoscalingStatusVisibilityProcessor(logger, NewSharedData(), nil)
 
 	// Setup CSR so that it works. This is really ugly, but since *clusterstate.ClusterStateRegistry is explicitly needed as a parameter
 	// to Process(), it can't be mocked.
@@ -566,7 +561,7 @@ func TestFailedScaleUpPodEvents(t *testing.T) {
 			logger := new(visibility.MockEventLogger)
 			csr := newMockVisibilityClusterStateRegistry()
 			csr.scaleUpFailures = tc.scaleUpFailures
-			processor := NewAutoscalingStatusVisibilityProcessor(logger, visibility.VisibilityOptions{}, data, events.NewFailedScaleUpEventLogger())
+			processor := NewAutoscalingStatusVisibilityProcessor(logger, data, events.NewFailedScaleUpEventLogger())
 			processor.processScaleUpFailures(ctx, csr)
 			close(fakeRecorder.Events)
 			i := 0
@@ -592,13 +587,4 @@ func makePod(name, namespace string) *vistypes.Pod {
 
 func makeV1Pod(name, namespace string) *apiv1.Pod {
 	return &apiv1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
-}
-
-type mockMachineFamilyProvider struct {
-	mock.Mock
-}
-
-func (m *mockMachineFamilyProvider) GetAutoprovisioningDefaultFamily() machinetypes.MachineFamily {
-	args := m.Called()
-	return args.Get(0).(machinetypes.MachineFamily)
 }
