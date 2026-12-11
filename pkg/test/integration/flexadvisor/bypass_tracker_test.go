@@ -57,13 +57,9 @@ func TestFlexAdvisorRecommendationsBypass_ScalesUpAfterThreeConsecutiveBlockedLo
 			integration.EmptyNodePool("pool-1").WithMachineType(ZeroCapacityRecommendationMachineType).WithCCCLabel("test-ccc").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
-			WithCccCrds(cccCrd).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(140*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-			)
+			WithCccCrds(cccCrd)
 
 		// FlexAdvisor reports 0 capacity for ZeroCapacityRecommendationMachineType, whereas GCE actually has capacity.
 		infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(
@@ -127,18 +123,14 @@ func TestFlexAdvisorRecommendationsBypass_SlidingWindowExpirationDoesNotTriggerB
 			integration.EmptyNodePool("pool-1").WithMachineType(ZeroCapacityRecommendationMachineType).WithCCCLabel("test-ccc").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
 			WithCccCrds(cccCrd).
 			WithExperimentOverrides(nil, map[string]string{
 				// Keep the primed FlexAdvisor scope alive across the 19m and 42m virtual clock jumps
 				// (default keepAliveInterval is 10m) so Loops 2 and 3 do not race on async scope re-registration.
 				experiments.FlexAdvisorScopeKeepAliveSecondsFlag: "3600",
-			}).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(140*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-			)
+			})
 
 		infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(
 			fake.NewGuidance(ZeroCapacityRecommendationMachineType).WithCapacity(0),
@@ -197,13 +189,9 @@ func TestFlexAdvisorRecommendationsBypass_MigsBlockedNotByFa(t *testing.T) {
 			integration.EmptyNodePool("pool-fa").WithMachineType(AvailableMachineType).WithCCCLabel("test-ccc").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
-			WithCccCrds(cccCrd).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(140*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-			)
+			WithCccCrds(cccCrd)
 
 		// Initially, only pool-small and pool-stockout exist in the cluster, or pool-fa is at max size / not yet blocked by FA.
 		// Let's set GCE stockout on both pool-stockout and pool-fa for Phase 1 while FA reports Capacity: 10 for both!
@@ -295,13 +283,9 @@ func TestFlexAdvisorRecommendationsBypass_PartialFaBlockWithAvailableOptionReset
 			integration.EmptyNodePool("pool-2").WithMachineType(AvailableMachineType).WithCCCLabel("test-ccc").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
-			WithCccCrds(cccCrd).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(140*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-			)
+			WithCccCrds(cccCrd)
 
 		// Initially, FA blocks BOTH pool-1 and pool-2 (Capacity: 0).
 		infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(
@@ -374,16 +358,12 @@ func TestFlexAdvisorRecommendationsBypass_DisabledByExperimentFlag(t *testing.T)
 			integration.EmptyNodePool("pool-1").WithMachineType(ZeroCapacityRecommendationMachineType).WithCCCLabel("test-ccc").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
 			WithCccCrds(cccCrd).
 			WithExperimentOverrides(map[string]bool{
 				experiments.FlexAdvisorRecommendationsBypassEnabledFlag: false,
-			}, nil).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(140*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-			)
+			}, nil)
 
 		infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(
 			fake.NewGuidance(ZeroCapacityRecommendationMachineType).WithCapacity(0),
@@ -440,12 +420,10 @@ func TestFlexAdvisorRecommendationsBypass_VisibilityFlagsDisabled(t *testing.T) 
 					integration.EmptyNodePool("pool-1").WithMachineType(ZeroCapacityRecommendationMachineType).WithCCCLabel("test-ccc").Build(),
 				}
 
-				testConfig := integration.NewTestConfig().
+				testConfig := integration.NewProdStandardTestConfig().
 					WithNodePools(nodePools...).
 					WithCccCrds(cccCrd).
 					WithOverrides(
-						integration.WithMaxMemoryTotal(140*1024*1024*1024),
-						integration.WithFlexAdvisorEnabled(),
 						integration.WithAutoscalerVisibility(tc.useAutoscalerVisibility),
 						integration.WithEmitNoScaleUpCAVizEvents(tc.emitNoScaleUpCAVizEvents),
 					)
@@ -499,18 +477,12 @@ func TestFlexAdvisorRecommendationsBypass_WithHtnapAsyncNodePoolCreation(t *test
 			integration.EmptyNodePool("pool-blocked").WithMachineType(ZeroCapacityRecommendationMachineType).WithCCCLabel("blocked-ccc").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
 			WithCccCrds(napCcc, blockedCcc).
 			WithClusterOverrides(
 				integration.WithAutoprovisioningLocations("us-central1-b"),
 				integration.WithClusterAutoProvisioningEnabled(),
-			).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(140*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-				integration.WithAutoProvisioningEnabled(),
-				integration.WithHighThroughputNAPEnabled(10, 100),
 			)
 
 		// ZeroCapacityRecommendationMachineType is blocked by FA (0 capacity) while "e2-standard-8" has capacity for nap-ccc.
@@ -578,13 +550,9 @@ func TestFlexAdvisorRecommendationsBypass_RecoversNormalEnforcementAfterMultiple
 			integration.EmptyNodePool("pool-2").WithMachineType(AvailableMachineType).WithCCCLabel("test-ccc").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
-			WithCccCrds(cccCrd).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(500*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-			)
+			WithCccCrds(cccCrd)
 
 		infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(
 			fake.NewGuidance(ZeroCapacityRecommendationMachineType).WithCapacity(0),
@@ -677,13 +645,9 @@ func TestFlexAdvisorRecommendationsBypass_TrackedSeparatelyPerComputeClass(t *te
 			integration.EmptyNodePool("pool-ccc-2").WithMachineType(ZeroCapacityRecommendationMachineType).WithCCCLabel("ccc-2").Build(),
 		}
 
-		testConfig := integration.NewTestConfig().
+		testConfig := integration.NewProdStandardTestConfig().
 			WithNodePools(nodePools...).
-			WithCccCrds(ccc1, ccc2).
-			WithOverrides(
-				integration.WithMaxMemoryTotal(140*1024*1024*1024),
-				integration.WithFlexAdvisorEnabled(),
-			)
+			WithCccCrds(ccc1, ccc2)
 
 		infra.Fakes.FlexAdvisorClient.AddCapacityGuidances(
 			fake.NewGuidance(ZeroCapacityRecommendationMachineType).WithCapacity(0),
