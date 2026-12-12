@@ -241,7 +241,7 @@ func DefaultAutoscalingBuilder(
 	if err != nil {
 		t.Fatalf("Failed to parse CA version: %v", err)
 	}
-	fakeExperimentsManager := experiments.NewManager(fakeCAVersion, config.ExperimentEvaluator)
+	fakeExperimentsManager := experiments.NewManager(fakeCAVersion, config.ResolveExperimentEvaluator())
 	tracker := optstracking.NewOptionsTracker(fakeOptions, fakeExperimentsManager)
 	infra.Fakes.RecommendLocationsClient.WithExperimentsManager(fakeExperimentsManager)
 	infra.Fakes.FlexAdvisorClient.WithExperimentsManager(fakeExperimentsManager)
