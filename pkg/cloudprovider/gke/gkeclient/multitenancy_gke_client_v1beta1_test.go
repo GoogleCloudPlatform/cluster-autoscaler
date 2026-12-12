@@ -187,6 +187,46 @@ func TestMTGKEClient(t *testing.T) {
 			experimentsManager: experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{experiments.MultitenancyKCPEnableServerAcceptNetworkApiFieldFlag: true}, map[string]string{}),
 			verificationFunc:   ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/test-subnetwork", "test-pod-range"),
 		},
+		{
+			// Shared VPC: network and subnetwork live in a host project; the full
+			// paths must be preserved on the CreateNodePool spec while labels keep
+			// short names.
+			name: "flag_true_shared_vpc_preserves_full_paths",
+			providerConfigsToAdd: []*multitenancy.ProviderConfig{
+				{
+					Name: "t1234-tenant1",
+					NetworkConfig: &multitenancy.ProviderNetworkConfig{
+						Network:    "projects/shared-vpc-host/global/networks/shared-network",
+						Subnetwork: "projects/shared-vpc-host/regions/us-central1/subnetworks/shared-subnetwork",
+						PodRange:   "shared-pod-range",
+					},
+				},
+			},
+			createNodepoolSpec: &NodePoolSpec{
+				Labels: map[string]string{
+					multitenancy.ProviderConfigLabel: "t1234-tenant1",
+				},
+			},
+			experimentsManager: experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{experiments.MultitenancyKCPEnableServerAcceptNetworkApiFieldFlag: true}, map[string]string{}),
+			verificationFunc: func(spec *NodePoolSpec) error {
+				if got, want := spec.Network, "projects/shared-vpc-host/global/networks/shared-network"; got != want {
+					return fmt.Errorf("got network: %v, want: %v", got, want)
+				}
+				if got, want := spec.Subnetwork, "projects/shared-vpc-host/regions/us-central1/subnetworks/shared-subnetwork"; got != want {
+					return fmt.Errorf("got subnetwork: %v, want: %v", got, want)
+				}
+				if got, want := spec.Labels[multitenancy.VPCLabel], "shared-network"; got != want {
+					return fmt.Errorf("got VPC label: %v, want: %v", got, want)
+				}
+				if got, want := spec.Labels[multitenancy.SubnetLabel], "shared-subnetwork"; got != want {
+					return fmt.Errorf("got Subnet label: %v, want: %v", got, want)
+				}
+				if got, want := spec.PodRange, "shared-pod-range"; got != want {
+					return fmt.Errorf("got pod range: %v, want: %v", got, want)
+				}
+				return nil
+			},
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,11 +259,11 @@ func TestMTGKEClient(t *testing.T) {
 func ensureMTNodepoolSpec(t *testing.T, network, subnetwork, podRange string) func(*NodePoolSpec) error {
 	t.Helper()
 	return func(spec *NodePoolSpec) error {
-		if spec.Network != resourceNameFromFullPath(network) {
-			return fmt.Errorf("got network: %v, want: %v", spec.Network, resourceNameFromFullPath(network))
+		if spec.Network != network {
+			return fmt.Errorf("got network: %v, want: %v", spec.Network, network)
 		}
-		if spec.Subnetwork != resourceNameFromFullPath(subnetwork) {
-			return fmt.Errorf("got subnetwork: %v, want: %v", spec.Subnetwork, resourceNameFromFullPath(subnetwork))
+		if spec.Subnetwork != subnetwork {
+			return fmt.Errorf("got subnetwork: %v, want: %v", spec.Subnetwork, subnetwork)
 		}
 		if spec.PodRange != podRange {
 			return fmt.Errorf("got pod range: %v, want: %v", spec.PodRange, podRange)

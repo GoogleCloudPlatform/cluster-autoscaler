@@ -106,14 +106,16 @@ func (m *multitenancyGkeClientV1beta1) CreateNodePool(name string, spec *NodePoo
 	}
 	networkName := resourceNameFromFullPath(networkConfig.Network)
 	subnetName := resourceNameFromFullPath(networkConfig.Subnetwork)
-	flagStatus := false
-	if m.experimentsManager != nil {
-		flagStatus = m.experimentsManager.DirectLaunchBoolFlag(experiments.MultitenancyKCPEnableServerAcceptNetworkApiFieldFlag)
-		if flagStatus {
-			spec.Network = networkName
-			spec.Subnetwork = subnetName
-		}
+	if m.experimentsManager != nil && m.experimentsManager.DirectLaunchBoolFlag(experiments.MultitenancyKCPEnableServerAcceptNetworkApiFieldFlag) {
+		// Pass the network and subnetwork through as provided in the
+		// ProviderConfig. For Shared VPC these are full resource paths (e.g.
+		// projects/<host-project>/global/networks/<name>) and must be preserved,
+		// since the short name alone resolves against the service project.
+		spec.Network = networkConfig.Network
+		spec.Subnetwork = networkConfig.Subnetwork
 	}
+	// Kubernetes label values cannot contain "/", so the legacy side-channel
+	// labels keep using short resource names.
 	spec.Labels[multitenancy.VPCLabel] = networkName
 	spec.Labels[multitenancy.SubnetLabel] = subnetName
 	spec.PodRange = networkConfig.PodRange
