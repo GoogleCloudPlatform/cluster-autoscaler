@@ -16,6 +16,7 @@ package integration
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"time"
 
@@ -156,7 +157,10 @@ type TestConfig struct {
 	// Names of the Device Classes that will be deployed in the cluster.
 	DeviceClasses []string
 	// ExperimentEvaluator allows overriding the default experiment evaluator.
+	// When non-nil, it takes precedence over WithExperiments/WithoutExperiments/WithExperimentOverrides.
 	ExperimentEvaluator experiments.Evaluator
+	boolExperiments     map[string]bool
+	stringExperiments   map[string]string
 	// ProvisioningRequests to inject into the fake client.
 	ProvisioningRequests []*provreqwrapper.ProvisioningRequest
 	// GkeNetworkParamSets are populated into the networking matcher during test initialization.
@@ -258,19 +262,20 @@ func NewTestConfig() *TestConfig {
 	defaultCluster.NetworkConfig = deepCopyNetworkConfig(DefaultCluster.NetworkConfig)
 
 	return &TestConfig{
-		BaseOptions:         &defaultOpts,
-		OptionsOverrides:    []Option[*config.AutoscalingOptions]{},
-		CaVersion:           "35.140.0",
-		Cluster:             &defaultCluster,
-		ClusterOverrides:    []Option[*gke_api_beta.Cluster]{},
-		ProjectID:           defaultProject,
-		Location:            defaultLocation,
-		RegionToZones:       map[string][]string{defaultLocation: DefaultZones},
-		Reservations:        make(map[string][]*compute.Reservation),
-		InstanceTemplates:   make([]*compute.InstanceTemplate, 0),
-		CccCrds:             make([]*cccv1.ComputeClass, 0),
-		DeviceClasses:       DefaultDeviceClasses,
-		ExperimentEvaluator: experiments.NewNoopEvaluator(),
+		BaseOptions:       &defaultOpts,
+		OptionsOverrides:  []Option[*config.AutoscalingOptions]{},
+		CaVersion:         "35.140.0",
+		Cluster:           &defaultCluster,
+		ClusterOverrides:  []Option[*gke_api_beta.Cluster]{},
+		ProjectID:         defaultProject,
+		Location:          defaultLocation,
+		RegionToZones:     map[string][]string{defaultLocation: DefaultZones},
+		Reservations:      make(map[string][]*compute.Reservation),
+		InstanceTemplates: make([]*compute.InstanceTemplate, 0),
+		CccCrds:           make([]*cccv1.ComputeClass, 0),
+		DeviceClasses:     DefaultDeviceClasses,
+		boolExperiments:   make(map[string]bool),
+		stringExperiments: make(map[string]string),
 	}
 }
 
@@ -342,22 +347,52 @@ func (c *TestConfig) WithClusterOverrides(overrides ...Option[*gke_api_beta.Clus
 	return c
 }
 
-// WithExperiments allows enabling specific experiment flags.
+// WithExperiments merges enabled experiment flags on top of any existing defaults.
 func (c *TestConfig) WithExperiments(flags ...string) *TestConfig {
-	boolFlags := make(map[string]bool)
-	stringFlags := make(map[string]string)
 	for _, f := range flags {
-		boolFlags[f] = true
-		stringFlags[f] = "0.0.0" // By setting version to 0.0.0, the minimum version check will always pass
+		c.boolExperiments[f] = true
+		c.stringExperiments[f] = "0.0.0" // By setting version to 0.0.0, the minimum version check will always pass
 	}
-	c.ExperimentEvaluator = fake.NewEvaluator(boolFlags, stringFlags)
 	return c
 }
 
-// WithExperimentOverrides allows setting explicit boolean and string values for experiment flags.
-func (c *TestConfig) WithExperimentOverrides(boolFlags map[string]bool, stringFlags map[string]string) *TestConfig {
-	c.ExperimentEvaluator = fake.NewEvaluator(boolFlags, stringFlags)
+// WithoutExperiments disables specific experiment flags (useful with prod presets).
+func (c *TestConfig) WithoutExperiments(flags ...string) *TestConfig {
+	for _, f := range flags {
+		c.boolExperiments[f] = false
+		c.stringExperiments[f] = "999.999.999"
+	}
 	return c
+}
+
+// WithNoExperiments clears all configured experiment overrides (reverts to NoopEvaluator).
+func (c *TestConfig) WithNoExperiments() *TestConfig {
+	clear(c.boolExperiments)
+	clear(c.stringExperiments)
+	return c
+}
+
+// WithExperimentOverrides merges explicit boolean and string values for experiment flags.
+func (c *TestConfig) WithExperimentOverrides(boolFlags map[string]bool, stringFlags map[string]string) *TestConfig {
+	for k, v := range boolFlags {
+		c.boolExperiments[k] = v
+	}
+	for k, v := range stringFlags {
+		c.stringExperiments[k] = v
+	}
+	return c
+}
+
+// ResolveExperimentEvaluator returns an explicitly injected ExperimentEvaluator,
+// a fake.Evaluator built from merged experiment maps, or NoopEvaluator if none are set.
+func (c *TestConfig) ResolveExperimentEvaluator() experiments.Evaluator {
+	if c.ExperimentEvaluator != nil {
+		return c.ExperimentEvaluator
+	}
+	if len(c.boolExperiments) == 0 && len(c.stringExperiments) == 0 {
+		return experiments.NewNoopEvaluator()
+	}
+	return fake.NewEvaluator(maps.Clone(c.boolExperiments), maps.Clone(c.stringExperiments))
 }
 
 // WithExternalHardwareSoT configures the test to use the Kubernetes MachineConfig client as source of truth.
@@ -489,9 +524,12 @@ func (c *TestConfig) ResolveCluster() gke_api_beta.Cluster {
 		cluster = *c.Cluster
 		cluster.NetworkConfig = deepCopyNetworkConfig(c.Cluster.NetworkConfig)
 	}
-	if cluster.NetworkConfig == nil && c.ProjectID != "" {
-		cluster.NetworkConfig = &gke_api_beta.NetworkConfig{
-			Network: fmt.Sprintf("projects/%s/global/networks/default", c.ProjectID),
+	if c.ProjectID != "" {
+		if cluster.NetworkConfig == nil {
+			cluster.NetworkConfig = &gke_api_beta.NetworkConfig{}
+		}
+		if cluster.NetworkConfig.Network == "" {
+			cluster.NetworkConfig.Network = fmt.Sprintf("projects/%s/global/networks/default", c.ProjectID)
 		}
 	}
 
