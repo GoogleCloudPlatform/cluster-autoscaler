@@ -1263,6 +1263,89 @@ type nodeGroupDef struct {
 	isStable        bool
 }
 
+type unqueriableBlockedNodeGroup struct {
+	*gke.TestGkeNodeGroup
+	t *testing.T
+}
+
+func (g *unqueriableBlockedNodeGroup) Autoprovisioned(ctx context.Context) bool {
+	g.t.Helper()
+	g.t.Errorf("unexpected Autoprovisioned() call on error-blocked node group %q", g.Id())
+	return false
+}
+
+func (g *unqueriableBlockedNodeGroup) TargetSize(ctx context.Context) (int, error) {
+	g.t.Helper()
+	g.t.Errorf("unexpected TargetSize() call on error-blocked node group %q", g.Id())
+	return 0, fmt.Errorf("node group %q is blocked by server/forbidden error", g.Id())
+}
+
+func (g *unqueriableBlockedNodeGroup) IsStable(ctx context.Context) (bool, error) {
+	g.t.Helper()
+	g.t.Errorf("unexpected IsStable() call on error-blocked node group %q", g.Id())
+	return false, fmt.Errorf("node group %q is blocked by server/forbidden error", g.Id())
+}
+
+type unqueriableBlockedNodeGroupsProvider struct {
+	*gke.TestAutoprovisioningCloudProvider
+	t            *testing.T
+	blockedPools map[string]bool
+}
+
+func newUnqueriableBlockedNodeGroupsProvider(t *testing.T, base *gke.TestAutoprovisioningCloudProvider) *unqueriableBlockedNodeGroupsProvider {
+	t.Helper()
+	blockedPools := make(map[string]bool)
+	for _, ng := range base.NodeGroupsBlockedByServerError() {
+		testNG, ok := ng.(*gke.TestGkeNodeGroup)
+		if !ok {
+			t.Fatalf("base.NodeGroupsBlockedByServerError() element has type %T, want *gke.TestGkeNodeGroup", ng)
+		}
+		blockedPools[testNG.NodePoolName()] = true
+	}
+	return &unqueriableBlockedNodeGroupsProvider{
+		TestAutoprovisioningCloudProvider: base,
+		t:                                 t,
+		blockedPools:                      blockedPools,
+	}
+}
+
+func (p *unqueriableBlockedNodeGroupsProvider) wrapBlocked(groups []cloudprovider.NodeGroup) []cloudprovider.NodeGroup {
+	p.t.Helper()
+	wrapped := make([]cloudprovider.NodeGroup, len(groups))
+	for i, ng := range groups {
+		testNG, ok := ng.(*gke.TestGkeNodeGroup)
+		if !ok {
+			p.t.Fatalf("wrapBlocked(groups[%d]) has type %T, want *gke.TestGkeNodeGroup", i, ng)
+		}
+		if p.blockedPools[testNG.NodePoolName()] {
+			wrapped[i] = &unqueriableBlockedNodeGroup{TestGkeNodeGroup: testNG, t: p.t}
+		} else {
+			wrapped[i] = ng
+		}
+	}
+	return wrapped
+}
+
+func (p *unqueriableBlockedNodeGroupsProvider) NodeGroups(ctx context.Context) []cloudprovider.NodeGroup {
+	return p.wrapBlocked(p.TestAutoprovisioningCloudProvider.NodeGroups(ctx))
+}
+
+func (p *unqueriableBlockedNodeGroupsProvider) NodeGroupsBlockedByServerError() []cloudprovider.NodeGroup {
+	return p.wrapBlocked(p.TestAutoprovisioningCloudProvider.NodeGroupsBlockedByServerError())
+}
+
+func (p *unqueriableBlockedNodeGroupsProvider) NodeGroupsBlockedByNotFoundError() []cloudprovider.NodeGroup {
+	return p.wrapBlocked(p.TestAutoprovisioningCloudProvider.NodeGroupsBlockedByNotFoundError())
+}
+
+func (p *unqueriableBlockedNodeGroupsProvider) UseAutoprovisioningFeaturesForNodeGroup(ng cloudprovider.NodeGroup) bool {
+	p.t.Helper()
+	if _, ok := ng.(*unqueriableBlockedNodeGroup); ok {
+		p.t.Errorf("unexpected UseAutoprovisioningFeaturesForNodeGroup() call on error-blocked node group %q", ng.Id())
+	}
+	return p.TestAutoprovisioningCloudProvider.UseAutoprovisioningFeaturesForNodeGroup(ng)
+}
+
 func TestRemoveUnneededNodeGroups(t *testing.T) {
 	// Node autoprovisioning disabled for one of the migs
 	autoprovisioningEligibility := &gke.MockAutoprovisioningEligibility{}
@@ -1338,12 +1421,22 @@ func TestRemoveUnneededNodeGroups(t *testing.T) {
 			},
 		},
 		{
-			desc: "Delete blocked node pool with zero size and no nodes",
+			desc: "Not delete blocked node pool with zero size and no nodes",
 			nodeGroupsBlockedByServerError: []nodeGroupDef{
 				{nodePoolName: "np1", id: "ng1", size: 0, autoprovisioned: true, exist: true, isAutopilot: false, isStable: true},
 			},
+			expectedDelete: false,
+		},
+		{
+			desc: "Delete healthy unneeded node pool while another pool has a server-error blocked node group",
+			nodeGroupsBlockedByServerError: []nodeGroupDef{
+				{nodePoolName: "np1", id: "ng1", size: 0, autoprovisioned: true, exist: true, isAutopilot: false, isStable: true},
+			},
+			nodeGroups: []nodeGroupDef{
+				{nodePoolName: "np2", id: "ng2", size: 0, autoprovisioned: true, exist: true, isAutopilot: false, isStable: true},
+			},
 			expectedDelete: true,
-			allowedDeleted: []string{"ng1"},
+			allowedDeleted: []string{"ng2"},
 		},
 		{
 			desc: "Delete node-pool with missing node groups",
@@ -1422,13 +1515,14 @@ func TestRemoveUnneededNodeGroups(t *testing.T) {
 			for _, group := range tc.nodeGroupsBlockedByNotFoundError {
 				provider.AddNodeGroupBlockedByNotFoundError(group.nodePoolName, group.id, group.size, group.exist, group.autoprovisioned, "", group.isAutopilot, group.isStable)
 			}
+			cloudProvider := newUnqueriableBlockedNodeGroupsProvider(t, provider)
 			// Set up autoprovisioning manager.
 			processor := internal_customresources.NewProcessor(nodetemplate.NewCache(100))
-			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: provider})
+			processor.SetContext(&ca_context.AutoscalingContext{CloudProvider: cloudProvider})
 			computeClassLister := computeclass_lister.NewMockCrdLister([]computeclass.CRD{})
 			em := experiments.NewMockManager()
 			opts := AutoprovisioningNodeGroupManagerOptions{
-				CloudProvider:        provider,
+				CloudProvider:        cloudProvider,
 				Backoff:              gke_backoff.NewGkeBackoff(gke_backoff.Config{CustomResourceProcessor: processor, NpcLister: computeClassLister}),
 				Lister:               computeClassLister,
 				ExperimentsManager:   em,

@@ -535,12 +535,22 @@ func (m *AutoprovisioningNodeGroupManager) RemoveUnneededNodeGroups(ctx context.
 	if err != nil {
 		return nil, err
 	}
+	// MIGs blocked by server/forbidden errors cannot be safely queried; seed
+	// neededNodePools from them upfront so their pools stay protected without
+	// making GCE calls or aborting cleanup of other healthy pools.
+	neededNodePools := map[string]bool{}
+	for _, mig := range serverErrorNodeGroups {
+		neededNodePools[mig.NodePoolName()] = true
+	}
 	notFoundNodeGroupIds := nodeGroupIds(notFoundNodeGroups)
-	nodePoolMigs := slices.Concat(unblockedNodeGroups, serverErrorNodeGroups, notFoundNodeGroups)
+	nodePoolMigs := slices.Concat(unblockedNodeGroups, notFoundNodeGroups)
 
 	// Find candidates for deletion.
 	unneededNodeGroups := map[string]interfaces.AutoprovisionedNodeGroup{}
 	for _, nodePoolMig := range nodePoolMigs {
+		if neededNodePools[nodePoolMig.NodePoolName()] {
+			continue
+		}
 		if !nodePoolMig.Autoprovisioned(ctx) {
 			continue
 		}
@@ -574,7 +584,6 @@ func (m *AutoprovisioningNodeGroupManager) RemoveUnneededNodeGroups(ctx context.
 		unneededNodeGroups[nodePoolMig.Id()] = nodePoolMig
 	}
 	// If a group isn't a candidate, mark its node pool as needed.
-	neededNodePools := map[string]bool{}
 	for _, nodePoolMig := range nodePoolMigs {
 		if _, found := unneededNodeGroups[nodePoolMig.Id()]; !found {
 			neededNodePools[nodePoolMig.NodePoolName()] = true
