@@ -21,7 +21,6 @@ import (
 
 const (
 	zonalDomainDiscoveryName = "zonal-domain-discovery"
-	zonalExperimentName      = "PodTopologySpreadZonal::MinCAVersion"
 )
 
 type zonalCloudProvider interface {
@@ -41,7 +40,7 @@ func NewZonalDomainDiscovery(experimentsManager experiments.Manager, cp zonalClo
 }
 
 func (dd *zonalDomainDiscovery) EligiblePTSPods(pods []*apiv1.Pod) []PTSConfig {
-	if !dd.experimentsManager.EvaluateMinimumVersionFlagOrFailsafe(zonalExperimentName, false) {
+	if !dd.experimentsManager.EvaluateMinimumVersionFlagOrFailsafe(experiments.PodTopologySpreadZonalMinCAVersionFlag, false) {
 		return nil
 	}
 

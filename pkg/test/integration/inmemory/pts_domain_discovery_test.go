@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	options "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	ccc_builder "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/ccc"
 	pod "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/pod"
@@ -270,7 +271,7 @@ func TestZonalDomainDiscovery(t *testing.T) {
 			integration.WithClusterAutoProvisioningEnabled(),
 			integration.WithAutoprovisioningLocations("us-central1-a", "us-central1-b"),
 		).
-		WithExperiments("PodTopologySpreadZonal::MinCAVersion")
+		WithExperiments(experiments.PodTopologySpreadZonalMinCAVersionFlag)
 
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

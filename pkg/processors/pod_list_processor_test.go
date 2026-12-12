@@ -821,7 +821,7 @@ func TestPodTopologySpreadObservesPodState(t *testing.T) {
 				registry := fakepods.NewRegistry(map[types.UID]*v1beta1.CapacityBuffer{bufferPod.UID: buffer})
 				cbObserver := cb_metrics.NewFakePodStateObserver(systempods.NewClassifier([]string{metav1.NamespaceSystem}), bufferMetrics, registry, clock.RealClock{}, false)
 
-				em := experiments.NewMockManager("PodTopologySpreadZonal::MinCAVersion")
+				em := experiments.NewMockManager(experiments.PodTopologySpreadZonalMinCAVersionFlag)
 				pts := podtopologyspread.NewPodTopologySpreadProcessor(
 					[]podtopologyspread.PTSDomainDiscovery{
 						podtopologyspread.NewZonalDomainDiscovery(em, mockZonalCloudProvider{zones: []string{"us-central1-a", "us-central1-b"}}),

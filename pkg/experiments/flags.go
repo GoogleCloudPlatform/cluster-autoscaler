@@ -83,6 +83,7 @@ const ResizableVmChurnCircuitBreakerFlag = "AutopilotResizableVM::LookaheadChurn
 
 const PodTopologySpreadCCCMinCAVersionFlag = "PodTopologySpreadCCC::MinCAVersion"
 const PodTopologySpreadNodeBasedMinCAVersionFlag = "PodTopologySpreadNodeBased::MinCAVersion"
+const PodTopologySpreadZonalMinCAVersionFlag = "PodTopologySpreadZonal::MinCAVersion"
 
 const ComputeClassMinCapacityEnabledFlag = "ComputeClassMinCapacity::Enabled"
 const ComputeClassMinCapacityMinCAVersionFlag = "ComputeClassMinCapacity::MinCAVersion"

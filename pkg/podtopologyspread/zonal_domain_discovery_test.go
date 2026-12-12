@@ -190,7 +190,7 @@ func TestNewZonalDomainDiscovery(t *testing.T) {
 			cp := gke.NewTestAutoprovisioningCloudProviderBuilder().WithAutoprovisioningLocations(zones...).Build()
 			exps := []string{}
 			if !tc.experimentDisabled {
-				exps = []string{zonalExperimentName}
+				exps = []string{experiments.PodTopologySpreadZonalMinCAVersionFlag}
 			}
 			dd := NewZonalDomainDiscovery(experiments.NewMockManager(exps...), cp)
 
