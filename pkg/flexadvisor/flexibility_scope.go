@@ -153,8 +153,7 @@ func (w *scopeWorker) run(ctx context.Context) {
 			if !IsFlexAdvisorShardBasedScheduling(w.experimentsManager) {
 				continue
 			}
-			// Potentially do faster `usualInterval * 0.5` refresh if we switched to fast polling
-			if w.scope.getPollingSpeed() == pollingSpeedFast && w.clock.Since(w.scope.getLastRefreshAttemptAt()) >= w.currentRefreshInterval()/2 {
+			if w.scope.getPollingSpeed() == pollingSpeedFast && w.clock.Since(w.scope.getLastRefreshAttemptAt()) >= w.currentRefreshInterval() {
 				w.refreshScope(ctx)
 			}
 		case decision := <-w.provisioningDecisionChan:

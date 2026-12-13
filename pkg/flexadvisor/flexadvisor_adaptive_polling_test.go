@@ -41,6 +41,21 @@ func adaptivePollingTestManager(shardBased bool, stringFlags map[string]string) 
 	return experiments.NewMockManagerWithOptions(version.Version{}, nil, sf)
 }
 
+type periodicLoopOptions struct {
+	period         time.Duration
+	activeDuration time.Duration
+	until          time.Duration
+}
+
+func simulatePeriodicLoops(f *flexAdvisor, at func(target time.Duration), opts periodicLoopOptions) {
+	for loopStart := time.Duration(0); loopStart <= opts.until; loopStart += opts.period {
+		at(loopStart)
+		f.ActivateFastPolling(testScopeKey)
+		at(loopStart + opts.activeDuration)
+		f.DeactivateFastPolling(testScopeKey)
+	}
+}
+
 func TestFlexAdvisor_AdaptivePollingCadence(t *testing.T) {
 	testCases := []struct {
 		name               string
@@ -112,7 +127,7 @@ func TestFlexAdvisor_AdaptivePollingCadence(t *testing.T) {
 			},
 		},
 		{
-			name:               "transition slow to fast at t=4s (less than 5s half-interval since last try) - does not refresh immediately, resets remaining timer to 6s (fires at t=10s)",
+			name:               "transition slow to fast at t=4s (less than 10s fast interval since last try) - does not refresh immediately, resets remaining timer to 6s (fires at t=10s)",
 			experimentsManager: adaptivePollingTestManager(true, nil),
 			scenario: func(t *testing.T, f *flexAdvisor, at func(target time.Duration)) {
 				at(4 * time.Second)
@@ -126,7 +141,7 @@ func TestFlexAdvisor_AdaptivePollingCadence(t *testing.T) {
 			},
 		},
 		{
-			name:               "transition slow to fast at t=6s (at least 5s half-interval since last try) - triggers immediate refresh at t=6s, then refreshes every 10s",
+			name:               "transition slow to fast at t=6s (past half-interval, less than 10s fast interval since last try) - does not refresh immediately, resets remaining timer to 4s (fires at t=10s)",
 			experimentsManager: adaptivePollingTestManager(true, nil),
 			scenario: func(t *testing.T, f *flexAdvisor, at func(target time.Duration)) {
 				at(6 * time.Second)
@@ -135,9 +150,8 @@ func TestFlexAdvisor_AdaptivePollingCadence(t *testing.T) {
 			},
 			wantFetchTimes: []time.Duration{
 				0,
-				6 * time.Second,
-				16 * time.Second,
-				26 * time.Second,
+				10 * time.Second,
+				20 * time.Second,
 			},
 		},
 		{
@@ -195,7 +209,7 @@ func TestFlexAdvisor_AdaptivePollingCadence(t *testing.T) {
 			},
 		},
 		{
-			name:               "single-shard 10s loops with 800ms GCE RPC latency - half-interval wakeup triggers immediately at t=10s and t=20s without stretching to 20s",
+			name:               "single-shard 10s loops with 800ms GCE RPC latency - skips refresh at t=10s (9.2s since last try finished) and refreshes at t=20s",
 			experimentsManager: adaptivePollingTestManager(true, nil),
 			fetchLatency:       800 * time.Millisecond,
 			scenario: func(t *testing.T, f *flexAdvisor, at func(target time.Duration)) {
@@ -216,12 +230,65 @@ func TestFlexAdvisor_AdaptivePollingCadence(t *testing.T) {
 			},
 			wantFetchTimes: []time.Duration{
 				0,
-				10 * time.Second,
 				20 * time.Second,
 			},
 		},
 		{
-			name:               "failed refresh followed by ActivateFastPolling at t=2s (less than 5s half-interval since last try) - does not retry immediately, fires at t=10s",
+			name:               "single-shard 6s loops with 10s and 20s intervals - refreshes every second loop (12s) and never sooner than 10s",
+			experimentsManager: adaptivePollingTestManager(true, nil),
+			scenario: func(t *testing.T, f *flexAdvisor, at func(target time.Duration)) {
+				simulatePeriodicLoops(f, at, periodicLoopOptions{
+					period:         6 * time.Second,
+					activeDuration: 100 * time.Millisecond,
+					until:          36 * time.Second,
+				})
+			},
+			wantFetchTimes: []time.Duration{
+				0,
+				12 * time.Second,
+				24 * time.Second,
+				36 * time.Second,
+			},
+		},
+		{
+			name:               "single-shard 6s loops with 10s and 20s intervals and 2.5s GCE RPC latency - waits for third loop (18s) within 30s staleness threshold",
+			experimentsManager: adaptivePollingTestManager(true, nil),
+			fetchLatency:       2500 * time.Millisecond,
+			scenario: func(t *testing.T, f *flexAdvisor, at func(target time.Duration)) {
+				simulatePeriodicLoops(f, at, periodicLoopOptions{
+					period:         6 * time.Second,
+					activeDuration: 100 * time.Millisecond,
+					until:          36 * time.Second,
+				})
+				at(39 * time.Second)
+			},
+			wantFetchTimes: []time.Duration{
+				0,
+				18 * time.Second,
+				36 * time.Second,
+			},
+		},
+		{
+			name: "single-shard 6s loops with 30s and 40s intervals - refreshes every fifth loop (30s) and never sooner than 30s",
+			experimentsManager: adaptivePollingTestManager(true, map[string]string{
+				experiments.FlexAdvisorScopeRefreshIntervalSecondsFlag:        "30",
+				experiments.FlexAdvisorAdaptivePollingSlowIntervalSecondsFlag: "40",
+			}),
+			scenario: func(t *testing.T, f *flexAdvisor, at func(target time.Duration)) {
+				simulatePeriodicLoops(f, at, periodicLoopOptions{
+					period:         6 * time.Second,
+					activeDuration: 100 * time.Millisecond,
+					until:          60 * time.Second,
+				})
+			},
+			wantFetchTimes: []time.Duration{
+				0,
+				30 * time.Second,
+				60 * time.Second,
+			},
+		},
+		{
+			name:               "failed refresh followed by ActivateFastPolling at t=2s (less than 10s fast interval since last try) - does not retry immediately, fires at t=10s",
 			experimentsManager: adaptivePollingTestManager(true, nil),
 			fetchErr:           fmt.Errorf("simulated GCE outage"),
 			scenario: func(t *testing.T, f *flexAdvisor, at func(target time.Duration)) {
@@ -313,6 +380,14 @@ func TestFlexAdvisor_AdaptivePollingCadence(t *testing.T) {
 				got := append([]time.Duration(nil), fetchTimes...)
 				mu.Unlock()
 				assert.Equal(t, tc.wantFetchTimes, got)
+
+				// Every table case configures slow >= fast, so consecutive refresh starts
+				// must always be separated by at least fastInterval + fetchLatency
+				// (lastRefreshAttemptAt is stamped when each refresh completes).
+				minSpacing := getRefreshIntervalForPollingSpeed(tc.experimentsManager, pollingSpeedFast) + tc.fetchLatency
+				for i := 1; i < len(got); i++ {
+					assert.GreaterOrEqual(t, got[i]-got[i-1], minSpacing, "refreshes %d and %d (%v -> %v) occurred closer than minimum spacing %v", i-1, i, got[i-1], got[i], minSpacing)
+				}
 			})
 		})
 	}
