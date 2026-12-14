@@ -23,14 +23,18 @@ import (
 )
 
 // PodRequests calculates Pod requests using a common resource helper shared with the scheduler
-// TODO(b/393348297): replace with CA OSS utils/pod.PodRequests once vendored CA has https://github.com/kubernetes/autoscaler/pull/8049
+// TODO(b/393348297): replace with CA OSS utils/pod.PodRequests once vendored CA also forwards
+// InPlacePodLevelResourcesVerticalScaling (https://github.com/kubernetes-sigs/cluster-autoscaler/pull/356,
+// b/596967586); PR #8049 alone omits this gate.
 func PodRequests(pod *v1.Pod) v1.ResourceList {
 	inPlacePodVerticalScalingEnabled := utilfeature.DefaultFeatureGate.Enabled(features.InPlacePodVerticalScaling)
 	podLevelResourcesEnabled := utilfeature.DefaultFeatureGate.Enabled(features.PodLevelResources)
+	inPlacePodLevelResourcesVerticalScalingEnabled := utilfeature.DefaultFeatureGate.Enabled(features.InPlacePodLevelResourcesVerticalScaling)
 
 	return resourcehelper.PodRequests(pod, resourcehelper.PodResourcesOptions{
-		UseStatusResources:    inPlacePodVerticalScalingEnabled,
-		SkipPodLevelResources: !podLevelResourcesEnabled,
+		UseStatusResources: inPlacePodVerticalScalingEnabled,
+		InPlacePodLevelResourcesVerticalScalingEnabled: inPlacePodLevelResourcesVerticalScalingEnabled,
+		SkipPodLevelResources:                          !podLevelResourcesEnabled,
 	})
 }
 

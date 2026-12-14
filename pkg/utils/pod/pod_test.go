@@ -15,11 +15,15 @@
 package pod
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	"k8s.io/kubernetes/pkg/features"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
@@ -60,6 +64,124 @@ func TestGetMissingPods(t *testing.T) {
 			if diff := cmp.Diff(tc.wantMissing, missing); diff != "" {
 				t.Errorf("GetMissingPods returned unexpected diff (-want +got):\n%s", diff)
 			}
+		})
+	}
+}
+
+func TestPodRequests(t *testing.T) {
+	testCases := []struct {
+		name string
+		pod  *v1.Pod
+		want v1.ResourceList
+	}{
+		{
+			name: "shrunk container with stale pod-level status memory uses pod-level status",
+			pod:  shrunkContainer(),
+			want: resList("500m", "4Gi"),
+		},
+		{
+			name: "pod-level shrink keeps higher pod status requests",
+			pod: podLevel(resList("500m", "1Gi"), resList("500m", "2Gi"), func(p *v1.Pod) {
+				p.Status.AllocatedResources = resList("500m", "1Gi")
+			}),
+			want: resList("500m", "2Gi"),
+		},
+		{
+			name: "pod-level infeasible resize ignores unallocated spec increase",
+			pod:  podLevel(resList("4", "8Gi"), resList("1", "2Gi"), withResizePending(v1.PodReasonInfeasible)),
+			want: resList("1", "2Gi"),
+		},
+		{
+			name: "pod-level deferred resize increase uses higher spec requests",
+			pod:  podLevel(resList("4", "8Gi"), resList("1", "2Gi"), withResizePending(v1.PodReasonDeferred)),
+			want: resList("4", "8Gi"),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := PodRequests(tc.pod)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("PodRequests(%q) mismatch (-want +got):\n%s", tc.name, diff)
+			}
+		})
+	}
+}
+
+func TestPodRequests_FeatureGateDisabled(t *testing.T) {
+	orig := utilfeature.DefaultFeatureGate.Enabled(features.InPlacePodLevelResourcesVerticalScaling)
+	disableFlag := fmt.Sprintf("%s=false", features.InPlacePodLevelResourcesVerticalScaling)
+	if err := utilfeature.DefaultMutableFeatureGate.Set(disableFlag); err != nil {
+		t.Fatalf("utilfeature.DefaultMutableFeatureGate.Set(%q) failed: %v", disableFlag, err)
+	}
+	restoreFlag := fmt.Sprintf("%s=%t", features.InPlacePodLevelResourcesVerticalScaling, orig)
+	t.Cleanup(func() {
+		if err := utilfeature.DefaultMutableFeatureGate.Set(restoreFlag); err != nil {
+			t.Errorf("utilfeature.DefaultMutableFeatureGate.Set(%q) failed: %v", restoreFlag, err)
+		}
+	})
+
+	got := PodRequests(shrunkContainer())
+	want := resList("500m", "1Gi")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("PodRequests() with %s mismatch (-want +got):\n%s", disableFlag, diff)
+	}
+}
+
+func resList(cpu, memory string) v1.ResourceList {
+	return v1.ResourceList{
+		v1.ResourceCPU:    resource.MustParse(cpu),
+		v1.ResourceMemory: resource.MustParse(memory),
+	}
+}
+
+func shrunkContainer() *v1.Pod {
+	return &v1.Pod{
+		Spec: v1.PodSpec{
+			Containers: []v1.Container{
+				{
+					Name:      "app",
+					Resources: v1.ResourceRequirements{Requests: resList("500m", "1Gi")},
+				},
+			},
+		},
+		Status: v1.PodStatus{
+			ContainerStatuses: []v1.ContainerStatus{
+				{
+					Name:               "app",
+					AllocatedResources: resList("500m", "1Gi"),
+					Resources:          &v1.ResourceRequirements{Requests: resList("500m", "1Gi")},
+				},
+			},
+			AllocatedResources: resList("500m", "1Gi"),
+			Resources:          &v1.ResourceRequirements{Requests: resList("500m", "4Gi")},
+		},
+	}
+}
+
+func podLevel(specReqs, statusReqs v1.ResourceList, mutate ...func(*v1.Pod)) *v1.Pod {
+	p := &v1.Pod{
+		Spec: v1.PodSpec{
+			Resources:  &v1.ResourceRequirements{Requests: specReqs},
+			Containers: []v1.Container{{Name: "app"}},
+		},
+		Status: v1.PodStatus{
+			AllocatedResources: statusReqs,
+			Resources:          &v1.ResourceRequirements{Requests: statusReqs},
+		},
+	}
+	for _, fn := range mutate {
+		fn(p)
+	}
+	return p
+}
+
+func withResizePending(reason string) func(*v1.Pod) {
+	return func(p *v1.Pod) {
+		p.Status.Conditions = append(p.Status.Conditions, v1.PodCondition{
+			Type:   v1.PodResizePending,
+			Status: v1.ConditionTrue,
+			Reason: reason,
 		})
 	}
 }
