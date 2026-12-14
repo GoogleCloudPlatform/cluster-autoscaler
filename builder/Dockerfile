@@ -78,7 +78,7 @@ RUN curl -fLO https://github.com/helm-unittest/helm-unittest/releases/download/v
 
 
 ARG PROTOC_GEN_GO_VERSION=v1.36.12
-ARG GOLANGCI_LINT_VERSION=v2.9.0
+ARG GOLANGCI_LINT_VERSION=v2.16.0
 ARG MISSPEL_VERSION=v0.3.4
 ARG GOTESTSUM_VERSION=v1.13.0
 RUN \
