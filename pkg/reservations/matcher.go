@@ -57,6 +57,7 @@ const (
 	NodeGroupNotConvertibleToMig             = "Nodegroup - %v cannot be converted to MIG"
 	TPUShapeMissing                          = "node group has no TPU type (%q) or topology (%q), required to match an aggregate reservation"
 	TPUCountInvalid                          = "invalid TPU count %d for machine type %s: %v"
+	InstancePropertiesMissing                = "reservation is missing specific reservation instance properties"
 )
 
 // MatchingUnusedReservations sums up all the unused reservations that match the given node group
@@ -173,6 +174,9 @@ type NodeShape struct {
 
 // MatchSpecificReservationShape determines whether reservation matches specific machine shape including accelerator and local SSD including reasoning when they don't match.
 func MatchSpecificReservationShapeWithReasons(provider machineConfigProvider, rsv *reservation.Reservation, nodeShape NodeShape, acceleratorStrictRequests bool) []string {
+	if rsv.SpecificReservation == nil || rsv.SpecificReservation.InstanceProperties == nil {
+		return []string{InstancePropertiesMissing}
+	}
 	ip := rsv.SpecificReservation.InstanceProperties
 
 	var noMatchReasons []string

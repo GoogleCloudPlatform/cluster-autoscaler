@@ -927,6 +927,13 @@ func TestMatchSpecificReservationShape(t *testing.T) {
 	}
 }
 
+func TestMatchSpecificReservationShapeWithReasonsMissingInstanceProperties(t *testing.T) {
+	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().Build()
+	for _, rsv := range []*reservation.Reservation{{}, {SpecificReservation: &reservation.SpecificReservation{}}} {
+		assert.Equal(t, []string{InstancePropertiesMissing}, MatchSpecificReservationShapeWithReasons(provider, rsv, NodeShape{}, true))
+	}
+}
+
 func TestMatchAggregateReservation(t *testing.T) {
 	tests := map[string]struct {
 		tpuType     string
