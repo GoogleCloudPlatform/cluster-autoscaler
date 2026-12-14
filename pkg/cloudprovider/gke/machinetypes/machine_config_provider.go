@@ -151,14 +151,7 @@ func (p *MachineConfigProvider) AllMachinePricingFamilies() []MachineFamily {
 
 // AllAutoprovisionedCustomTypes returns a set of all predefined custom machine types suitable for autoprovisioning.
 func (p *MachineConfigProvider) AllAutoprovisionedCustomTypes() map[string]bool {
-	allMachineFamilies := p.cache.machineFamilies()
-	result := make(map[string]bool, len(allMachineFamilies))
-	for _, family := range allMachineFamilies {
-		for _, machineType := range family.CustomAutoprovisionedMachineTypes(NoConstraints) {
-			result[machineType.Name] = true
-		}
-	}
-	return result
+	return p.cache.autoprovisionedCustomTypes()
 }
 
 // AllResizableMachineFamilies returns all resizable machine families.

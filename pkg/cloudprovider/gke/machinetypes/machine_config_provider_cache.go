@@ -15,14 +15,16 @@
 package machinetypes
 
 import (
+	"maps"
 	"sync"
 )
 
 // machineConfigurationCache holds the machine configuration currently served by
 // the MachineConfigProvider.
 type machineConfigurationCache struct {
-	lock   sync.RWMutex
-	config machineConfiguration
+	lock        sync.RWMutex
+	config      machineConfiguration
+	customTypes map[string]bool
 }
 
 type machineConfiguration struct {
@@ -50,6 +52,7 @@ func (cache *machineConfigurationCache) update(newConfig machineConfiguration) {
 	defer cache.lock.Unlock()
 
 	cache.config = newConfig
+	cache.customTypes = nil
 }
 
 func (cache *machineConfigurationCache) machineFamilies() map[string]MachineFamily {
@@ -57,6 +60,32 @@ func (cache *machineConfigurationCache) machineFamilies() map[string]MachineFami
 	defer cache.lock.RUnlock()
 
 	return cache.config.families
+}
+
+func (cache *machineConfigurationCache) autoprovisionedCustomTypes() map[string]bool {
+	cache.lock.RLock()
+	cached := cache.customTypes
+	cache.lock.RUnlock()
+	if cached != nil {
+		return maps.Clone(cached)
+	}
+
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	if cache.customTypes == nil {
+		cache.customTypes = computeAutoprovisionedCustomTypes(cache.config.families)
+	}
+	return maps.Clone(cache.customTypes)
+}
+
+func computeAutoprovisionedCustomTypes(families map[string]MachineFamily) map[string]bool {
+	result := make(map[string]bool)
+	for _, family := range families {
+		for name := range family.CustomAutoprovisionedMachineTypes(NoConstraints) {
+			result[name] = true
+		}
+	}
+	return result
 }
 
 func defaultMachineConfiguration() machineConfiguration {
@@ -135,6 +164,10 @@ func (mixedCache *mixedMachineConfigurationCache) emitMetrics(newSources map[str
 
 func (mixedCache *mixedMachineConfigurationCache) machineFamilies() map[string]MachineFamily {
 	return mixedCache.coreCache.machineFamilies()
+}
+
+func (mixedCache *mixedMachineConfigurationCache) autoprovisionedCustomTypes() map[string]bool {
+	return mixedCache.coreCache.autoprovisionedCustomTypes()
 }
 
 func (mixedCache *mixedMachineConfigurationCache) pricingFamilies() map[string]MachineFamily {
