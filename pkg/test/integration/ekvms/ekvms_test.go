@@ -19,7 +19,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -38,159 +37,16 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	k8stesting "k8s.io/client-go/testing"
 	osconfig "k8s.io/gke-autoscaling/cluster-autoscaler/config"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/resizablevms"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config"
-	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/nodesizerecommender"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/operationtracker"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/preemption"
 	ekvmsize "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
-	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	integration_synctest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/synctest"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/cluster-autoscaler/pkg/core"
 	kube_test "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
-
-type resizeCall struct {
-	instance             gce.GceRef
-	desiredCpuMillicores int64
-	desiredMemoryKb      int64
-}
-
-type fakeResizableVmClient struct {
-	mu          sync.Mutex
-	defaultSize ekvmsize.VmSize
-	states      map[gce.GceRef]ekvmtypes.ResizableVmState
-	bulkCalls   int
-	getCalls    int
-	resizeCalls []resizeCall
-	bulkErr     error
-	getErr      error
-	resizeErr   error
-}
-
-func newFakeResizableVmClient(defaultSize ekvmsize.VmSize) *fakeResizableVmClient {
-	return &fakeResizableVmClient{
-		defaultSize: defaultSize,
-		states:      make(map[gce.GceRef]ekvmtypes.ResizableVmState),
-	}
-}
-
-func (f *fakeResizableVmClient) ResizeVm(_ context.Context, instance gce.GceRef, desiredCpuMillicores, desiredMemoryKb int64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.resizeCalls = append(f.resizeCalls, resizeCall{
-		instance:             instance,
-		desiredCpuMillicores: desiredCpuMillicores,
-		desiredMemoryKb:      desiredMemoryKb,
-	})
-	if f.resizeErr != nil {
-		return f.resizeErr
-	}
-	f.states[instance] = ekvmtypes.ResizableVmState{
-		Size: ekvmsize.VmSize{
-			MilliCpus: desiredCpuMillicores,
-			KBytes:    desiredMemoryKb,
-		},
-		Status: ekvmtypes.ResizeStatusAtIntent,
-	}
-	return nil
-}
-
-func (f *fakeResizableVmClient) GetCurrentResizableVmState(_ resizablevms.MaxResizableVmSizeProvider, instance gce.GceRef) (ekvmtypes.ResizableVmState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.getCalls++
-	if f.getErr != nil {
-		return ekvmtypes.ResizableVmState{}, f.getErr
-	}
-	if state, ok := f.states[instance]; ok {
-		return state, nil
-	}
-	return ekvmtypes.ResizableVmState{
-		Size:   f.defaultSize,
-		Status: ekvmtypes.ResizeStatusAtIntent,
-	}, nil
-}
-
-func (f *fakeResizableVmClient) BulkFetchCurrentResizableVmStates(_ resizablevms.MaxResizableVmSizeProvider, _, _ string) (map[gce.GceRef]ekvmtypes.ResizableVmState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.bulkCalls++
-	if f.bulkErr != nil {
-		return nil, f.bulkErr
-	}
-	out := make(map[gce.GceRef]ekvmtypes.ResizableVmState, len(f.states))
-	for k, v := range f.states {
-		out[k] = v
-	}
-	return out, nil
-}
-
-func (f *fakeResizableVmClient) getResizeCalls() []resizeCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]resizeCall, len(f.resizeCalls))
-	copy(out, f.resizeCalls)
-	return out
-}
-
-func (f *fakeResizableVmClient) getCounts() (bulkCalls, getCalls int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.bulkCalls, f.getCalls
-}
-
-type staticNodeSizeRecommender struct {
-	mu        sync.Mutex
-	maxSize   ekvmsize.VmSize
-	seenNodes map[string]bool
-}
-
-func newStaticNodeSizeRecommender(maxSize ekvmsize.VmSize) *staticNodeSizeRecommender {
-	return &staticNodeSizeRecommender{
-		maxSize:   maxSize,
-		seenNodes: make(map[string]bool),
-	}
-}
-
-func (s *staticNodeSizeRecommender) SetLocations(_ []string) {}
-
-func (s *staticNodeSizeRecommender) MaxSize(node *apiv1.Node) *nodesizerecommender.MaxSizeRecommendation {
-	if node != nil {
-		s.mu.Lock()
-		if s.seenNodes == nil {
-			s.seenNodes = make(map[string]bool)
-		}
-		s.seenNodes[node.Name] = true
-		s.mu.Unlock()
-	}
-	return &nodesizerecommender.MaxSizeRecommendation{
-		VmSize:       s.maxSize,
-		CreationTime: time.Now(),
-	}
-}
-
-func (s *staticNodeSizeRecommender) hasSeenNode(nodeName string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.seenNodes[nodeName]
-}
-
-func (s *staticNodeSizeRecommender) factory() nodesizerecommender.RecommenderFactory {
-	return func(internalopts.AutoscalingOptions, nodesizerecommender.InstanceFetcher, config.StringFlagEvaluator) (nodesizerecommender.NodeSizeRecommender, error) {
-		return s, nil
-	}
-}
-
-func staticRecommenderFactory(maxSize ekvmsize.VmSize) nodesizerecommender.RecommenderFactory {
-	return newStaticNodeSizeRecommender(maxSize).factory()
-}
 
 func ekNodePool(name string, initialCount, maxCount int, extraLabels map[string]string) *gke_api_beta.NodePool {
 	return ekNodePoolWithOpts(name, nodePoolOpts{
@@ -199,11 +55,6 @@ func ekNodePool(name string, initialCount, maxCount int, extraLabels map[string]
 		max:         maxCount,
 		extraLabels: extraLabels,
 	})
-}
-
-func waitForEkNodeReady(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, autoscaler core.Autoscaler, recommender *staticNodeSizeRecommender) string {
-	t.Helper()
-	return waitForEkNodesReady(ctx, t, infra, autoscaler, 1, recommender.hasSeenNode)[0]
 }
 
 func findNodeBalloonPod(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, nodeName string) *apiv1.Pod {
@@ -250,8 +101,8 @@ func TestEkvmsUpsizeAndBalloonPodIppr(t *testing.T) {
 				// Start the ek-standard-8 VM at a downsized state (2 vCPU, 8 GiB) with max recommended size 8 vCPU, 32 GiB.
 				initialVmSize := ekvmsize.VmSize{MilliCpus: 2000, KBytes: 8 * ekvmsize.GiBToKiB}
 				maxVmSize := ekvmsize.VmSize{MilliCpus: 8000, KBytes: 32 * ekvmsize.GiBToKiB}
-				rvClient := newFakeResizableVmClient(initialVmSize)
-				recommender := newStaticNodeSizeRecommender(maxVmSize)
+				infra.Fakes.ResizableVmClient.SetDefaultSize(initialVmSize)
+				infra.Fakes.NodeSizeRecommender.SetDefaultMaxSize(maxVmSize)
 
 				np := ekNodePool("ek-pool", 1, 3, nil)
 				np.Version = tc.nodeVersion
@@ -259,13 +110,11 @@ func TestEkvmsUpsizeAndBalloonPodIppr(t *testing.T) {
 				cfg := integration.NewTestConfig().
 					WithClusterOverrides(integration.WithCurrentMasterVersion("1.37.1-gke.3020000")).
 					WithNodePools(np).
-					WithResizableVmClient(rvClient).
-					WithNodeSizeRecommenderFactory(recommender.factory()).
 					WithExperiments(experiments.BalloonPodIpprResizeMinCAVersionFlag).
 					WithOverrides(integration.WithEkvmsEnabled(true))
 
 				autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
-				ekNodeName := waitForEkNodeReady(ctx, t, infra, autoscaler, recommender)
+				ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
 				initialBP := findNodeBalloonPod(ctx, t, infra, ekNodeName)
 				if initialBP == nil {
 					t.Fatalf("expected initial balloon pod on node %q", ekNodeName)
@@ -281,9 +130,9 @@ func TestEkvmsUpsizeAndBalloonPodIppr(t *testing.T) {
 				time.Sleep(150 * time.Millisecond)
 				synctest.Wait()
 
-				calls := rvClient.getResizeCalls()
+				calls := infra.Fakes.ResizableVmClient.ResizeCalls()
 				if assert.GreaterOrEqual(t, len(calls), 1, "expected ResizableVmClient.ResizeVm to be called to upsize the EK node") {
-					assert.Greater(t, calls[0].desiredCpuMillicores, initialVmSize.MilliCpus)
+					assert.Greater(t, calls[0].DesiredCPUMillicores, initialVmSize.MilliCpus)
 				}
 
 				afterBP := findNodeBalloonPod(ctx, t, infra, ekNodeName)
@@ -316,9 +165,9 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 			infra := integration.SetupInfrastructure(ctx, t)
 
 			maxVmSize := ekvmsize.VmSize{MilliCpus: 8000, KBytes: 32 * ekvmsize.GiBToKiB}
-			rvClient := newFakeResizableVmClient(maxVmSize)
-			rvClient.bulkErr = errors.New("simulated BulkFetchCurrentResizableVmStates error")
-			rvClient.getErr = errors.New("simulated GetCurrentResizableVmState error")
+			infra.Fakes.ResizableVmClient.SetBulkFetchError(errors.New("simulated BulkFetchCurrentResizableVmStates error"))
+			infra.Fakes.ResizableVmClient.SetGetError(errors.New("simulated GetCurrentResizableVmState error"))
+			infra.Fakes.NodeSizeRecommender.SetDefaultMaxSize(maxVmSize)
 
 			pod := kube_test.BuildTestPod("pending-pod", 1000, 1*1024*1024*1024, kube_test.MarkUnschedulable())
 			pod.Namespace = "default"
@@ -326,8 +175,6 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 
 			cfg := integration.NewTestConfig().
 				WithNodePools(ekNodePool("ek-pool", 1, 3, nil)).
-				WithResizableVmClient(rvClient).
-				WithNodeSizeRecommenderFactory(staticRecommenderFactory(maxVmSize)).
 				WithOverrides(integration.WithEkvmsEnabled(true))
 
 			autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
@@ -335,12 +182,12 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 			for range 5 {
 				time.Sleep(50 * time.Millisecond)
 				synctest.Wait()
-				bulkCalls, getCalls := rvClient.getCounts()
+				bulkCalls, getCalls, _ := infra.Fakes.ResizableVmClient.CallCounts()
 				if bulkCalls >= 1 && getCalls >= 1 {
 					break
 				}
 			}
-			bulkCalls, getCalls := rvClient.getCounts()
+			bulkCalls, getCalls, _ := infra.Fakes.ResizableVmClient.CallCounts()
 			assert.GreaterOrEqual(t, bulkCalls, 1)
 			assert.GreaterOrEqual(t, getCalls, 1)
 
@@ -357,19 +204,17 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 
 			initialVmSize := ekvmsize.VmSize{MilliCpus: 2000, KBytes: 8 * ekvmsize.GiBToKiB}
 			maxVmSize := ekvmsize.VmSize{MilliCpus: 8000, KBytes: 32 * ekvmsize.GiBToKiB}
-			rvClient := newFakeResizableVmClient(initialVmSize)
-			rvClient.resizeErr = errors.New("simulated GCE ResizeVm failure")
-			recommender := newStaticNodeSizeRecommender(maxVmSize)
+			infra.Fakes.ResizableVmClient.SetDefaultSize(initialVmSize)
+			infra.Fakes.ResizableVmClient.SetResizeError(errors.New("simulated GCE ResizeVm failure"))
+			infra.Fakes.NodeSizeRecommender.SetDefaultMaxSize(maxVmSize)
 
 			cfg := integration.NewTestConfig().
 				WithNodePools(ekNodePool("ek-pool", 1, 3, nil)).
-				WithResizableVmClient(rvClient).
-				WithNodeSizeRecommenderFactory(recommender.factory()).
 				WithOverrides(integration.WithEkvmsEnabled(true))
 
 			autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
 
-			waitForEkNodeReady(ctx, t, infra, autoscaler, recommender)
+			waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)
 
 			pod := kube_test.BuildTestPod("ek-upsize-fail-pod", 3000, 4*1024*1024*1024, kube_test.MarkUnschedulable())
 			pod.Namespace = "default"
@@ -379,11 +224,11 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 			for range 5 {
 				time.Sleep(50 * time.Millisecond)
 				synctest.Wait()
-				if len(rvClient.getResizeCalls()) >= 1 {
+				if len(infra.Fakes.ResizableVmClient.ResizeCalls()) >= 1 {
 					break
 				}
 			}
-			assert.GreaterOrEqual(t, len(rvClient.getResizeCalls()), 1, "expected ResizeVm to be attempted")
+			assert.GreaterOrEqual(t, len(infra.Fakes.ResizableVmClient.ResizeCalls()), 1, "expected ResizeVm to be attempted")
 
 			// Subsequent RunOnce after ResizeVm failure and backoff/reconciliation must not panic.
 			integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Second)
@@ -402,8 +247,8 @@ func TestEkvmsWithUnmanagedNodeAndComputeClassDoesNotPanic(t *testing.T) {
 
 		initialVmSize := ekvmsize.VmSize{MilliCpus: 2000, KBytes: 8 * ekvmsize.GiBToKiB}
 		maxVmSize := ekvmsize.VmSize{MilliCpus: 8000, KBytes: 32 * ekvmsize.GiBToKiB}
-		rvClient := newFakeResizableVmClient(initialVmSize)
-		recommender := newStaticNodeSizeRecommender(maxVmSize)
+		infra.Fakes.ResizableVmClient.SetDefaultSize(initialVmSize)
+		infra.Fakes.NodeSizeRecommender.SetDefaultMaxSize(maxVmSize)
 
 		ccc := &cccv1.ComputeClass{
 			ObjectMeta: metav1.ObjectMeta{
@@ -427,8 +272,6 @@ func TestEkvmsWithUnmanagedNodeAndComputeClassDoesNotPanic(t *testing.T) {
 				gkelabels.ComputeClassLabel: "ek-ccc",
 			})).
 			WithCccCrds(ccc).
-			WithResizableVmClient(rvClient).
-			WithNodeSizeRecommenderFactory(recommender.factory()).
 			WithOverrides(integration.WithEkvmsEnabled(true))
 
 		// Add an unmanaged EK node (with a ProviderID not belonging to any MIG, so GkeMigForNode returns (nil, nil))
@@ -458,7 +301,7 @@ func TestEkvmsWithUnmanagedNodeAndComputeClassDoesNotPanic(t *testing.T) {
 
 		autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
 
-		waitForEkNodeReady(ctx, t, infra, autoscaler, recommender)
+		waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)
 
 		// Add an unschedulable pod targeting ek-ccc to trigger ScaleUpNodeProcessor's CCC rule splitting.
 		pod := kube_test.BuildTestPod("ek-ccc-pod", 3000, 4*1024*1024*1024, kube_test.MarkUnschedulable())
@@ -472,13 +315,13 @@ func TestEkvmsWithUnmanagedNodeAndComputeClassDoesNotPanic(t *testing.T) {
 		for range 5 {
 			time.Sleep(50 * time.Millisecond)
 			synctest.Wait()
-			if len(rvClient.getResizeCalls()) >= 1 {
+			if len(infra.Fakes.ResizableVmClient.ResizeCalls()) >= 1 {
 				break
 			}
 		}
 
-		assert.True(t, recommender.hasSeenNode(unmanagedNode.Name), "expected unmanaged-ek-node to be processed without panic")
-		assert.GreaterOrEqual(t, len(rvClient.getResizeCalls()), 1, "expected managed ek-ccc-pool node to be upsized")
+		assert.True(t, infra.Fakes.NodeSizeRecommender.HasSeenNode(unmanagedNode.Name), "expected unmanaged-ek-node to be processed without panic")
+		assert.GreaterOrEqual(t, len(infra.Fakes.ResizableVmClient.ResizeCalls()), 1, "expected managed ek-ccc-pool node to be upsized")
 	})
 }
 
