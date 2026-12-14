@@ -1254,10 +1254,11 @@ func TestNewNodePoolSpec(t *testing.T) {
 	g.cache.SetZonesInRegion(region, []string{zoneA, zoneB, zoneC, zoneAIA, zoneAIB})
 
 	testCases := []struct {
-		description  string
-		mig          *GkeMig
-		expectedSpec *gkeclient.NodePoolSpec
-		expectedErr  error
+		description       string
+		clusterSubnetwork string
+		mig               *GkeMig
+		expectedSpec      *gkeclient.NodePoolSpec
+		expectedErr       error
 	}{
 		{
 			description: "spec unspecified, expects could not find mig spec error",
@@ -1395,7 +1396,8 @@ func TestNewNodePoolSpec(t *testing.T) {
 				SpecBuild(),
 		},
 		{
-			description: "tenant mig spec, expects overridden cluster subnetwork",
+			description:       "tenant mig spec, preserves cluster subnetwork",
+			clusterSubnetwork: "cluster-default-subnet",
 			mig: NewTestGkeMigBuilder().SetGceRef(
 				gce.GceRef{
 					Project: projectId,
@@ -1411,12 +1413,13 @@ func TestNewNodePoolSpec(t *testing.T) {
 			expectedSpec: NewTestMigSpecBuilder().
 				SetMachineType(machineTypeA).
 				SetLocations(autoprovLocations).
-				SetClusterSubnetwork("gke-my-tenant-123").
+				SetClusterSubnetwork("cluster-default-subnet").
 				SpecBuild(),
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
+			g.subnetwork = tc.clusterSubnetwork
 			spec, err := g.NewNodePoolSpec(tc.mig)
 			planned, plannedErr := g.PlannedNodePoolLocations(tc.mig)
 			if tc.expectedErr != nil {

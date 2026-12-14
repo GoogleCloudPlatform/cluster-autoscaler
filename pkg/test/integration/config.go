@@ -35,6 +35,7 @@ import (
 	config "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments/fake"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/multitenancy"
 	ossconfig "sigs.k8s.io/cluster-autoscaler/pkg/config"
 	"sigs.k8s.io/cluster-autoscaler/pkg/estimator"
 	"sigs.k8s.io/cluster-autoscaler/pkg/provisioningrequest/provreqwrapper"
@@ -163,6 +164,8 @@ type TestConfig struct {
 	ProvisioningRequests []*provreqwrapper.ProvisioningRequest
 	// GkeNetworkParamSets are populated into the networking matcher during test initialization.
 	GkeNetworkParamSets []*netapi.GKENetworkParamSet
+	// ProviderConfigs are populated into the multitenancy ProviderConfig observer during test initialization.
+	ProviderConfigs []*multitenancy.ProviderConfig
 	// GceClient allows overriding the default fake GCE client.
 	GceClient gceclient.AutoscalingInternalGceClient
 	// TagClient overrides FakeSet.TagClient when set (including nil via WithTagClient(nil)).
@@ -465,6 +468,12 @@ func (c *TestConfig) WithCccCrds(crds ...*cccv1.ComputeClass) *TestConfig {
 // WithGkeNetworkParamSets sets the GKENetworkParamSets for multi-networking.
 func (c *TestConfig) WithGkeNetworkParamSets(paramSets ...*netapi.GKENetworkParamSet) *TestConfig {
 	c.GkeNetworkParamSets = paramSets
+	return c
+}
+
+// WithProviderConfigs sets the ProviderConfigs delivered to multitenancy clients.
+func (c *TestConfig) WithProviderConfigs(providerConfigs ...*multitenancy.ProviderConfig) *TestConfig {
+	c.ProviderConfigs = providerConfigs
 	return c
 }
 
@@ -852,6 +861,22 @@ func WithMultiNetworkSupportEnabled() Option[*config.AutoscalingOptions] {
 	}
 }
 
+// WithMultitenancyEnabled enables multitenancy mode in autoscaling options.
+func WithMultitenancyEnabled() Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.MultitenancyEnabled = true
+		return o
+	}
+}
+
+// WithAllowlistedSystemLabels sets allowlisted system labels propagated by NAP.
+func WithAllowlistedSystemLabels(labels string) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.AllowlistedSystemLabels = labels
+		return o
+	}
+}
+
 // WithInterPodAffinityHostnameFastPath toggles the InterPodAffinityHostnameFastPath feature gate for integration tests.
 func WithInterPodAffinityHostnameFastPath(enabled bool) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
@@ -978,6 +1003,15 @@ func WithEdpAutopilotOptions() Option[*config.AutoscalingOptions] {
 func WithClusterZones(zones ...string) Option[*gke_api_beta.Cluster] {
 	return func(c *gke_api_beta.Cluster) *gke_api_beta.Cluster {
 		c.Locations = zones
+		return c
+	}
+}
+
+// WithClusterNetwork sets the cluster's default network and subnetwork.
+func WithClusterNetwork(network, subnetwork string) Option[*gke_api_beta.Cluster] {
+	return func(c *gke_api_beta.Cluster) *gke_api_beta.Cluster {
+		c.Network = network
+		c.Subnetwork = subnetwork
 		return c
 	}
 }

@@ -33,7 +33,7 @@ func TestMTGKEClient(t *testing.T) {
 		providerConfigsToDelete   []*multitenancy.ProviderConfig
 		createNodepoolSpec        *NodePoolSpec
 		expectCreateNodepoolError bool
-		verificationFunc          func(spec *NodePoolSpec) error
+		mockValidation            func(spec *NodePoolSpec) error
 		experimentsManager        experiments.Manager
 	}{
 		{
@@ -53,7 +53,7 @@ func TestMTGKEClient(t *testing.T) {
 					multitenancy.ProviderConfigLabel: "t1234-tenant1",
 				},
 			},
-			verificationFunc: ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/test-subnetwork", "test-pod-range"),
+			mockValidation: ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/test-subnetwork", "test-pod-range"),
 		},
 		{
 			// At the moment, we don't necessarily require the full resource
@@ -75,7 +75,7 @@ func TestMTGKEClient(t *testing.T) {
 					multitenancy.ProviderConfigLabel: "t1234-tenant1",
 				},
 			},
-			verificationFunc: ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "test-subnetwork", "test-pod-range"),
+			mockValidation: ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "test-subnetwork", "test-pod-range"),
 		},
 		{
 			name: "add_delete_same_provider_config",
@@ -130,7 +130,7 @@ func TestMTGKEClient(t *testing.T) {
 					multitenancy.ProviderConfigLabel: "t1234-tenant1",
 				},
 			},
-			verificationFunc: ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network2", "test-subnetwork2", "test-pod-range2"),
+			mockValidation: ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network2", "test-subnetwork2", "test-pod-range2"),
 		},
 		{
 			name: "create_nodepool_no_providerconfig",
@@ -145,7 +145,7 @@ func TestMTGKEClient(t *testing.T) {
 				},
 			},
 			createNodepoolSpec: &NodePoolSpec{},
-			verificationFunc:   ensureNoMTLabels(t),
+			mockValidation:     ensureNoMTLabels(t),
 		},
 		{
 			name: "flag_false_network_subnet_exist",
@@ -165,7 +165,7 @@ func TestMTGKEClient(t *testing.T) {
 				},
 			},
 			experimentsManager: experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{experiments.MultitenancyKCPEnableServerAcceptNetworkApiFieldFlag: false}, map[string]string{}),
-			verificationFunc:   ensureLegacyMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/test-subnetwork", "test-pod-range"),
+			mockValidation:     ensureLegacyMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/test-subnetwork", "test-pod-range"),
 		},
 		{
 			name: "flag_true_network_subnet_exist",
@@ -185,7 +185,7 @@ func TestMTGKEClient(t *testing.T) {
 				},
 			},
 			experimentsManager: experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{experiments.MultitenancyKCPEnableServerAcceptNetworkApiFieldFlag: true}, map[string]string{}),
-			verificationFunc:   ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/test-subnetwork", "test-pod-range"),
+			mockValidation:     ensureMTNodepoolSpec(t, "projects/gketenancy-e2e-testing/global/networks/test-network", "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/test-subnetwork", "test-pod-range"),
 		},
 		{
 			// Shared VPC: network and subnetwork live in a host project; the full
@@ -208,24 +208,89 @@ func TestMTGKEClient(t *testing.T) {
 				},
 			},
 			experimentsManager: experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{experiments.MultitenancyKCPEnableServerAcceptNetworkApiFieldFlag: true}, map[string]string{}),
-			verificationFunc: func(spec *NodePoolSpec) error {
-				if got, want := spec.Network, "projects/shared-vpc-host/global/networks/shared-network"; got != want {
-					return fmt.Errorf("got network: %v, want: %v", got, want)
-				}
-				if got, want := spec.Subnetwork, "projects/shared-vpc-host/regions/us-central1/subnetworks/shared-subnetwork"; got != want {
-					return fmt.Errorf("got subnetwork: %v, want: %v", got, want)
-				}
-				if got, want := spec.Labels[multitenancy.VPCLabel], "shared-network"; got != want {
-					return fmt.Errorf("got VPC label: %v, want: %v", got, want)
-				}
-				if got, want := spec.Labels[multitenancy.SubnetLabel], "shared-subnetwork"; got != want {
-					return fmt.Errorf("got Subnet label: %v, want: %v", got, want)
-				}
-				if got, want := spec.PodRange, "shared-pod-range"; got != want {
-					return fmt.Errorf("got pod range: %v, want: %v", got, want)
-				}
-				return nil
+			mockValidation:     ensureMTNodepoolSpec(t, "projects/shared-vpc-host/global/networks/shared-network", "projects/shared-vpc-host/regions/us-central1/subnetworks/shared-subnetwork", "shared-pod-range"),
+		},
+		{
+			name: "gke_managed_tenant_subnet_overrides_cluster_subnetwork",
+			providerConfigsToAdd: []*multitenancy.ProviderConfig{
+				{
+					Name: "t1234-managed",
+					NetworkConfig: &multitenancy.ProviderNetworkConfig{
+						Network:    "projects/tenant-proj/global/networks/gke-my-tenant-123-vpc",
+						Subnetwork: "projects/tenant-proj/regions/us-central1/subnetworks/gke-my-tenant-123",
+						PodRange:   "gke-my-tenant-123-pods",
+					},
+				},
 			},
+			createNodepoolSpec: &NodePoolSpec{
+				ClusterSubnetwork: "cluster-default-subnet",
+				Labels: map[string]string{
+					multitenancy.ProviderConfigLabel: "t1234-managed",
+				},
+			},
+			mockValidation: ensureMTNodepoolSpec(t, "projects/tenant-proj/global/networks/gke-my-tenant-123-vpc", "projects/tenant-proj/regions/us-central1/subnetworks/gke-my-tenant-123", "gke-my-tenant-123-pods"),
+		},
+		{
+			name: "byos_tenant_subnet_overrides_cluster_subnetwork",
+			providerConfigsToAdd: []*multitenancy.ProviderConfig{
+				{
+					Name: "t1234-byos",
+					NetworkConfig: &multitenancy.ProviderNetworkConfig{
+						Network:    "projects/tenant-proj/global/networks/tenant-vpc",
+						Subnetwork: "projects/tenant-proj/regions/us-central1/subnetworks/custom-byos-subnet",
+						PodRange:   "byos-pod-range",
+					},
+				},
+			},
+			createNodepoolSpec: &NodePoolSpec{
+				ClusterSubnetwork: "cluster-default-subnet",
+				Labels: map[string]string{
+					multitenancy.ProviderConfigLabel: "t1234-byos",
+				},
+			},
+			mockValidation: ensureMTNodepoolSpec(t, "projects/tenant-proj/global/networks/tenant-vpc", "projects/tenant-proj/regions/us-central1/subnetworks/custom-byos-subnet", "byos-pod-range"),
+		},
+		{
+			name: "empty_providerconfig_subnetwork_preserves_cluster_subnetwork",
+			providerConfigsToAdd: []*multitenancy.ProviderConfig{
+				{
+					Name: "t1234-empty-subnet",
+					NetworkConfig: &multitenancy.ProviderNetworkConfig{
+						Network:    "projects/tenant-proj/global/networks/tenant-vpc",
+						Subnetwork: "",
+						PodRange:   "byos-pod-range",
+					},
+				},
+			},
+			createNodepoolSpec: &NodePoolSpec{
+				ClusterSubnetwork: "cluster-default-subnet",
+				Labels: map[string]string{
+					multitenancy.ProviderConfigLabel: "t1234-empty-subnet",
+				},
+			},
+			mockValidation: checkMTNodepoolSpec(t, mtNodepoolSpecWant{
+				network:           "projects/tenant-proj/global/networks/tenant-vpc",
+				subnetwork:        "",
+				podRange:          "byos-pod-range",
+				clusterSubnetwork: "cluster-default-subnet",
+			}),
+		},
+		{
+			name: "create_nodepool_no_providerconfig_preserves_cluster_subnetwork",
+			providerConfigsToAdd: []*multitenancy.ProviderConfig{
+				{
+					Name: "t1234-tenant1",
+					NetworkConfig: &multitenancy.ProviderNetworkConfig{
+						Network:    "projects/gketenancy-e2e-testing/global/networks/test-network",
+						Subnetwork: "projects/gketenancy-e2e-testing/regions/us-central1/subnetworks/custom-byos-subnet",
+						PodRange:   "test-pod-range",
+					},
+				},
+			},
+			createNodepoolSpec: &NodePoolSpec{
+				ClusterSubnetwork: "cluster-default-subnet",
+			},
+			mockValidation: ensureNoMTLabelsWithClusterSubnetwork(t, "cluster-default-subnet"),
 		},
 	}
 	for _, tc := range testCases {
@@ -236,7 +301,7 @@ func TestMTGKEClient(t *testing.T) {
 			}
 			mtGKEClient := &multitenancyGkeClientV1beta1{
 				autoscalingGkeClient: &fakeGKEClient{
-					createNodePoolVerificationFunc: tc.verificationFunc,
+					createNodePoolMockValidation: tc.mockValidation,
 				},
 				providerConfigToNetworkConfig: map[string]*multitenancy.ProviderNetworkConfig{},
 				experimentsManager:            expManager,
@@ -256,25 +321,45 @@ func TestMTGKEClient(t *testing.T) {
 	}
 }
 
+type mtNodepoolSpecWant struct {
+	network           string
+	subnetwork        string
+	podRange          string
+	clusterSubnetwork string
+}
+
 func ensureMTNodepoolSpec(t *testing.T, network, subnetwork, podRange string) func(*NodePoolSpec) error {
 	t.Helper()
+	return checkMTNodepoolSpec(t, mtNodepoolSpecWant{
+		network:           network,
+		subnetwork:        subnetwork,
+		podRange:          podRange,
+		clusterSubnetwork: resourceNameFromFullPath(subnetwork),
+	})
+}
+
+func checkMTNodepoolSpec(t *testing.T, want mtNodepoolSpecWant) func(*NodePoolSpec) error {
+	t.Helper()
 	return func(spec *NodePoolSpec) error {
-		if spec.Network != network {
-			return fmt.Errorf("got network: %v, want: %v", spec.Network, network)
+		if spec.Network != want.network {
+			return fmt.Errorf("got network: %v, want: %v", spec.Network, want.network)
 		}
-		if spec.Subnetwork != subnetwork {
-			return fmt.Errorf("got subnetwork: %v, want: %v", spec.Subnetwork, subnetwork)
+		if spec.Subnetwork != want.subnetwork {
+			return fmt.Errorf("got subnetwork: %v, want: %v", spec.Subnetwork, want.subnetwork)
 		}
-		if spec.PodRange != podRange {
-			return fmt.Errorf("got pod range: %v, want: %v", spec.PodRange, podRange)
+		if spec.PodRange != want.podRange {
+			return fmt.Errorf("got pod range: %v, want: %v", spec.PodRange, want.podRange)
 		}
 		vpcLabel := spec.Labels[multitenancy.VPCLabel]
-		if vpcLabel != resourceNameFromFullPath(network) {
-			return fmt.Errorf("got VPC label: %v, want: %v", vpcLabel, resourceNameFromFullPath(network))
+		if vpcLabel != resourceNameFromFullPath(want.network) {
+			return fmt.Errorf("got VPC label: %v, want: %v", vpcLabel, resourceNameFromFullPath(want.network))
 		}
 		subnetLabel := spec.Labels[multitenancy.SubnetLabel]
-		if subnetLabel != resourceNameFromFullPath(subnetwork) {
-			return fmt.Errorf("got Subnet label: %v, want: %v", subnetLabel, resourceNameFromFullPath(subnetwork))
+		if subnetLabel != resourceNameFromFullPath(want.subnetwork) {
+			return fmt.Errorf("got Subnet label: %v, want: %v", subnetLabel, resourceNameFromFullPath(want.subnetwork))
+		}
+		if spec.ClusterSubnetwork != want.clusterSubnetwork {
+			return fmt.Errorf("got cluster subnetwork: %v, want: %v", spec.ClusterSubnetwork, want.clusterSubnetwork)
 		}
 		return nil
 	}
@@ -299,8 +384,24 @@ func ensureNoMTLabels(t *testing.T) func(*NodePoolSpec) error {
 	}
 }
 
+func ensureNoMTLabelsWithClusterSubnetwork(t *testing.T, want string) func(*NodePoolSpec) error {
+	t.Helper()
+	return func(spec *NodePoolSpec) error {
+		t.Helper()
+		if err := ensureNoMTLabels(t)(spec); err != nil {
+			return err
+		}
+		if spec.ClusterSubnetwork != want {
+			return fmt.Errorf("got cluster subnetwork: %v, want: %v", spec.ClusterSubnetwork, want)
+		}
+		return nil
+	}
+}
+
+// TODO(go/big-unit-tests): Delete fakeGKEClient and migrate these tests to the
+// shared fake in pkg/cloudprovider/gke/gkeclient/fake.
 type fakeGKEClient struct {
-	createNodePoolVerificationFunc func(spec *NodePoolSpec) error
+	createNodePoolMockValidation func(spec *NodePoolSpec) error
 }
 
 var _ AutoscalingGkeClient = &fakeGKEClient{}
@@ -314,7 +415,7 @@ func (f *fakeGKEClient) DeleteNodePool(pool string) error {
 }
 
 func (f *fakeGKEClient) CreateNodePool(name string, spec *NodePoolSpec) error {
-	return f.createNodePoolVerificationFunc(spec)
+	return f.createNodePoolMockValidation(spec)
 }
 
 func (f *fakeGKEClient) UpdateNodePoolLabels(name string, labels map[string]string) error {
@@ -342,6 +443,9 @@ func ensureLegacyMTNodepoolSpec(t *testing.T, network, subnetwork, podRange stri
 		if subnetLabel != resourceNameFromFullPath(subnetwork) {
 			return fmt.Errorf("got Subnet label: %v, want: %v", subnetLabel, resourceNameFromFullPath(subnetwork))
 		}
+		if spec.ClusterSubnetwork != resourceNameFromFullPath(subnetwork) {
+			return fmt.Errorf("got cluster subnetwork: %v, want: %v", spec.ClusterSubnetwork, resourceNameFromFullPath(subnetwork))
+		}
 		return nil
 	}
 }
@@ -353,7 +457,7 @@ func TestAddProviderConfigRace(t *testing.T) {
 
 	mtGKEClient := &multitenancyGkeClientV1beta1{
 		autoscalingGkeClient: &fakeGKEClient{
-			createNodePoolVerificationFunc: ensureMTNodepoolSpec(t, network, subnetwork, podRange),
+			createNodePoolMockValidation: ensureMTNodepoolSpec(t, network, subnetwork, podRange),
 		},
 		providerConfigToNetworkConfig: map[string]*multitenancy.ProviderNetworkConfig{},
 		experimentsManager:            experiments.NewMockManager(),

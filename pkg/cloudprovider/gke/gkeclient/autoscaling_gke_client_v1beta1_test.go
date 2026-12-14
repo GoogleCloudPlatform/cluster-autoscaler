@@ -7363,3 +7363,92 @@ func TestGetCluster_Preemption(t *testing.T) {
 		})
 	}
 }
+
+func TestGetCluster_NodePoolSubnetworkInternalNetworkConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		poolNetworkConfig  string
+		wantNetworkConfigs []AdditionalNetworkConfig
+		wantSubnetwork     string
+	}{
+		{
+			name: "tenant BYOS node pool uses pool network and subnetwork",
+			poolNetworkConfig: `{
+			  "network": "projects/tenant-proj/global/networks/tenant-vpc",
+			  "subnetwork": "projects/tenant-proj/regions/us-central1/subnetworks/custom-byos-subnet",
+			  "additionalPodNetworkConfigs": [
+			    {"subnetwork": "custom-byos-subnet", "secondaryPodRange": "extra-pods"}
+			  ]
+			}`,
+			wantNetworkConfigs: []AdditionalNetworkConfig{
+				{
+					VPCNetName:    "tenant-vpc",
+					VPCSubnetName: "custom-byos-subnet",
+					SubRange:      "extra-pods",
+				},
+			},
+			wantSubnetwork: "projects/tenant-proj/regions/us-central1/subnetworks/custom-byos-subnet",
+		},
+		{
+			name: "node pool with subnetwork only falls back to cluster network",
+			poolNetworkConfig: `{
+			  "subnetwork": "projects/cluster-proj/regions/us-central1/subnetworks/custom-subnet",
+			  "additionalPodNetworkConfigs": [
+			    {"subnetwork": "custom-subnet", "secondaryPodRange": "extra-pods"}
+			  ]
+			}`,
+			wantNetworkConfigs: []AdditionalNetworkConfig{
+				{
+					VPCNetName:    "cluster-vpc",
+					VPCSubnetName: "custom-subnet",
+					SubRange:      "extra-pods",
+				},
+			},
+			wantSubnetwork: "projects/cluster-proj/regions/us-central1/subnetworks/custom-subnet",
+		},
+		{
+			name: "node pool without subnetwork falls back to cluster network and subnetwork",
+			poolNetworkConfig: `{
+			  "additionalPodNetworkConfigs": [
+			    {"subnetwork": "cluster-default-subnet", "secondaryPodRange": "extra-pods"}
+			  ]
+			}`,
+			wantNetworkConfigs: []AdditionalNetworkConfig{
+				{
+					VPCNetName:    "cluster-vpc",
+					VPCSubnetName: "cluster-default-subnet",
+					SubRange:      "extra-pods",
+				},
+			},
+			wantSubnetwork: "cluster-default-subnet",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := test_util.NewHttpServerMock()
+			defer server.Close()
+
+			apiClusterResponse := fmt.Sprintf(`{
+			  "createTime": "2017-10-24T12:20:00+00:00",
+			  "network": "cluster-vpc",
+			  "subnetwork": "cluster-default-subnet",
+			  "nodePools": [
+			    {
+			      "name": "pool-1",
+			      "config": {},
+			      "networkConfig": %s,
+			      "status": "RUNNING"
+			    }
+			  ]
+			}`, tc.poolNetworkConfig)
+			server.On("handle", "/v1beta1/projects/project1/locations/us-central1-b/clusters/cluster-1").Return(apiClusterResponse).Once()
+			client := newTestAutoscalingGkeClientV1beta1(t, "project1", "us-central1-b", "cluster-1", server.URL)
+
+			cluster, err := client.GetCluster()
+			assert.NoError(t, err)
+			if assert.Len(t, cluster.NodePools, 1) {
+				assert.Equal(t, tc.wantSubnetwork, cluster.NodePools[0].Spec.Subnetwork)
+				assert.Empty(t, cmp.Diff(tc.wantNetworkConfigs, cluster.NodePools[0].Spec.NetworkConfigs), "client.GetCluster() NetworkConfigs mismatch (-want +got)")
+			}
+		})
+	}
+}

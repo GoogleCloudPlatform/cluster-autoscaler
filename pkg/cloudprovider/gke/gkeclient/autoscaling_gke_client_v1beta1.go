@@ -204,21 +204,26 @@ func (m *autoscalingGkeClientV1beta1) GetCluster() (Cluster, error) {
 		}
 
 		tpuType, tpuTopo, tpuMultiHost := m.getTPUSpec(pool)
-		var networkConfigs []AdditionalNetworkConfig
-		nodePoolMppn := maxPodsPerNode(pool.MaxPodsConstraint)
-		if pool.NetworkConfig != nil {
-			networkConfigs = toInternalNetworkConfig(pool.NetworkConfig.AdditionalPodNetworkConfigs,
-				pool.NetworkConfig.AdditionalNodeNetworkConfigs,
-				nodePoolMppn,
-				clusterMaxPodsPerNode,
-				clusterResponse.Subnetwork,
-				clusterResponse.Network)
-		}
-
 		podIpv4CidrBlock := getPodIpv4CidrBlock(pool)
 		subnet := getNodePoolSubnetwork(pool)
 		if subnet == "" {
 			subnet = clusterResponse.Subnetwork
+		}
+
+		var networkConfigs []AdditionalNetworkConfig
+		nodePoolMppn := maxPodsPerNode(pool.MaxPodsConstraint)
+		if pool.NetworkConfig != nil {
+			npSubnetwork := resourceNameFromFullPath(subnet)
+			npNetwork := clusterResponse.Network
+			if pool.NetworkConfig.Network != "" {
+				npNetwork = resourceNameFromFullPath(pool.NetworkConfig.Network)
+			}
+			networkConfigs = toInternalNetworkConfig(pool.NetworkConfig.AdditionalPodNetworkConfigs,
+				pool.NetworkConfig.AdditionalNodeNetworkConfigs,
+				nodePoolMppn,
+				clusterMaxPodsPerNode,
+				npSubnetwork,
+				npNetwork)
 		}
 
 		queuedProvisioning := pool.QueuedProvisioning != nil && pool.QueuedProvisioning.Enabled

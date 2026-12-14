@@ -120,6 +120,12 @@ func (m *multitenancyGkeClientV1beta1) CreateNodePool(name string, spec *NodePoo
 	spec.Labels[multitenancy.VPCLabel] = networkName
 	spec.Labels[multitenancy.SubnetLabel] = subnetName
 	spec.PodRange = networkConfig.PodRange
+	// autoscalingGkeClient uses ClusterSubnetwork to exclude the node pool's
+	// default subnetwork from AdditionalNodeNetworkConfigs. In MT, use the
+	// tenant's subnetwork from ProviderConfig rather than the cluster's default.
+	if subnetName != "" {
+		spec.ClusterSubnetwork = subnetName
+	}
 	return m.autoscalingGkeClient.CreateNodePool(name, spec)
 }
 

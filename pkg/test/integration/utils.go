@@ -69,6 +69,7 @@ import (
 	fakeflexadvisor "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/gkedebuggingsnapshot"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/multitenancy"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/networking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/nodequota"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/nodesnowflake"
@@ -259,7 +260,10 @@ func DefaultAutoscalingBuilder(
 	machineConfigProvider := autoscaler.CreateMachineConfigProvider(ctx, fakeOptions, mccClient, fakeExperimentsManager)
 	infra.MachineConfigProvider = machineConfigProvider
 
-	provConfigInformer := autoscaler.MustCreateProviderConfigInformer(fakeOptions, kubeConfig)
+	var provConfigInformer autoscaler.ProviderConfigManager
+	if fakeOptions.MultitenancyEnabled {
+		provConfigInformer = &fakeProviderConfigManager{providerConfigs: config.ProviderConfigs}
+	}
 	httpClient := autoscaler.MustCreateHttpClient(fakeTokenSource)
 
 	fakeGceClient := infra.Fakes.GceService.
@@ -515,3 +519,21 @@ func (m *mockNetworkParamSetLister) List(_ labels.Selector) ([]*netapi.GKENetwor
 func (m *mockNetworkParamSetLister) Get(_ string) (*netapi.GKENetworkParamSet, error) {
 	return nil, nil
 }
+
+// TODO(go/big-unit-tests): Replace fakeProviderConfigManager with
+// k8s.io/client-go/dynamic/fake passed into multitenancy.NewProviderConfigInformer
+// once dynamic/fake is added to go.mod.
+type fakeProviderConfigManager struct {
+	providerConfigs []*multitenancy.ProviderConfig
+}
+
+func (f *fakeProviderConfigManager) RegisterEventHandlers(_ string, onAdd func(*multitenancy.ProviderConfig) error, _ func(*multitenancy.ProviderConfig) error) error {
+	for _, pc := range f.providerConfigs {
+		if err := onAdd(pc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeProviderConfigManager) Run(context.Context) {}
