@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	mcv1 "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/cloud.google.com/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
@@ -902,6 +903,70 @@ func TestMatchAggregateReservation(t *testing.T) {
 				Build()
 			gotError := matchAggregateReservationOrError(provider, test.reservation, test.rule)
 			assert.Equal(t, test.wantError, gotError)
+		})
+	}
+}
+
+func TestMatchAggregateReservation_RuleMachineType(t *testing.T) {
+	// tpu9t stands for a family that has both VM and bare metal machine types.
+	mcp, err := machinetypes.NewTestMachineConfigProvider(&mcv1.MachineFamily{
+		Name:         "tpu9t",
+		Accelerators: []mcv1.Accelerator{{Name: "tpu9t", ProviderType: ptr.To("tpu")}},
+		MachineTypes: []mcv1.MachineType{
+			{
+				Name:      "tpu9t-standard-2t",
+				Resources: mcv1.MachineResources{CPUs: 110, Memory: 393216, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9t", FixedCount: 2}},
+			},
+			{
+				Name:      "tpu9t-standard-2t-metal",
+				Resources: mcv1.MachineResources{CPUs: 110, Memory: 393216, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9t", FixedCount: 2}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider(%q) unexpected error = %v", "tpu9t", err)
+	}
+	provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
+		WithMachineConfigProvider(mcp).
+		Build()
+
+	tests := []struct {
+		name        string
+		machineType string
+		accelerator string
+		wantErr     bool
+	}{
+		{name: "no_machine_type_matches_vm_accelerator", accelerator: "tpu9t"},
+		{name: "no_machine_type_matches_metal_accelerator", accelerator: "tpu9t-metal"},
+		{name: "metal_machine_type_matches_metal_accelerator", machineType: "tpu9t-standard-2t-metal", accelerator: "tpu9t-metal"},
+		{name: "metal_machine_type_rejects_vm_accelerator", machineType: "tpu9t-standard-2t-metal", accelerator: "tpu9t", wantErr: true},
+		{name: "vm_machine_type_matches_vm_accelerator", machineType: "tpu9t-standard-2t", accelerator: "tpu9t"},
+		{name: "vm_machine_type_rejects_metal_accelerator", machineType: "tpu9t-standard-2t", accelerator: "tpu9t-metal", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rsv := &gcereservation.Reservation{
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation: &gcereservation.AggregateReservation{
+					ReservedResources: []gcereservation.AcceleratorResource{{
+						AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/" + tc.accelerator,
+						AcceleratorCount: 64,
+					}},
+					WorkloadType: tpu.WorkloadTypeUnspecified,
+				},
+			}
+			ruleOptions := []rules.RuleOption{rules.WithTpuRule("tpu9t", 2, "4x8x1")}
+			if tc.machineType != "" {
+				ruleOptions = append(ruleOptions, rules.WithMachineTypeRule(&tc.machineType))
+			}
+
+			err := matchAggregateReservationOrError(provider, rsv, rules.NewRule(ruleOptions...))
+
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Errorf("matchAggregateReservationOrError(machineType=%q, accelerator=%q) error = %v, want error presence = %t", tc.machineType, tc.accelerator, err, tc.wantErr)
+			}
 		})
 	}
 }
