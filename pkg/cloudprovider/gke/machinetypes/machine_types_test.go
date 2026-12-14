@@ -16,6 +16,7 @@ package machinetypes
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1570,6 +1571,52 @@ func TestAllAutoprovisionedCustomTypes(t *testing.T) {
 	for machineType := range knownCustomTypes {
 		assert.Contains(t, customTypes, machineType)
 	}
+}
+
+// TestAllAutoprovisionedCustomTypes_CachedAndRefreshed verifies that
+// AllAutoprovisionedCustomTypes memoizes its result per config snapshot,
+// isolates callers from mutating the cache, and reflects dynamic family
+// additions and removals after cache updates.
+func TestAllAutoprovisionedCustomTypes_CachedAndRefreshed(t *testing.T) {
+	const (
+		dynamicCustomType = "n2-custom-6-24576"
+		mutatedCustomType = "n2-custom-8-32768"
+	)
+	provider := NewMachineConfigProvider(nil)
+	// Keep fresh providers reflect.DeepEqual-comparable (e.g. no func fields on the cache).
+	assert.Equal(t, NewMachineConfigProvider(nil), provider)
+
+	initial := provider.AllAutoprovisionedCustomTypes()
+	assert.True(t, initial["custom-48-184320"])
+	assert.False(t, initial[dynamicCustomType])
+	cachedPtr := reflect.ValueOf(provider.cache.coreCache.customTypes).Pointer()
+	assert.NotZero(t, cachedPtr)
+
+	// Mutating returned maps on both cold and warm paths must not affect the cache.
+	initial[mutatedCustomType] = true
+	second := provider.AllAutoprovisionedCustomTypes()
+	assert.False(t, second[mutatedCustomType])
+	assert.Equal(t, cachedPtr, reflect.ValueOf(provider.cache.coreCache.customTypes).Pointer())
+	second[mutatedCustomType] = true
+	assert.False(t, provider.AllAutoprovisionedCustomTypes()[mutatedCustomType])
+
+	provider.cache.update(map[string]MachineFamily{
+		"n2": {
+			name: "n2",
+			autoprovisionedMachineTypes: onboardMachineType(
+				NewMachineTypeInfo(dynamicCustomType, 6, 24),
+			),
+		},
+	})
+	refreshed := provider.AllAutoprovisionedCustomTypes()
+	assert.True(t, refreshed["custom-48-184320"])
+	assert.True(t, refreshed[dynamicCustomType])
+	assert.False(t, second[dynamicCustomType])
+
+	provider.cache.update(nil)
+	reset := provider.AllAutoprovisionedCustomTypes()
+	assert.True(t, reset["custom-48-184320"])
+	assert.False(t, reset[dynamicCustomType])
 }
 
 func TestIsCompactPlacementSupported(t *testing.T) {
