@@ -31,6 +31,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	gce_api "google.golang.org/api/compute/v1"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
+	"google.golang.org/api/googleapi"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/reservation"
 
 	apiv1 "k8s.io/api/core/v1"
@@ -2522,6 +2523,126 @@ func TestDeleteInstances(t *testing.T) {
 				assert.Equal(t, tc.wantErr, err.Error())
 			}
 			mock.AssertExpectationsForObjects(t, server)
+		})
+	}
+}
+
+type deleteInstancesCacheFixture struct {
+	server    *HttpServerMock
+	manager   *gkeManagerImpl
+	mig       *GkeMig
+	migRef    gce.GceRef
+	instances []gce.GceRef
+}
+
+func setupDeleteInstancesCacheFixture(t *testing.T, np *nodepoolSetup) deleteInstancesCacheFixture {
+	t.Helper()
+	server := NewHttpServerMock(MockFieldStatusCode, MockFieldResponse)
+	t.Cleanup(server.Close)
+	g := newTestGkeManager(t, server.URL, napDisabled, false, false, nil, false, nil)
+	np.configure(g)
+	mig := np.migs[0]
+	migRef := gce.GceRef{
+		Project: projectId,
+		Zone:    zoneB,
+		Name:    defaultPoolMigName,
+	}
+	instances := []gce.GceRef{
+		{
+			Project: projectId,
+			Zone:    zoneB,
+			Name:    "gke-cluster-1-default-pool-f7607aac-f1hm",
+		},
+	}
+
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers").Return(http.StatusOK, buildListInstanceGroupManagersResponse()).Maybe()
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool").Return(http.StatusOK, getInstanceGroupManager(zoneB)).Once()
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool/listManagedInstances").Return(http.StatusOK, getManagedInstancesResponse1(zoneB)).Once()
+
+	return deleteInstancesCacheFixture{
+		server:    server,
+		manager:   g,
+		mig:       mig,
+		migRef:    migRef,
+		instances: instances,
+	}
+}
+
+func TestDeleteInstancesInvalidatesTargetSizeCacheAfterSuccess(t *testing.T) {
+	f := setupDeleteInstancesCacheFixture(t, testZonalNodePool())
+	const wantPostDeleteSize = 2
+
+	f.server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool/deleteInstances").
+		Run(func(mock.Arguments) {
+			// Simulate a concurrent refresh repopulating the target size cache
+			// while deleteInstances is in flight.
+			f.manager.cache.SetMigTargetSize(f.migRef, 5)
+		}).
+		Return(http.StatusOK, deleteInstancesResponse).Once()
+	f.server.On("handle", "/projects/project1/zones/us-central1-b/operations/operation-1505802641136-55984ff86d980-a99e8c2b-0c8aaaaa/wait").
+		Return(http.StatusOK, deleteInstancesOperationResponse).Once()
+	f.server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool").
+		Return(http.StatusOK, getInstanceGroupManagerNamed(defaultPoolMigName, zoneB, wantPostDeleteSize)).Once()
+
+	if err := f.manager.DeleteInstances(f.instances); err != nil {
+		t.Fatalf("DeleteInstances(%v) returned unexpected error: %v", f.instances, err)
+	}
+	gotSize, err := f.manager.GetMigSize(f.mig)
+	if err != nil {
+		t.Fatalf("GetMigSize(%v) after DeleteInstances failed: %v", f.mig.Id(), err)
+	}
+	if gotSize != wantPostDeleteSize {
+		t.Errorf("GetMigSize(%v) after DeleteInstances = %d, want %d", f.mig.Id(), gotSize, wantPostDeleteSize)
+	}
+	mock.AssertExpectationsForObjects(t, f.server)
+}
+
+func TestDeleteInstancesInvalidatesTargetSizeCacheAfterError(t *testing.T) {
+	testCases := []struct {
+		name     string
+		np       *nodepoolSetup
+		endpoint string
+	}{
+		{
+			name:     "deleteInstances_error",
+			np:       testZonalNodePool(),
+			endpoint: "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool/deleteInstances",
+		},
+		{
+			name:     "atomic_resize_error",
+			np:       testZonalNodePool().withAtomicResize(),
+			endpoint: "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool/resize",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupDeleteInstancesCacheFixture(t, tc.np)
+			const wantPostDeleteSize = 2
+
+			f.server.On("handle", tc.endpoint).
+				Run(func(mock.Arguments) {
+					// Simulate a concurrent refresh repopulating the target size cache
+					// while the GCE deletion RPC is in flight.
+					f.manager.cache.SetMigTargetSize(f.migRef, 5)
+				}).
+				Return(http.StatusInternalServerError, `{"error":{"code":500,"message":"internal error"}}`).Once()
+			f.server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool").
+				Return(http.StatusOK, getInstanceGroupManagerNamed(defaultPoolMigName, zoneB, wantPostDeleteSize)).Once()
+
+			err := f.manager.DeleteInstances(f.instances)
+			var apiErr *googleapi.Error
+			if !errors.As(err, &apiErr) || apiErr.Code != http.StatusInternalServerError {
+				t.Fatalf("%s: DeleteInstances(%v) err = %v, want *googleapi.Error with status %d", tc.name, f.instances, err, http.StatusInternalServerError)
+			}
+			gotSize, err := f.manager.GetMigSize(f.mig)
+			if err != nil {
+				t.Fatalf("%s: GetMigSize(%v) after DeleteInstances failed: %v", tc.name, f.mig.Id(), err)
+			}
+			if gotSize != wantPostDeleteSize {
+				t.Errorf("%s: GetMigSize(%v) after DeleteInstances = %d, want %d", tc.name, f.mig.Id(), gotSize, wantPostDeleteSize)
+			}
+			mock.AssertExpectationsForObjects(t, f.server)
 		})
 	}
 }
