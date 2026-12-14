@@ -1629,6 +1629,9 @@ func (m *gkeManagerImpl) SetMigSize(mig gce.Mig, size int64) error {
 	m.cache.InvalidateMigTargetSize(context.TODO(), mig.GceRef())
 	err := m.gceService.ResizeMig(context.TODO(), mig.GceRef(), size)
 	if err != nil {
+		// Invalidate again on error to clear any target size cached while
+		// ResizeMig was in flight.
+		m.cache.InvalidateMigTargetSize(context.TODO(), mig.GceRef())
 		return err
 	}
 	m.cache.SetMigTargetSize(mig.GceRef(), size)
@@ -1920,6 +1923,9 @@ func (m *gkeManagerImpl) DeleteInstances(instances []gce.GceRef) error {
 		return m.SetMigSize(commonMig, 0)
 	}
 	m.cache.InvalidateMigTargetSize(context.TODO(), commonMig.GceRef())
+	// Invalidate again after DeleteInstances returns to clear any pre-deletion
+	// target size cached while the GCE operation was in flight.
+	defer m.cache.InvalidateMigTargetSize(context.TODO(), commonMig.GceRef())
 	return m.gceService.DeleteInstances(context.TODO(), commonMig.GceRef(), instances)
 }
 
