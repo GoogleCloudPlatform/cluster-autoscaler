@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
@@ -38,6 +39,10 @@ const (
 	ssdNVME = "NVME"
 	ssdSCSI = "SCSI"
 )
+
+// bareMetalAcceleratorSuffix is what GCE appends to the accelerator type of aggregate reservations
+// that hold bare metal machine types, e.g. "tpu8i-metal".
+const bareMetalAcceleratorSuffix = "-metal"
 
 const (
 	ZoneNotMatching                          = "zones mismatch, requested %s, reservation at %s"
@@ -272,12 +277,17 @@ func aggregateReservationNoMatchReasons(provider machineConfigProvider, mig *gke
 	if err != nil || tpuCount <= 0 {
 		return []string{fmt.Sprintf(TPUCountInvalid, tpuCount, mig.Spec().MachineType, err)}
 	}
-	return MatchAggregateReservationShapeWithReasons(provider, rsv, tpuType, tpuTopology, tpuCount)
+	return MatchAggregateReservationShapeWithReasons(provider, rsv, tpuType, tpuTopology, tpuCount, mig.Spec().MachineType)
 }
 
 // MatchAggregateReservationShapeWithReasons determines whether aggregate reservation is matching
 // a given TPU shape while including reasoning when they don't match.
-func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, rsv *reservation.Reservation, tpuType string, tpuTopology string, tpuCount int64) []string {
+//
+// machineType is the machine type that would consume the reservation. If it's empty or doesn't
+// belong to a family of tpuType, every machine type with tpuCount chips in the families of
+// tpuType is considered; a family where none has that many chips is considered with all its
+// machine types.
+func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, rsv *reservation.Reservation, tpuType string, tpuTopology string, tpuCount int64, machineType string) []string {
 	tpuRequest := fmt.Sprintf("{%s, %s, %d}", tpuType, tpuTopology, tpuCount)
 	if !IsAggregateReservation(rsv) {
 		return []string{fmt.Sprintf(TpuAcceleratorMissing, tpuRequest)}
@@ -302,6 +312,13 @@ func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, r
 	}
 
 	tpuFamilies := provider.MachineConfigProvider().MachineFamiliesForTPUType(tpuType)
+	if !slices.ContainsFunc(tpuFamilies, func(family machinetypes.MachineFamily) bool {
+		_, found := family.AllMachineTypes(machinetypes.NoConstraints)[machineType]
+		return found
+	}) {
+		// A machine type from outside the families of tpuType can't tell which accelerator name applies.
+		machineType = ""
+	}
 	chipsRequired, err := provider.MachineConfigProvider().NumChipsFromTopology(tpuTopology)
 	if err != nil {
 		klog.V(5).Infof("Failed to determine amount of chips required for TPU topology (%s): %v", tpuTopology, err)
@@ -331,7 +348,8 @@ func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, r
 		}
 
 		if !slices.ContainsFunc(tpuFamilies, func(family machinetypes.MachineFamily) bool {
-			return family.Name() == rsvMachineFamily
+			names := aggregateAcceleratorNames(provider.MachineConfigProvider(), family, machineType, tpuCount)
+			return slices.Contains(names, rsvMachineFamily)
 		}) {
 			continue
 		}
@@ -344,4 +362,59 @@ func MatchAggregateReservationShapeWithReasons(provider machineConfigProvider, r
 	}
 
 	return []string{fmt.Sprintf(TpuAcceleratorMissing, tpuRequest)}
+}
+
+// aggregateAcceleratorNames returns the accelerator type names that aggregate reservations of
+// family report: the family name for VM machine types, and the family name with a "-metal" suffix
+// for bare metal ones, unless the name already has it.
+//
+// If machineType is set, only that machine type counts, and no name is returned for a family that
+// doesn't have it. Otherwise the machine types of family with tpuCount chips count, or all of
+// them if none has that many chips.
+func aggregateAcceleratorNames(mcp *machinetypes.MachineConfigProvider, family machinetypes.MachineFamily, machineType string, tpuCount int64) []string {
+	name := family.Name()
+	bareMetalName := name
+	if !strings.HasSuffix(name, bareMetalAcceleratorSuffix) {
+		bareMetalName = name + bareMetalAcceleratorSuffix
+	}
+	machineTypes := family.AllMachineTypes(machinetypes.NoConstraints)
+	if machineType != "" {
+		if _, found := machineTypes[machineType]; !found {
+			return nil
+		}
+		if machinetypes.IsBareMetal(machineType) {
+			return []string{bareMetalName}
+		}
+		return []string{name}
+	}
+
+	var hasBareMetal, hasVM bool
+	record := func(candidate string) {
+		if machinetypes.IsBareMetal(candidate) {
+			hasBareMetal = true
+		} else {
+			hasVM = true
+		}
+	}
+	for candidate := range machineTypes {
+		if count, err := mcp.GetTpuCountForMachineType(candidate); err != nil || count != tpuCount {
+			continue
+		}
+		record(candidate)
+	}
+	if !hasBareMetal && !hasVM {
+		// No machine type has tpuCount chips, e.g. because tpuCount is 0: a ComputeClass rule can
+		// leave the chip count unset.
+		for candidate := range machineTypes {
+			record(candidate)
+		}
+	}
+	switch {
+	case !hasBareMetal:
+		return []string{name}
+	case hasVM && bareMetalName != name:
+		return []string{name, bareMetalName}
+	default:
+		return []string{bareMetalName}
+	}
 }

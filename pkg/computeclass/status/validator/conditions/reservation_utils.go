@@ -225,7 +225,7 @@ func matchAggregateReservationOrError(
 		return errors.New("no TPU request while targeting aggregate reservation")
 	}
 
-	reasons := reservations.MatchAggregateReservationShapeWithReasons(provider, gceReservation, rule.TpuType(), rule.TpuTopology(), rule.TpuCount())
+	reasons := reservations.MatchAggregateReservationShapeWithReasons(provider, gceReservation, rule.TpuType(), rule.TpuTopology(), rule.TpuCount(), rule.MachineType())
 	if len(reasons) == 0 {
 		return nil
 	}

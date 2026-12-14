@@ -505,6 +505,22 @@ func TestMatchingUnusedReservations(t *testing.T) {
 		return rsv
 	}
 
+	// 4x8x1 tpu8i is a multi-host slice of 32 chips spread over 16 bare metal nodes with 2 chips each.
+	tpu8iNodeGroup := gke.NewTestGkeMigBuilder().SetGceRefZone(defaultZone).SetSpec(&gkeclient.NodePoolSpec{
+		MachineType: "tpu8i-standard-2t-metal",
+		TpuType:     labels.Tpu8iValue,
+		TpuTopology: "4x8x1",
+	}).Build()
+	tpu8iReservation := NewAny("aggregate-tpu8i", defaultZone, WithAggregate(defaultZone, tpu.WorkloadTypeUnspecified))
+	tpu8iReservation.AggregateReservation.ReservedResources = []reservation.AcceleratorResource{{
+		AcceleratorType:  "projects/whatever/zones/zone-A/acceleratorTypes/tpu8i-metal",
+		AcceleratorCount: 64,
+	}}
+	tpu8iReservation.AggregateReservation.AvailableResources = []reservation.AcceleratorResource{{
+		AcceleratorType:  "projects/whatever/zones/zone-A/acceleratorTypes/tpu8i-metal",
+		AcceleratorCount: 32,
+	}}
+
 	testCases := []struct {
 		name              string
 		reservations      []*reservation.Reservation
@@ -592,6 +608,13 @@ func TestMatchingUnusedReservations(t *testing.T) {
 			nodeGroup:         multiHostTpuNodeGroup,
 			allowAggregate:    true,
 			wantMatchingCount: 0,
+		},
+		{
+			name:              "bare_metal_aggregate_tpu_reservation_with_32_available_chips_fits_1_slice_of_16_nodes",
+			reservations:      []*reservation.Reservation{tpu8iReservation},
+			nodeGroup:         tpu8iNodeGroup,
+			allowAggregate:    true,
+			wantMatchingCount: 16,
 		},
 		{
 			name:              "Aggregate TPU reservation in another zone - 0 matches",
@@ -1234,7 +1257,7 @@ func TestMatchAggregateReservation(t *testing.T) {
 			provider := gke.NewTestAutoprovisioningCloudProviderBuilder().
 				WithMachineConfigProvider(machinetypes.NewMachineConfigProvider(nil)).
 				Build()
-			gotMatchReasons := MatchAggregateReservationShapeWithReasons(provider, test.reservation, test.tpuType, test.tpuTopology, test.tpuCount)
+			gotMatchReasons := MatchAggregateReservationShapeWithReasons(provider, test.reservation, test.tpuType, test.tpuTopology, test.tpuCount, "")
 			assert.Equal(t, test.wantMatch, len(gotMatchReasons) == 0)
 			assert.Equal(t, test.wantNoMatchReasons, gotMatchReasons)
 		})
@@ -1298,10 +1321,301 @@ func TestMatchAggregateReservation_MultipleFamiliesForSameTPUType(t *testing.T) 
 				},
 			}
 
-			got := MatchAggregateReservationShapeWithReasons(provider, rsv, "tpu9x", "2x2x2", 8)
+			got := MatchAggregateReservationShapeWithReasons(provider, rsv, "tpu9x", "2x2x2", 8, "")
 
 			if diff := cmp.Diff(tc.wantReasons, got); diff != "" {
 				t.Errorf("MatchAggregateReservationShapeWithReasons(acceleratorType=%q, tpu=%q, topology=%q, count=%d) diff (-want +got):\n%s", tc.acceleratorType, "tpu9x", "2x2x2", 8, diff)
+			}
+		})
+	}
+}
+
+// newBareMetalTestProvider returns a provider serving, on top of the hard-coded families:
+//   - tpu9t, with VM and bare metal machine types that have the same chip count;
+//   - tpu9c, with VM and bare metal machine types that differ in chip count;
+//   - tpu9i-vm and tpu9i-metal, two families for the same TPU type, the second with bare metal
+//     machine types and a name that already has the "-metal" suffix.
+func newBareMetalTestProvider(t *testing.T) *gke.TestAutoprovisioningCloudProvider {
+	t.Helper()
+	mcp, err := machinetypes.NewTestMachineConfigProvider(
+		&mcv1.MachineFamily{
+			Name:         "tpu9t",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9t", ProviderType: ptr.To("tpu")}},
+			MachineTypes: []mcv1.MachineType{
+				{
+					Name:      "tpu9t-standard-2t",
+					Resources: mcv1.MachineResources{CPUs: 110, Memory: 393216, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9t", FixedCount: 2}},
+				},
+				{
+					Name:      "tpu9t-standard-2t-metal",
+					Resources: mcv1.MachineResources{CPUs: 110, Memory: 393216, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9t", FixedCount: 2}},
+				},
+			},
+		},
+		&mcv1.MachineFamily{
+			Name:         "tpu9c",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9c", ProviderType: ptr.To("tpu")}},
+			MachineTypes: []mcv1.MachineType{
+				{
+					Name:      "tpu9c-standard-1t",
+					Resources: mcv1.MachineResources{CPUs: 55, Memory: 196608, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9c", FixedCount: 1}},
+				},
+				{
+					Name:      "tpu9c-standard-2t-metal",
+					Resources: mcv1.MachineResources{CPUs: 110, Memory: 393216, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9c", FixedCount: 2}},
+				},
+			},
+		},
+		&mcv1.MachineFamily{
+			Name:         "tpu9i-vm",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9i", ProviderType: ptr.To("tpu")}},
+			MachineTypes: []mcv1.MachineType{
+				{
+					Name:      "tpu9i-standard-2t",
+					Resources: mcv1.MachineResources{CPUs: 110, Memory: 393216, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9i", FixedCount: 2}},
+				},
+			},
+		},
+		&mcv1.MachineFamily{
+			Name:         "tpu9i-metal",
+			Accelerators: []mcv1.Accelerator{{Name: "tpu9i", ProviderType: ptr.To("tpu")}},
+			MachineTypes: []mcv1.MachineType{
+				{
+					Name:      "tpu9i-standard-2t-metal",
+					Resources: mcv1.MachineResources{CPUs: 110, Memory: 393216, Accelerator: &mcv1.AcceleratorSpec{Name: "tpu9i", FixedCount: 2}},
+				},
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewTestMachineConfigProvider() unexpected error = %v", err)
+	}
+	return gke.NewTestAutoprovisioningCloudProviderBuilder().
+		WithMachineConfigProvider(mcp).
+		Build()
+}
+
+func TestMatchAggregateReservation_BareMetalAcceleratorName(t *testing.T) {
+	provider := newBareMetalTestProvider(t)
+
+	tests := []struct {
+		name          string
+		tpuType       string
+		tpuTopology   string
+		tpuCount      int64
+		machineType   string
+		accelerator   string
+		availableOnly bool
+		wantReasons   []string
+	}{
+		{
+			name:        "bare_metal_family_matches_metal_accelerator",
+			tpuType:     labels.Tpu8iValue,
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			accelerator: "tpu8i-metal",
+		},
+		{
+			name:          "bare_metal_family_matches_metal_accelerator_from_available_resources",
+			tpuType:       labels.Tpu8iValue,
+			tpuTopology:   "4x8x1",
+			tpuCount:      2,
+			accelerator:   "tpu8i-metal",
+			availableOnly: true,
+		},
+		{
+			name:        "bare_metal_family_rejects_vm_accelerator",
+			tpuType:     labels.Tpu8iValue,
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			accelerator: "tpu8i",
+			wantReasons: []string{"requested TPU accelerator {tpu8i, 4x8x1, 2}, but it's missing from reservation"},
+		},
+		{
+			name:        "vm_family_rejects_metal_accelerator",
+			tpuType:     labels.Tpu7xValue,
+			tpuTopology: "2x2x1",
+			tpuCount:    4,
+			accelerator: "tpu7x-metal",
+			wantReasons: []string{"requested TPU accelerator {tpu7x, 2x2x1, 4}, but it's missing from reservation"},
+		},
+		{
+			name:        "mixed_family_matches_vm_accelerator",
+			tpuType:     "tpu9t",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			accelerator: "tpu9t",
+		},
+		{
+			name:        "mixed_family_matches_metal_accelerator",
+			tpuType:     "tpu9t",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			accelerator: "tpu9t-metal",
+		},
+		{
+			name:        "mixed_family_metal_machine_type_matches_metal_accelerator",
+			tpuType:     "tpu9t",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			machineType: "tpu9t-standard-2t-metal",
+			accelerator: "tpu9t-metal",
+		},
+		{
+			name:        "mixed_family_metal_machine_type_rejects_vm_accelerator",
+			tpuType:     "tpu9t",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			machineType: "tpu9t-standard-2t-metal",
+			accelerator: "tpu9t",
+			wantReasons: []string{"requested TPU accelerator {tpu9t, 4x8x1, 2}, but it's missing from reservation"},
+		},
+		{
+			name:        "mixed_family_vm_machine_type_matches_vm_accelerator",
+			tpuType:     "tpu9t",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			machineType: "tpu9t-standard-2t",
+			accelerator: "tpu9t",
+		},
+		{
+			name:        "mixed_family_vm_machine_type_rejects_metal_accelerator",
+			tpuType:     "tpu9t",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			machineType: "tpu9t-standard-2t",
+			accelerator: "tpu9t-metal",
+			wantReasons: []string{"requested TPU accelerator {tpu9t, 4x8x1, 2}, but it's missing from reservation"},
+		},
+		{
+			name:        "chip_count_of_metal_machine_type_matches_metal_accelerator",
+			tpuType:     "tpu9c",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			accelerator: "tpu9c-metal",
+		},
+		{
+			name:        "chip_count_of_metal_machine_type_rejects_vm_accelerator",
+			tpuType:     "tpu9c",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			accelerator: "tpu9c",
+			wantReasons: []string{"requested TPU accelerator {tpu9c, 4x8x1, 2}, but it's missing from reservation"},
+		},
+		{
+			name:        "chip_count_of_vm_machine_type_matches_vm_accelerator",
+			tpuType:     "tpu9c",
+			tpuTopology: "4x8x1",
+			tpuCount:    1,
+			accelerator: "tpu9c",
+		},
+		{
+			name:        "chip_count_of_vm_machine_type_rejects_metal_accelerator",
+			tpuType:     "tpu9c",
+			tpuTopology: "4x8x1",
+			tpuCount:    1,
+			accelerator: "tpu9c-metal",
+			wantReasons: []string{"requested TPU accelerator {tpu9c, 4x8x1, 1}, but it's missing from reservation"},
+		},
+		{
+			name:        "unset_chip_count_matches_metal_accelerator",
+			tpuType:     labels.Tpu8iValue,
+			tpuTopology: "4x8x1",
+			tpuCount:    0,
+			accelerator: "tpu8i-metal",
+		},
+		{
+			name:        "machine_type_of_another_family_is_ignored",
+			tpuType:     labels.Tpu8iValue,
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			machineType: "n2-standard-4",
+			accelerator: "tpu8i-metal",
+		},
+		{
+			name:        "split_families_metal_machine_type_matches_metal_accelerator",
+			tpuType:     "tpu9i",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			machineType: "tpu9i-standard-2t-metal",
+			accelerator: "tpu9i-metal",
+		},
+		{
+			name:        "split_families_vm_machine_type_rejects_metal_accelerator",
+			tpuType:     "tpu9i",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			machineType: "tpu9i-standard-2t",
+			accelerator: "tpu9i-metal",
+			wantReasons: []string{"requested TPU accelerator {tpu9i, 4x8x1, 2}, but it's missing from reservation"},
+		},
+		{
+			name:        "metal_named_family_matches_own_name",
+			tpuType:     "tpu9i",
+			tpuTopology: "4x8x1",
+			tpuCount:    2,
+			accelerator: "tpu9i-metal",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resources := []reservation.AcceleratorResource{{
+				AcceleratorType:  "projects/whatever/zones/us-central2-b/acceleratorTypes/" + tc.accelerator,
+				AcceleratorCount: 64,
+			}}
+			aggregate := &reservation.AggregateReservation{ReservedResources: resources, WorkloadType: tpu.WorkloadTypeUnspecified}
+			if tc.availableOnly {
+				aggregate = &reservation.AggregateReservation{AvailableResources: resources, WorkloadType: tpu.WorkloadTypeUnspecified}
+			}
+			rsv := &reservation.Reservation{
+				Name:                        "aggregate",
+				Status:                      "READY",
+				SpecificReservationRequired: true,
+				AggregateReservation:        aggregate,
+			}
+
+			got := MatchAggregateReservationShapeWithReasons(provider, rsv, tc.tpuType, tc.tpuTopology, tc.tpuCount, tc.machineType)
+
+			if diff := cmp.Diff(tc.wantReasons, got); diff != "" {
+				t.Errorf("MatchAggregateReservationShapeWithReasons(accelerator=%q, tpu=%q, topology=%q, count=%d, machineType=%q) diff (-want +got):\n%s", tc.accelerator, tc.tpuType, tc.tpuTopology, tc.tpuCount, tc.machineType, diff)
+			}
+		})
+	}
+}
+
+func TestMatchingUnusedReservations_MatchesOnNodeGroupMachineType(t *testing.T) {
+	provider := newBareMetalTestProvider(t)
+
+	tests := []struct {
+		name        string
+		machineType string
+		accelerator string
+		want        int
+	}{
+		{name: "bare_metal_node_group_matches_metal_accelerator", machineType: "tpu9t-standard-2t-metal", accelerator: "tpu9t-metal", want: 16},
+		{name: "bare_metal_node_group_rejects_vm_accelerator", machineType: "tpu9t-standard-2t-metal", accelerator: "tpu9t", want: 0},
+		{name: "vm_node_group_matches_vm_accelerator", machineType: "tpu9t-standard-2t", accelerator: "tpu9t", want: 16},
+		{name: "vm_node_group_rejects_metal_accelerator", machineType: "tpu9t-standard-2t", accelerator: "tpu9t-metal", want: 0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// 4x8x1 is a slice of 32 chips spread over 16 nodes with 2 chips each.
+			nodeGroup := gke.NewTestGkeMigBuilder().SetGceRefZone("zone-A").SetSpec(&gkeclient.NodePoolSpec{
+				MachineType: tc.machineType,
+				TpuType:     "tpu9t",
+				TpuTopology: "4x8x1",
+			}).Build()
+			acceleratorType := "projects/whatever/zones/zone-A/acceleratorTypes/" + tc.accelerator
+			rsv := NewAny("aggregate", "zone-A", WithAggregate("zone-A", tpu.WorkloadTypeUnspecified))
+			rsv.AggregateReservation.ReservedResources = []reservation.AcceleratorResource{{AcceleratorType: acceleratorType, AcceleratorCount: 64}}
+			rsv.AggregateReservation.AvailableResources = []reservation.AcceleratorResource{{AcceleratorType: acceleratorType, AcceleratorCount: 32}}
+
+			got := MatchingUnusedReservations(provider, nodeGroup, []*reservation.Reservation{rsv}, localssdsize.NewSimpleLocalSSDProvider(), true)
+
+			if got != tc.want {
+				t.Errorf("MatchingUnusedReservations(machineType=%q, accelerator=%q) = %d, want %d", tc.machineType, tc.accelerator, got, tc.want)
 			}
 		})
 	}
