@@ -16,6 +16,8 @@ package scaleup
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -30,6 +32,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/manager"
 	prpods "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/pods"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
+	testprovider "sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider/test"
 	"sigs.k8s.io/cluster-autoscaler/pkg/clusterstate/utils"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/observers/nodegroupchange"
@@ -119,4 +122,54 @@ func TestInitializeNodeGroup_NoDeadlock(t *testing.T) {
 			t.Fatal("InitializeNodeGroup deadlocked!")
 		}
 	})
+}
+
+func TestInitializeNodeGroup_DataRace(t *testing.T) {
+	initializer := NewAsyncDWSNodeGroupInitializer(
+		nil,
+		nil,
+		nil,
+		taints.TaintConfig{},
+		nil,
+		&status.NoOpScaleUpStatusProcessor{},
+		nil,
+		provreqcache.NewQueuedProvisioningCache(nil),
+	)
+
+	ng := testprovider.NewTestCloudProviderBuilder().Build().BuildNodeGroup("ng1", 0, 10, 0, true, false, "", nil)
+	result := nodegroups.AsyncNodeGroupCreationResult{
+		CreationResult: nodegroups.CreateNodeGroupResult{
+			MainCreatedNodeGroup: ng,
+		},
+		CreatedToUpcomingMapping: map[string]string{ng.Id(): "upcoming-ng1"},
+	}
+
+	ready := make(chan struct{})
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		// Schedule resizes for distinct upcoming node groups so this loop mutates
+		// s.provisioningRequests concurrently without scheduling scale-ups on ng1.
+		close(ready)
+		for i := 0; ; i++ {
+			select {
+			case <-done:
+				return
+			default:
+				initializer.ScheduleProvReqResize(
+					prpods.ProvReqID{Namespace: "ns1", Name: "pr"},
+					fmt.Sprintf("other-upcoming-ng-%d", i),
+					1,
+					manager.DoNotUpdateProvReqDetails,
+				)
+			}
+		}
+	})
+
+	<-ready
+	for range 200 {
+		initializer.InitializeNodeGroup(result)
+	}
+	close(done)
+	wg.Wait()
 }
