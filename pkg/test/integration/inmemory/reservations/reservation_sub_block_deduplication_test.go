@@ -385,6 +385,11 @@ func TestReservationSubBlockDeduplication_NVL72GPUSlice(t *testing.T) {
 				WithTargetNodeCount(ptr.To(tc.targetNodeCount)).
 				Build()
 
+			var acceleratorTypes []*compute.AcceleratorType
+			for _, z := range integration.DefaultZones {
+				acceleratorTypes = append(acceleratorTypes, &compute.AcceleratorType{Name: gb300GPUType, Zone: z, MaximumCardsPerInstance: a4xGPUsPerNode})
+			}
+
 			testConfig := integration.NewTestConfig().
 				WithExperiments(experiments.ResourcePolicyPullerFlag).
 				WithOverrides(
@@ -402,6 +407,7 @@ func TestReservationSubBlockDeduplication_NVL72GPUSlice(t *testing.T) {
 						{ResourceType: gb300GPUType, Maximum: 1000},
 					}),
 				).
+				WithAcceleratorTypes(acceleratorTypes...).
 				WithNodePools(existingPool).
 				WithCccCrds(cc).
 				AddReservation(project, reservations.NewV1(
@@ -427,11 +433,6 @@ func TestReservationSubBlockDeduplication_NVL72GPUSlice(t *testing.T) {
 					},
 				})
 				autoscaler := integration.MustSetupAutoscaler(ctx, t, testConfig, infra)
-				var acceleratorTypes []*compute.AcceleratorType
-				for _, z := range integration.DefaultZones {
-					acceleratorTypes = append(acceleratorTypes, &compute.AcceleratorType{Name: gb300GPUType, Zone: z, MaximumCardsPerInstance: a4xGPUsPerNode})
-				}
-				infra.Fakes.GceService.WithAcceleratorTypes(&compute.AcceleratorTypeList{Items: acceleratorTypes})
 
 				for i := 0; i < 10; i++ {
 					if err := integration_synctest.RunOnceAfter(ctx, t, autoscaler, time.Second); err != nil {

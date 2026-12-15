@@ -149,6 +149,8 @@ type TestConfig struct {
 	// Reservations are stored per project ID
 	Reservations      map[string][]*compute.Reservation
 	InstanceTemplates []*compute.InstanceTemplate
+	// AcceleratorTypes overrides the default accelerator types on the fake GCE client when non-empty.
+	AcceleratorTypes []*compute.AcceleratorType
 	// CccCrds are populated into the ComputeClass fake clientset during test initialization.
 	CccCrds []*cccv1.ComputeClass
 	// Names of the Device Classes that will be deployed in the cluster.
@@ -404,6 +406,12 @@ func (c *TestConfig) AddReservation(projectID string, reservation *compute.Reser
 // WithInstanceTemplates replaces the entire list of instance templates.
 func (c *TestConfig) WithInstanceTemplates(templates ...*compute.InstanceTemplate) *TestConfig {
 	c.InstanceTemplates = templates
+	return c
+}
+
+// WithAcceleratorTypes overrides the default accelerator types on the fake GCE client.
+func (c *TestConfig) WithAcceleratorTypes(accelerators ...*compute.AcceleratorType) *TestConfig {
+	c.AcceleratorTypes = accelerators
 	return c
 }
 
