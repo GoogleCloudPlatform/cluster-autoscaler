@@ -605,6 +605,169 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 			},
 			wantBlocked: false,
 		},
+		"GoogleAPIForbiddenPermissionDenied": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Required 'compute.instanceGroupManagers.get' permission",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "IAM_PERMISSION_DENIED",
+						"domain": "compute.googleapis.com",
+					},
+				},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GoogleAPIForbiddenAPIDisabled": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Compute Engine API has not been used in project",
+				Errors:  []googleapi.ErrorItem{{Reason: "accessNotConfigured"}},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GoogleAPIForbiddenServiceDisabledErrorInfo": {
+			err: &googleapi.Error{
+				Code: http.StatusForbidden,
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "SERVICE_DISABLED",
+						"domain": "googleapis.com",
+					},
+				},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GoogleAPIForbiddenBillingDisabled": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Billing disabled",
+				Errors:  []googleapi.ErrorItem{{Reason: "billingNotEnabled"}},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GoogleAPIForbiddenBillingDisabledErrorInfo": {
+			err: &googleapi.Error{
+				Code: http.StatusForbidden,
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "BILLING_DISABLED",
+						"domain": "googleapis.com",
+					},
+				},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GoogleAPIForbiddenAccountDisabled": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Account disabled",
+				Errors:  []googleapi.ErrorItem{{Reason: "accountDisabled"}},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GoogleAPIForbiddenProjectInvalidErrorInfo": {
+			err: &googleapi.Error{
+				Code: http.StatusForbidden,
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "RESOURCE_PROJECT_INVALID",
+						"domain": "googleapis.com",
+					},
+				},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GkeAuthForbiddenWrappedInURLError": {
+			err: &url.Error{
+				Op:  "Post",
+				URL: "https://compute.googleapis.com/...",
+				Err: fmt.Errorf("token request failed: %w", &googleapi.Error{
+					Code:    http.StatusForbidden,
+					Message: "Permission denied",
+					Details: []any{
+						map[string]any{
+							"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+							"reason": "IAM_PERMISSION_DENIED",
+							"domain": "iamcredentials.googleapis.com",
+						},
+					},
+				}),
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"GoogleAPIForbiddenBareDoesNotBlock": {
+			err:         &googleapi.Error{Code: http.StatusForbidden, Message: "Forbidden"},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenQuotaExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Quota exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "quotaExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenDailyLimitExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Daily Limit Exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "dailyLimitExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenRateLimitExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Quota exceeded for quota metric 'Read requests'",
+				Errors:  []googleapi.ErrorItem{{Reason: "rateLimitExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenUserRateLimitExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "User Rate Limit Exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "userRateLimitExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenRateLimitErrorInfoDoesNotBlock": {
+			err: &googleapi.Error{
+				Code: http.StatusForbidden,
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "RATE_LIMIT_EXCEEDED",
+						"domain": "googleapis.com",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
+		"MissingGceClientError": {
+			err:         gceclient.ErrMissingClient,
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
+		"WrappedMissingGceClientError": {
+			err:         fmt.Errorf("%w for projectID: tenant-1", gceclient.ErrMissingClient),
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonServerError,
+		},
 		"GenericErrorDoesNotBlock": {
 			err:         errors.New("some generic error"),
 			wantBlocked: false,
@@ -640,6 +803,8 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 	notFoundRef := gce.GceRef{Project: "project1", Zone: "zone", Name: "not-found"}
 	serverErrorRef := gce.GceRef{Project: "project1", Zone: "zone", Name: "server-error"}
 	unreachableRef := gce.GceRef{Project: "project1", Zone: "zone", Name: "unreachable"}
+	forbiddenRef := gce.GceRef{Project: "project1", Zone: "zone", Name: "forbidden"}
+	missingClientRef := gce.GceRef{Project: "project1", Zone: "zone", Name: "missing-client"}
 
 	tests := map[string]struct {
 		reason   IrretrievableMigBlockReason
@@ -649,9 +814,9 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 			reason:   IrretrievableMigReasonNotFound,
 			wantRefs: []gce.GceRef{notFoundRef},
 		},
-		"ServerErrorIncludesUnreachable": {
+		"ServerErrorIncludesUnreachableForbiddenAndMissingClient": {
 			reason:   IrretrievableMigReasonServerError,
-			wantRefs: []gce.GceRef{serverErrorRef, unreachableRef},
+			wantRefs: []gce.GceRef{serverErrorRef, unreachableRef, forbiddenRef, missingClientRef},
 		},
 		"CloudProviderErrorIsEmpty": {
 			reason:   IrretrievableMigReasonCloudProviderError,
@@ -662,13 +827,18 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
-			for _, ref := range []gce.GceRef{notFoundRef, serverErrorRef, unreachableRef} {
+			for _, ref := range []gce.GceRef{notFoundRef, serverErrorRef, unreachableRef, forbiddenRef, missingClientRef} {
 				cache.RegisterMig(&GkeMig{gceRef: ref})
 			}
 			migLister := NewGkeMigLister(cache, 15*time.Minute, 24*time.Hour, 1)
 			migLister.HandleMigIssue(notFoundRef, &googleapi.Error{Code: http.StatusNotFound})
 			migLister.HandleMigIssue(serverErrorRef, &googleapi.Error{Code: http.StatusServiceUnavailable})
 			migLister.HandleMigIssue(unreachableRef, context.DeadlineExceeded)
+			migLister.HandleMigIssue(forbiddenRef, &googleapi.Error{
+				Code:   http.StatusForbidden,
+				Errors: []googleapi.ErrorItem{{Reason: "forbidden"}},
+			})
+			migLister.HandleMigIssue(missingClientRef, fmt.Errorf("%w for projectID: tenant-1", gceclient.ErrMissingClient))
 
 			var gotRefs []gce.GceRef
 			for _, mig := range migLister.GetBlockedGkeMigs(tc.reason) {
@@ -678,6 +848,29 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 			assert.Empty(t, migLister.GetMigs())
 		})
 	}
+}
+
+func TestClearIrretrievableMigsForProject(t *testing.T) {
+	tenantRef := gce.GceRef{Project: "tenant-1", Zone: "zone", Name: "mig-1"}
+	otherRef := gce.GceRef{Project: "tenant-2", Zone: "zone", Name: "mig-2"}
+	cache := NewGkeCache(&MockGceCache{}, nodetemplate.NewCache(100))
+	cache.RegisterMig(&GkeMig{gceRef: tenantRef})
+	cache.RegisterMig(&GkeMig{gceRef: otherRef})
+
+	cache.MarkIrretrievableMig(tenantRef, 2, IrretrievableMigReasonServerError)
+	cache.MarkIrretrievableMig(tenantRef, 2, IrretrievableMigReasonServerError)
+	cache.MarkIrretrievableMig(otherRef, 2, IrretrievableMigReasonServerError)
+	cache.MarkIrretrievableMig(otherRef, 2, IrretrievableMigReasonServerError)
+	assert.True(t, cache.IsMigBlocked(tenantRef))
+	assert.True(t, cache.IsMigBlocked(otherRef))
+
+	cache.ClearIrretrievableMigsForProject("tenant-1")
+
+	assert.False(t, cache.IsMigBlocked(tenantRef))
+	assert.True(t, cache.IsMigBlocked(otherRef))
+	// A single subsequent mark must not re-block tenantRef immediately (marks were cleared too).
+	cache.MarkIrretrievableMig(tenantRef, 2, IrretrievableMigReasonServerError)
+	assert.False(t, cache.IsMigBlocked(tenantRef))
 }
 
 func TestGkeCacheIsProvisionOnly(t *testing.T) {

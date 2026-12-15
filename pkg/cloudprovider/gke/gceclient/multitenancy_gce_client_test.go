@@ -1736,3 +1736,32 @@ func TestMTGCEClientConcurrentAccess(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestMTMissingGCEClientError(t *testing.T) {
+	mtGCEClient := &multitenancyGCEClient{
+		clusterProjectID:        "missing-cluster-project",
+		gceClients:              map[string]AutoscalingInternalGceClient{},
+		projectToProviderConfig: map[string]sets.Set[string]{},
+	}
+
+	if _, err := mtGCEClient.FetchMig(t.Context(), gce.GceRef{Project: "missing-tenant", Zone: "us-central1-a", Name: "mig"}); !errors.Is(err, ErrMissingClient) {
+		t.Errorf("FetchMig(missing-tenant) error = %v, want errors.Is(_, ErrMissingClient)", err)
+	}
+	if _, err := mtGCEClient.FetchZones(t.Context(), "us-central1"); err == nil || errors.Is(err, ErrMissingClient) {
+		t.Errorf("FetchZones(us-central1) error = %v, want non-nil error not matching ErrMissingClient", err)
+	}
+	if _, err := mtGCEClient.FetchReservationsInProject("missing-tenant"); !errors.Is(err, ErrMissingClient) {
+		t.Errorf("FetchReservationsInProject(missing-tenant) error = %v, want errors.Is(_, ErrMissingClient)", err)
+	}
+
+	// Verify lazy reservation client creation invokes onClientAdded as well.
+	var clearedProjects []string
+	lazyClient := createDefaultMTGCEClient(t, "http://127.0.0.1:0")
+	lazyClient.onClientAdded = func(projectID string) { clearedProjects = append(clearedProjects, projectID) }
+	if _, err := lazyClient.reservationGceService("lazy-tenant"); err != nil {
+		t.Fatalf("reservationGceService(lazy-tenant) unexpected error: %v", err)
+	}
+	if diff := cmp.Diff([]string{"lazy-tenant"}, clearedProjects); diff != "" {
+		t.Errorf("reservationGceService(%q) onClientAdded projects diff (-want +got):\n%s", "lazy-tenant", diff)
+	}
+}

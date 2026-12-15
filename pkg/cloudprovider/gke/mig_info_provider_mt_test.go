@@ -104,6 +104,12 @@ func writeMTTestError(w http.ResponseWriter, code int, reason string) {
 
 func setupMTMigInfoProvider(t *testing.T, fakeServer *mtFakeGCEServer, maxErrs int) (gce.MigInfoProvider, *GkeCache, *gkeMigLister) {
 	t.Helper()
+	provider, gkeCache, migLister, _ := setupMTMigInfoProviderWithClient(t, fakeServer, maxErrs, true)
+	return provider, gkeCache, migLister
+}
+
+func setupMTMigInfoProviderWithClient(t *testing.T, fakeServer *mtFakeGCEServer, maxErrs int, addTenant bool) (gce.MigInfoProvider, *GkeCache, *gkeMigLister, gceclient.MultitenancyGCEClient) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch p := r.URL.Path; {
 		case strings.HasSuffix(p, fmt.Sprintf("/projects/%s/zones/%s/instanceGroupManagers", mtTestHealthyProject, mtTestZone)):
@@ -167,10 +173,12 @@ func setupMTMigInfoProvider(t *testing.T, fakeServer *mtFakeGCEServer, maxErrs i
 		time.Minute, time.Second, experiments.NewMockManager(), false,
 	)
 	require.NoError(t, err)
-	require.NoError(t, mtClient.AddProviderConfig(&multitenancy.ProviderConfig{Name: "tenant-pc", ProjectID: mtTestTenantProject}))
+	if addTenant {
+		require.NoError(t, mtClient.AddProviderConfig(&multitenancy.ProviderConfig{Name: "tenant-pc", ProjectID: mtTestTenantProject}))
+	}
 
 	provider := gce.NewCachingMigInfoProvider(gceCache, migLister, mtClient, mtTestHealthyProject, 1, 0, false, true)
-	return provider, gkeCache, migLister
+	return provider, gkeCache, migLister, mtClient
 }
 
 func TestCachingMigInfoProviderMTTransientListErrorRecoversViaFetchMig(t *testing.T) {
@@ -205,7 +213,8 @@ func TestCachingMigInfoProviderMTTransientProjectErrorIsolatesHealthyProject(t *
 		reason            string
 		wantTenantBlocked bool
 	}{
-		{name: "transient_403_on_one_project", statusCode: http.StatusForbidden, reason: "forbidden", wantTenantBlocked: false},
+		{name: "transient_403_quota_exceeded_on_one_project", statusCode: http.StatusForbidden, reason: "quotaExceeded", wantTenantBlocked: false},
+		{name: "permanent_403_forbidden_on_one_project", statusCode: http.StatusForbidden, reason: "forbidden", wantTenantBlocked: true},
 		{name: "transient_503_on_one_project", statusCode: http.StatusServiceUnavailable, reason: "backendError", wantTenantBlocked: true},
 	}
 
@@ -282,4 +291,28 @@ func TestCachingMigInfoProviderMTAllProjectsFailIsolatesPerMig(t *testing.T) {
 	tenantBlocked, tenantReason := gkeCache.BlockReason(mtTestTenantRef)
 	assert.True(t, tenantBlocked)
 	assert.Equal(t, IrretrievableMigReasonNotFound, tenantReason)
+}
+
+func TestCachingMigInfoProviderMTStartupMissingClientUnblockedOnAddProviderConfig(t *testing.T) {
+	fakeServer := &mtFakeGCEServer{}
+	// Register tenant MIG before its ProviderConfig informer Add event arrives.
+	provider, gkeCache, migLister, mtClient := setupMTMigInfoProviderWithClient(t, fakeServer, 3, false)
+
+	_, err := provider.GetMigTargetSize(t.Context(), mtTestTenantRef)
+	require.ErrorIs(t, err, gceclient.ErrMissingClient)
+	_, err = provider.GetMigBasename(t.Context(), mtTestTenantRef)
+	require.ErrorIs(t, err, gceclient.ErrMissingClient)
+	_, err = provider.GetMigInstances(t.Context(), mtTestTenantRef)
+	require.ErrorIs(t, err, gceclient.ErrMissingClient)
+	assert.True(t, gkeCache.IsMigBlocked(mtTestTenantRef))
+
+	// Once ProviderConfig arrives, AddProviderConfig clears startup marks/blocks immediately.
+	require.NoError(t, mtClient.AddProviderConfig(&multitenancy.ProviderConfig{Name: "tenant-pc", ProjectID: mtTestTenantProject}))
+	assert.False(t, gkeCache.IsMigBlocked(mtTestTenantRef))
+	assert.Len(t, migLister.GetMigs(), 2)
+
+	gkeCache.InvalidateAllMigTargetSizes(t.Context())
+	gotTenantSize, err := provider.GetMigTargetSize(t.Context(), mtTestTenantRef)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), gotTenantSize)
 }

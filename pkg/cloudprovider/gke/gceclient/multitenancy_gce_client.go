@@ -35,6 +35,13 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/multitenancy"
 )
 
+// ErrMissingClient is returned when no GCE client is registered for a tenant project.
+var ErrMissingClient = errors.New("unable to find GCE client")
+
+type projectIrretrievableMigsClearer interface {
+	ClearIrretrievableMigsForProject(projectID string)
+}
+
 type MultitenancyGCEClient interface {
 	AutoscalingInternalGceClient
 	multitenancy.ProviderConfigEventHandler
@@ -58,6 +65,8 @@ type multitenancyGCEClient struct {
 	experimentsManager   experiments.Manager
 	// createClientFunc creates a AutoscalingInternalGceClient for a given project.
 	createClientFunc func(projectID string, pc *multitenancy.ProviderConfig) (AutoscalingInternalGceClient, error)
+	// onClientAdded is invoked (without holding mutex) after a new project client is added.
+	onClientAdded func(projectID string)
 	// mutex guards gceClients and projectToProviderConfig.
 	mutex sync.RWMutex
 }
@@ -88,12 +97,17 @@ func NewMultitenancyGCEClient(client *http.Client, migInfoProvider MigInfoProvid
 	gceClientsMap := map[string]AutoscalingInternalGceClient{
 		clusterProjectID: clusterProjectClient,
 	}
+	var onClientAdded func(projectID string)
+	if clearer, ok := migInfoProvider.(projectIrretrievableMigsClearer); ok {
+		onClientAdded = clearer.ClearIrretrievableMigsForProject
+	}
 	return &multitenancyGCEClient{
 		clusterProjectID:        clusterProjectID,
 		clusterProjectNumber:    clusterProjectNumber,
 		gceClients:              gceClientsMap,
 		experimentsManager:      experimentsManager,
 		projectToProviderConfig: map[string]sets.Set[string]{},
+		onClientAdded:           onClientAdded,
 		createClientFunc: func(tenantProjectID string, pc *multitenancy.ProviderConfig) (AutoscalingInternalGceClient, error) {
 			if experimentsManager != nil && experimentsManager.DirectLaunchBoolFlag(experiments.MultitenancyEnablePerTenantP4SAFlag) {
 				return NewPerTenantAutoscalingInternalGceClient(client, migInfoProvider, tenantProjectID, clusterProjectNumber, clusterName, userAgent, waitTimeout, pollInterval, experimentsManager, pc, filterMigsByClusterNameEnabled)
@@ -124,6 +138,17 @@ func NewPerTenantAutoscalingInternalGceClient(client *http.Client, migInfoProvid
 
 // AddProviderConfig should be called when a new ProviderConfig is created.
 func (m *multitenancyGCEClient) AddProviderConfig(providerConfig *multitenancy.ProviderConfig) error {
+	clientCreated, err := m.addLocked(providerConfig)
+	if err != nil {
+		return err
+	}
+	if clientCreated && m.onClientAdded != nil {
+		m.onClientAdded(providerConfig.ProjectID)
+	}
+	return nil
+}
+
+func (m *multitenancyGCEClient) addLocked(providerConfig *multitenancy.ProviderConfig) (bool, error) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	tenantProjectID := providerConfig.ProjectID
@@ -135,16 +160,16 @@ func (m *multitenancyGCEClient) AddProviderConfig(providerConfig *multitenancy.P
 
 	if _, clientExists := m.gceClients[tenantProjectID]; clientExists {
 		klog.Infof("Reusing existing GCE client for project %s (tenant %s)", tenantProjectID, providerConfig.Name)
-		return nil
+		return false, nil
 	}
 
 	klog.Infof("Creating new GCE client for project %s (tenant %s)", tenantProjectID, providerConfig.Name)
 	gceService, err := m.createClientFunc(tenantProjectID, providerConfig)
 	if err != nil {
-		return err
+		return false, err
 	}
 	m.gceClients[tenantProjectID] = gceService
-	return nil
+	return true, nil
 }
 
 // DeleteProviderConfig removes any ProviderConfig state for the GCE client.
@@ -478,7 +503,7 @@ func (m *multitenancyGCEClient) gceService(projectID string) (AutoscalingInterna
 	gceService, exists := m.gceClients[projectID]
 	m.mutex.RUnlock()
 	if !exists {
-		return nil, fmt.Errorf("unable to find GCE client for projectID: %s", projectID)
+		return nil, fmt.Errorf("%w for projectID: %s", ErrMissingClient, projectID)
 	}
 	return gceService, nil
 }
@@ -491,21 +516,32 @@ func (m *multitenancyGCEClient) reservationGceService(projectID string) (Autosca
 		return gceService, nil
 	}
 
+	service, clientCreated, err := m.getOrCreateReservationGceServiceLocked(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if clientCreated && m.onClientAdded != nil {
+		m.onClientAdded(projectID)
+	}
+	return service, nil
+}
+
+func (m *multitenancyGCEClient) getOrCreateReservationGceServiceLocked(projectID string) (AutoscalingInternalGceClient, bool, error) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-	if gceService, exists = m.gceClients[projectID]; exists {
-		return gceService, nil
+	if gceService, exists := m.gceClients[projectID]; exists {
+		return gceService, false, nil
 	}
 	if m.experimentsManager != nil && m.experimentsManager.DirectLaunchBoolFlag(experiments.MultitenancyEnableLazyReservationGCEClientFlag) {
 		klog.Infof("Lazily creating GCE client for reservation operations in project %s", projectID)
 		service, err := m.createClientFunc(projectID, nil)
 		if err != nil {
-			return nil, fmt.Errorf("unable to lazily create GCE client for reservation projectID %s: %v", projectID, err)
+			return nil, false, fmt.Errorf("unable to lazily create GCE client for reservation projectID %s: %v", projectID, err)
 		}
 		m.gceClients[projectID] = service
-		return service, nil
+		return service, true, nil
 	}
-	return nil, fmt.Errorf("unable to find GCE client for projectID: %s", projectID)
+	return nil, false, fmt.Errorf("%w for projectID: %s", ErrMissingClient, projectID)
 }
 
 // clusterProjectGCEService returns the GCE service for the GKE cluster project.

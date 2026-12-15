@@ -26,6 +26,7 @@ import (
 
 	machinerynet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 )
@@ -143,9 +144,60 @@ func (l *gkeMigLister) GetGkeMigsLocations() []string {
 func (l *gkeMigLister) HandleMigIssue(migRef gce.GceRef, err error) {
 	if isNotFoundError(err) {
 		l.cache.MarkIrretrievableMig(migRef, l.maxIrretrievableErrsBeforeBlocked, IrretrievableMigReasonNotFound)
-	} else if isServerError(err) || isUnreachableError(err) {
+	} else if isServerError(err) || isUnreachableError(err) || isPermanentForbiddenError(err) || isMissingGceClientError(err) {
 		l.cache.MarkIrretrievableMig(migRef, l.maxIrretrievableErrsBeforeBlocked, IrretrievableMigReasonServerError)
 	}
+}
+
+var (
+	// permanentForbiddenReasons are legacy googleapi.ErrorItem reasons for HTTP
+	// 403 responses indicating persistent project or IAM misconfiguration.
+	permanentForbiddenReasons = map[string]bool{
+		"accessNotConfigured": true,
+		"accountDisabled":     true,
+		"billingNotEnabled":   true,
+		"forbidden":           true,
+	}
+
+	// permanentForbiddenErrorInfoReasons are google.rpc.ErrorInfo reasons for
+	// HTTP 403 responses indicating persistent project or IAM failures.
+	permanentForbiddenErrorInfoReasons = map[string]bool{
+		"BILLING_DISABLED":         true,
+		"IAM_PERMISSION_DENIED":    true,
+		"RESOURCE_PROJECT_INVALID": true,
+		"SERVICE_DISABLED":         true,
+	}
+)
+
+// isPermanentForbiddenError returns true if err is an HTTP 403 Forbidden error
+// from Google APIs with an allowlisted permanent reason (e.g., disabled API,
+// disabled billing, invalid/disabled project, or IAM permission denied).
+// Quota, rate-limit, and unknown/reasonless 403s return false so they keep
+// existing retry behavior.
+func isPermanentForbiddenError(err error) bool {
+	var gErr *googleapi.Error
+	if !errors.As(err, &gErr) || gErr.Code != http.StatusForbidden {
+		return false
+	}
+	for _, item := range gErr.Errors {
+		if permanentForbiddenReasons[item.Reason] {
+			return true
+		}
+	}
+	for _, detail := range gErr.Details {
+		info, ok := detail.(map[string]any)
+		if !ok || info["@type"] != "type.googleapis.com/google.rpc.ErrorInfo" {
+			continue
+		}
+		if reason, reasonOK := info["reason"].(string); reasonOK && permanentForbiddenErrorInfoReasons[reason] {
+			return true
+		}
+	}
+	return false
+}
+
+func isMissingGceClientError(err error) bool {
+	return errors.Is(err, gceclient.ErrMissingClient)
 }
 
 // isUnreachableError returns true if err is a transport-level failure, i.e. GCE
