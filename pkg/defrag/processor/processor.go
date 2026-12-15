@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/drainability/rules"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/options"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const DefragProcessorName = "defrag"
@@ -178,6 +179,7 @@ type Options struct {
 	// MinCapacityPodPlacer, if set, places the ComputeClass min capacity fake
 	// pods for each pass.
 	MinCapacityPodPlacer *cc_processors.MinCapacityPodListProcessor
+	KubeClient           client.Reader
 }
 
 // NewProcessor returns the default implementation of defrag processor
@@ -186,13 +188,14 @@ func NewProcessor(opts Options) *Processor {
 	if c == nil {
 		c = clock.RealClock{}
 	}
+	nodeFilterFactory := newDefragNodeFilterFactory(opts.KubeClient, opts.ScaleDownNodeProcessor, opts.DeleteOptions, opts.DrainabilityRules, opts.MinQuotasTrackerFactory, opts.CcLister)
 	return &Processor{
 		actuator: newDefragActuator(actuatorOptions{
 			ScaleDownStatusProcessor: opts.ScaleDownStatusProcessor,
 			Clock:                    c,
 		}),
 		backoff:              newDefragBackoff(),
-		nodeFilterFactory:    newDefragNodeFilterFactory(opts.ScaleDownNodeProcessor, opts.DeleteOptions, opts.DrainabilityRules, opts.MinQuotasTrackerFactory, opts.CcLister),
+		nodeFilterFactory:    nodeFilterFactory,
 		simulator:            newSimulator(simulatorOptions{DeleteOptions: opts.DeleteOptions, DrainabilityRules: opts.DrainabilityRules}),
 		fairnessEnforcer:     opts.FairnessEnforcer,
 		nodeReconciler:       newNodeReconciler(nodeReconcilerOptions{CcLister: opts.CcLister}),
@@ -253,7 +256,7 @@ func (p *Processor) Process(ctx context.Context, autoscalingCtx *cacontext.Autos
 	if err := p.nodeReconciler.Reconcile(autoscalingCtx, p.candidateInfos); err != nil {
 		return nil, err
 	}
-	pods, err := p.processCandidates(nodeFilter)
+	pods, err := p.processCandidates(ctx, nodeFilter)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +427,7 @@ func (p *Processor) shouldRemoveCandidate(info *candidateInfo) (bool, removeCand
 // processCandidates iterates over candidates, updates their status and returns
 // pods that should be considered for scale-up. The pods are taken from the first
 // Candidate which pods cannot schedule on other existing/upcoming nodes
-func (p *Processor) processCandidates(filter *defragNodeFilter) ([]*apiv1.Pod, error) {
+func (p *Processor) processCandidates(ctx context.Context, filter *defragNodeFilter) ([]*apiv1.Pod, error) {
 	allCandidatesNodes := make(map[string]bool)
 	searched := false
 	var pickedPods []*apiv1.Pod
@@ -432,7 +435,7 @@ func (p *Processor) processCandidates(filter *defragNodeFilter) ([]*apiv1.Pod, e
 		// Find a new candidate if needed
 		if idx >= len(p.candidateInfos) {
 			searched = true
-			newCandidateInfo, err := p.newCandidate(filter, allCandidatesNodes)
+			newCandidateInfo, err := p.newCandidate(ctx, filter, allCandidatesNodes)
 			if err != nil {
 				klog.Error("Error while creating a new defrag candidate")
 				return nil, err
@@ -469,7 +472,7 @@ func (p *Processor) processCandidates(filter *defragNodeFilter) ([]*apiv1.Pod, e
 	// nothing recorded reads as free to migrate. The extra search is only
 	// worth its cost when something reads the result.
 	if !searched && p.config.RecordBlockReasons {
-		if err := p.recordBlockedNodes(filter); err != nil {
+		if err := p.recordBlockedNodes(ctx, filter); err != nil {
 			return nil, err
 		}
 	}
@@ -480,14 +483,14 @@ func (p *Processor) processCandidates(filter *defragNodeFilter) ([]*apiv1.Pod, e
 // cannot be migrated, by running the candidate search for its side effects on
 // the filter alone. The candidate it may find is discarded: nothing is tainted,
 // reserved or tracked for it, so it can be found again by a later pass.
-func (p *Processor) recordBlockedNodes(filter *defragNodeFilter) error {
+func (p *Processor) recordBlockedNodes(ctx context.Context, filter *defragNodeFilter) error {
 	allCandidatesNodes := make(map[string]bool)
 	for _, info := range p.candidateInfos {
 		for _, nodeName := range info.candidate.Nodes {
 			allCandidatesNodes[nodeName] = true
 		}
 	}
-	_, err := p.searchCandidate(filter, allCandidatesNodes)
+	_, err := p.searchCandidate(ctx, filter, allCandidatesNodes)
 	return err
 }
 
@@ -691,8 +694,8 @@ func (p *Processor) trimScaleDown(nodeNames []string, nodeInfos map[string]*fram
 }
 
 // newCandidate returns a new defrag Candidate using the Plugins
-func (p *Processor) newCandidate(filter *defragNodeFilter, allCandidateNodes map[string]bool) (*candidateInfo, error) {
-	candidate, err := p.searchCandidate(filter, allCandidateNodes)
+func (p *Processor) newCandidate(ctx context.Context, filter *defragNodeFilter, allCandidateNodes map[string]bool) (*candidateInfo, error) {
+	candidate, err := p.searchCandidate(ctx, filter, allCandidateNodes)
 	if err != nil || candidate == nil {
 		return nil, err
 	}
@@ -723,7 +726,7 @@ func (p *Processor) newCandidate(filter *defragNodeFilter, allCandidateNodes map
 // offers them (the daemonset one) starts and advances those timers whenever
 // it is asked, so a node that turns unfit while a migration is in flight is
 // offered as soon as its grace period ends rather than after the migration.
-func (p *Processor) searchCandidate(filter *defragNodeFilter, allCandidateNodes map[string]bool) (*defrag.Candidate, error) {
+func (p *Processor) searchCandidate(ctx context.Context, filter *defragNodeFilter, allCandidateNodes map[string]bool) (*defrag.Candidate, error) {
 	nodeNames, err := filter.newValidCandidateNodes(p.ctx, p.pdbTracker, allCandidateNodes)
 	if err != nil {
 		return nil, err
@@ -748,6 +751,9 @@ func (p *Processor) searchCandidate(filter *defragNodeFilter, allCandidateNodes 
 		for _, nodeName := range backedOffNodes {
 			filter.BlockReasons().Record(nodeName, p.backoff.cause(plugin, nodeName))
 		}
+		// Whether a node hosting gang pods is available depends on the plugin,
+		// so this cannot be part of newValidCandidateNodes above.
+		availableNodes = filter.filterNodesWithGangPods(ctx, p.ctx, plugin, availableNodes)
 		candidate := plugin.NewCandidate(p.ctx, availableNodes)
 		if reporter, ok := plugin.(defrag.AtomicGroupReporter); ok {
 			recordAtomicGroupBlocked(filter, reporter.LatestAtomicGroupBlockedNodes())

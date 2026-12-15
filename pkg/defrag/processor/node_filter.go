@@ -45,7 +45,9 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/annotations"
 	ca_errors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/kubernetes"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/podgroup"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // stagedScaleDownNodeProcessor is implemented by scale-down node processors
@@ -68,11 +70,13 @@ type defragNodeFilterFactory struct {
 	clock                   clock.PassiveClock
 	minQuotasTrackerFactory *resourcequotas.TrackerFactory
 	ccLister                lister.Lister
+	kubeClient              client.Reader
 }
 
 // newDefragNodeFilterFactory returns a new instance of defragNodeFilterFactory
-func newDefragNodeFilterFactory(scaleDownNodeProcessor nodes.ScaleDownNodeProcessor, deleteOptions options.NodeDeleteOptions, drainabilityRules rules.Rules, minQuotasTrackerFactory *resourcequotas.TrackerFactory, ccLister lister.Lister) *defragNodeFilterFactory {
+func newDefragNodeFilterFactory(kubeClient client.Reader, scaleDownNodeProcessor nodes.ScaleDownNodeProcessor, deleteOptions options.NodeDeleteOptions, drainabilityRules rules.Rules, minQuotasTrackerFactory *resourcequotas.TrackerFactory, ccLister lister.Lister) *defragNodeFilterFactory {
 	return &defragNodeFilterFactory{
+		kubeClient:              kubeClient,
 		scaleDownNodeProcessor:  scaleDownNodeProcessor,
 		deleteOptions:           deleteOptions,
 		drainabilityRules:       drainabilityRules,
@@ -112,6 +116,7 @@ func (f *defragNodeFilterFactory) NewDefragNodeFilter(ctx *ca_context.Autoscalin
 		nodeGroupSize:            utils.GetNodeGroupSizeMap(context.TODO(), ctx.CloudProvider),
 		minQuotasTracker:         tracker,
 		disruptionTracker:        disruptionTracker,
+		gangResolver:             podgroup.NewResolver(f.kubeClient),
 		reasons:                  observability.NewRegistry(),
 	}, nil
 }
@@ -164,6 +169,9 @@ type defragNodeFilter struct {
 	scaleDownCandidateStages *scaledown_processors.ScaleDownCandidateStages
 	minQuotasTracker         *resourcequotas.Tracker
 	disruptionTracker        *MaxNodeDisruptionTracker
+	// gangResolver recognises gang pods for filterNodesWithGangPods. It is
+	// nil-safe, so filters constructed directly in tests need not set it.
+	gangResolver *podgroup.Resolver
 
 	// reasons collects why each rejected node could not be migrated during this
 	// pass. It is nil-safe, so filters constructed directly in tests need not
@@ -289,7 +297,37 @@ func (f *defragNodeFilter) filterInvalidCandidateNodes(ctx *ca_context.Autoscali
 		}
 		nodeNames = append(nodeNames, nodeName)
 	}
+	nodeNames = f.filterNodesWithGangPods(context.TODO(), ctx, candidate.Plugin, nodeNames)
 	candidate.Nodes = candidate.Plugin.ValidCandidateNodes(ctx, nodeNames)
+}
+
+// filterNodesWithGangPods removes the nodes hosting gang pods, unless the
+// plugin may disrupt gangs (see defrag.GangDisruptor).
+//
+// This runs per plugin rather than once per pass like the scale-down
+// candidate pipeline, because the verdict depends on the plugin: a node that
+// an optimizing plugin (e.g. high-priority-migration) must leave alone can still be replaced
+// by a plugin fixing the cluster state (e.g. daemonset). It is also deliberately not
+// a drainability rule: those are shared with the actuator, which would then refuse to drain
+// the node for the plugins that are allowed to.
+func (f *defragNodeFilter) filterNodesWithGangPods(ctx context.Context, autoscalingCtx *ca_context.AutoscalingContext, plugin defrag.Plugin, nodeNames []string) []string {
+	if !autoscalingCtx.PodGroupSupportEnabled || !f.gangResolver.Enabled() || plugin == nil || defrag.MayDisruptGangs(plugin) {
+		return nodeNames
+	}
+	var result []string
+	for _, nodeName := range nodeNames {
+		nodeInfo := getNodeInfoFromSnapshot(autoscalingCtx, nodeName)
+		if nodeInfo == nil {
+			continue
+		}
+		if f.gangResolver.NodeHasGangPods(ctx, nodeInfo) {
+			klog.V(4).Infof("Defrag: node %s hosts gang pods, not a candidate for plugin %s", nodeName, plugin)
+			f.reasons.Record(nodeName, observability.BlockingPods)
+			continue
+		}
+		result = append(result, nodeName)
+	}
+	return result
 }
 
 // isCandidateNodeValid checks if a node is valid candidate node for defrag.
