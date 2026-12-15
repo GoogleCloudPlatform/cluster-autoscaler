@@ -34,6 +34,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	lookaheadbuffer_strategy "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
@@ -111,6 +112,8 @@ type LookaheadPodInjectionProcessor struct {
 	// emptyClusterEligibility checks if a cluster without scheduled user pods can receive EK lookahead pods.
 	// Optional, may be nil: such clusters get no lookahead pods then.
 	emptyClusterEligibility EmptyClusterEligibility
+	// optionsTracker provides dynamically tracked autoscaling options. Optional, may be nil.
+	optionsTracker *tracking.OptionsTracker
 }
 
 // PodInjectionConfig holds dependencies for LookaheadPodInjectionProcessor.
@@ -129,6 +132,8 @@ type PodInjectionConfig struct {
 	// EmptyClusterEligibility returns the workload ID for empty-cluster EK lookahead on a cluster
 	// without scheduled user pods. Optional; if nil, empty clusters get no lookahead pods.
 	EmptyClusterEligibility EmptyClusterEligibility
+	// OptionsTracker provides dynamically tracked autoscaling options. Optional; if nil, tracked options fall back to defaults.
+	OptionsTracker *tracking.OptionsTracker
 }
 
 // NewLookaheadPodInjectionProcessor returns an instance of LookaheadPodInjectionProcessor.
@@ -154,6 +159,7 @@ func NewLookaheadPodInjectionProcessor(cfg PodInjectionConfig) *LookaheadPodInje
 		sampleNodesPerMachineFamily: sampleNodesPerMachineFamily,
 		lookaheadChurnTracker:       cfg.ChurnTracker,
 		emptyClusterEligibility:     cfg.EmptyClusterEligibility,
+		optionsTracker:              cfg.OptionsTracker,
 	}
 }
 
@@ -282,19 +288,72 @@ func (p *LookaheadPodInjectionProcessor) createLookaheadPods(ctx *ca_context.Aut
 // createLookaheadPodsForWorkloadID creates lookahead pods for single workload ID.
 func (p *LookaheadPodInjectionProcessor) createLookaheadPodsForWorkloadID(workloadID string, requests apiv1.ResourceList, machineFamily string, ctx *ca_context.AutoscalingContext) ([]*apiv1.Pod, error) {
 	pods := p.laPodProvider.GetLookaheadPods(int(requests.Cpu().Value()), workloadID, machineFamily)
-	pods, err := p.subtractDaemonSet(ctx, pods, workloadID, machineFamily)
-	return pods, err
+	return p.adjustForDaemonSets(ctx, pods, workloadID, machineFamily)
 }
 
-// subtractDaemonSet subtracts DaemonSet resource usage from lookahead pods to avoid overprovisioning and avoid having unschedulable lookahead pod indefinitely.
-func (p *LookaheadPodInjectionProcessor) subtractDaemonSet(ctx *ca_context.AutoscalingContext, pods []*apiv1.Pod, workloadID, machineFamily string) ([]*apiv1.Pod, error) {
+// adjustForDaemonSets adjusts lookahead pod requests for DaemonSet overhead.
+// When LookaheadDaemonSetClampingEnabled is true, each pod is clamped against the
+// remaining allocatable capacity of the largest resizable node for machineFamily after DaemonSets
+// (go/gke-ek-lookahead-daemonset-clamping). Otherwise, legacy behavior subtracts DaemonSet
+// requests directly from each pod.
+func (p *LookaheadPodInjectionProcessor) adjustForDaemonSets(ctx *ca_context.AutoscalingContext, pods []*apiv1.Pod, workloadID, machineFamily string) ([]*apiv1.Pod, error) {
 	if len(pods) == 0 {
 		return nil, nil
 	}
-	dsSize, err := p.getTargetDaemonSetSize(ctx, podrequirements.WorkloadIDToTolerations(workloadID), machineFamily)
+	sampleNode := p.sampleNodesPerMachineFamily[machineFamily]
+	if sampleNode == nil {
+		return nil, fmt.Errorf("sample node for machine family %q is nil", machineFamily)
+	}
+	dsSize, err := getTargetDaemonSetSize(ctx, sampleNode, podrequirements.WorkloadIDToTolerations(workloadID))
 	if err != nil {
 		return nil, err
 	}
+	// TODO(b/597651759): Remove the experiment flags and subtractDaemonSet fallback once clamping is fully rolled out.
+	if p.isDaemonSetClampingEnabled() {
+		return clampForDaemonSets(pods, dsSize, sampleNode, workloadID), nil
+	}
+	return subtractDaemonSet(pods, dsSize, workloadID), nil
+}
+
+func (p *LookaheadPodInjectionProcessor) isDaemonSetClampingEnabled() bool {
+	return p.optionsTracker != nil && p.optionsTracker.Options().LookaheadDaemonSetClampingEnabled
+}
+
+func clampForDaemonSets(pods []*apiv1.Pod, dsSize apiv1.ResourceList, sampleNode *apiv1.Node, workloadID string) []*apiv1.Pod {
+	availableCPU := sampleNode.Status.Allocatable.Cpu().DeepCopy()
+	availableCPU.Sub(*dsSize.Cpu())
+	availableMem := sampleNode.Status.Allocatable.Memory().DeepCopy()
+	availableMem.Sub(*dsSize.Memory())
+
+	machineFamily := sampleNode.Labels[gkelabels.MachineFamilyLabel]
+	if availableCPU.Sign() <= 0 || availableMem.Sign() <= 0 {
+		klog.Warningf("Skipping %d lookahead pods for workload ID %q and machine family %q: daemonset requests (%v) leave no allocatable headroom on %s (allocatable: cpu=%v, mem=%v)", len(pods), workloadID, machineFamily, stringifyResourceList(dsSize), sampleNode.Labels[apiv1.LabelInstanceTypeStable], sampleNode.Status.Allocatable.Cpu(), sampleNode.Status.Allocatable.Memory())
+		return nil
+	}
+
+	clamped := false
+	for _, pod := range pods {
+		laRequests := lookaheadbuffer.CpuMemRequests(pod)
+		if laRequests.Cpu().Cmp(availableCPU) > 0 {
+			pod.Spec.Containers[0].Resources.Requests[apiv1.ResourceCPU] = availableCPU.DeepCopy()
+			clamped = true
+		}
+		if laRequests.Memory().Cmp(availableMem) > 0 {
+			pod.Spec.Containers[0].Resources.Requests[apiv1.ResourceMemory] = availableMem.DeepCopy()
+			clamped = true
+		}
+	}
+	if clamped && klog.V(4).Enabled() {
+		available := apiv1.ResourceList{
+			apiv1.ResourceCPU:    availableCPU,
+			apiv1.ResourceMemory: availableMem,
+		}
+		klog.V(4).Infof("Clamped lookahead pods for workload ID %q and machine family %q to available headroom after daemonsets (%v): %v", workloadID, machineFamily, stringifyResourceList(dsSize), stringifyResourceList(available))
+	}
+	return pods
+}
+
+func subtractDaemonSet(pods []*apiv1.Pod, dsSize apiv1.ResourceList, workloadID string) []*apiv1.Pod {
 	klog.V(4).Infof("Estimated daemonset size subtracted from lookahead pods for workload ID %q: %v", workloadID, stringifyResourceList(dsSize))
 
 	var newPods []*apiv1.Pod
@@ -309,17 +368,13 @@ func (p *LookaheadPodInjectionProcessor) subtractDaemonSet(ctx *ca_context.Autos
 		pod.Spec.Containers[0].Resources.Requests[apiv1.ResourceMemory] = *laRequests.Memory()
 		newPods = append(newPods, pod)
 	}
-	return newPods, nil
+	return newPods
 }
 
 // getTargetDaemonSetSize estimates the aggregate resource requests of DaemonSets schedulable on a default, biggest node.
-func (p *LookaheadPodInjectionProcessor) getTargetDaemonSetSize(ctx *ca_context.AutoscalingContext, tolerations []apiv1.Toleration, machineFamily string) (apiv1.ResourceList, error) {
+func getTargetDaemonSetSize(ctx *ca_context.AutoscalingContext, sampleNode *apiv1.Node, tolerations []apiv1.Toleration) (apiv1.ResourceList, error) {
 	logger := klog.FromContext(context.Background())
 	requests := apiv1.ResourceList{}
-	sampleNode := p.sampleNodesPerMachineFamily[machineFamily]
-	if sampleNode == nil {
-		return nil, fmt.Errorf("sample node for machine family %s is nil", machineFamily)
-	}
 	node := updateNodeWithWorkloadID(sampleNode.DeepCopy(), tolerations)
 	daemonSets, err := ctx.ListerRegistry.DaemonSetLister().List(apilabels.Everything())
 	if err != nil {

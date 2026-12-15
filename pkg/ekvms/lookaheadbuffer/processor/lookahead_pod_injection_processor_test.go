@@ -40,6 +40,8 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
 	lookaheadbuffer_strategy "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
@@ -774,14 +776,22 @@ func TestSumUserPodRequests(t *testing.T) {
 }
 
 func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
+	// Under fakeCalculator, ToAllocatable returns 3/4 of max resizable VM capacity:
+	// ek-standard-32 / e4a-standard-32 / e4-standard-32 (32 vCPU, 128 GiB) -> 24000m CPU, 96 GiB memory.
+	onePodReq := apiv1.ResourceList{apiv1.ResourceCPU: *resource.NewMilliQuantity(32000, resource.DecimalSI)}
+	twoPodReq := apiv1.ResourceList{apiv1.ResourceCPU: *resource.NewMilliQuantity(64000, resource.DecimalSI)}
+
 	tests := []struct {
-		name       string
-		workloadID string
-		requests   apiv1.ResourceList
-		daemonsets []*appsv1.DaemonSet
-		dsListErr  error
-		want       []*apiv1.Pod
-		wantErr    bool
+		name              string
+		machineFamily     string
+		workloadID        string
+		requests          apiv1.ResourceList
+		dsClampingEnabled bool
+		podRequests       apiv1.ResourceList
+		daemonsets        []*appsv1.DaemonSet
+		dsListErr         error
+		want              []*apiv1.Pod
+		wantErr           bool
 	}{
 		{
 			name:       "no lookahead pods",
@@ -899,10 +909,93 @@ func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
 				lookaheadbuffer.BuildTestLookaheadPod("NoSchedule:workload-separation:yes", 900, 900, machinetypes.EK.Name()),
 			},
 		},
+		{
+			name:              "clamping: daemonset within headroom preserves full lookahead pod",
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("6000m"), apiv1.ResourceMemory: resource.MustParse("24Gi")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 2000, 4*size.GiB, nil)},
+			want:              []*apiv1.Pod{lookaheadbuffer.BuildTestLookaheadPod("", 6000, 24*size.GiB, machinetypes.EK.Name())},
+		},
+		{
+			name:              "clamping: daemonset larger than small lookahead pod preserves full lookahead pod",
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("2000m"), apiv1.ResourceMemory: resource.MustParse("8Gi")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 4000, 12*size.GiB, nil)},
+			want:              []*apiv1.Pod{lookaheadbuffer.BuildTestLookaheadPod("", 2000, 8*size.GiB, machinetypes.EK.Name())},
+		},
+		{
+			name:              "clamping: clamps CPU only when CPU exceeds remaining headroom",
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("22000m"), apiv1.ResourceMemory: resource.MustParse("40Gi")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 4000, 10*size.GiB, nil)},
+			want:              []*apiv1.Pod{lookaheadbuffer.BuildTestLookaheadPod("", 20000, 40*size.GiB, machinetypes.EK.Name())},
+		},
+		{
+			name:              "clamping: clamps memory only when memory exceeds remaining headroom",
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("10000m"), apiv1.ResourceMemory: resource.MustParse("90Gi")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 2000, 16*size.GiB, nil)},
+			want:              []*apiv1.Pod{lookaheadbuffer.BuildTestLookaheadPod("", 10000, 80*size.GiB, machinetypes.EK.Name())},
+		},
+		{
+			name:              "clamping: clamps both CPU and memory across multiple lookahead pods",
+			requests:          twoPodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("22000m"), apiv1.ResourceMemory: resource.MustParse("90Gi")},
+			daemonsets: []*appsv1.DaemonSet{
+				newDaemonSet("ds-1", 2, 1500, 5*size.GiB, nil),
+				newDaemonSet("ds-2", 1, 1000, 6*size.GiB, nil),
+			},
+			want: []*apiv1.Pod{
+				lookaheadbuffer.BuildTestLookaheadPod("", 20000, 80*size.GiB, machinetypes.EK.Name(), lookaheadbuffer.WithPosition(0)),
+				lookaheadbuffer.BuildTestLookaheadPod("", 20000, 80*size.GiB, machinetypes.EK.Name(), lookaheadbuffer.WithPosition(1)),
+			},
+		},
+		{
+			name:              "clamping: skips lookahead pods when daemonsets exhaust allocatable CPU",
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("2000m"), apiv1.ResourceMemory: resource.MustParse("8Gi")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 24000, 4*size.GiB, nil)},
+			want:              []*apiv1.Pod{},
+		},
+		{
+			name:              "clamping: skips lookahead pods when daemonsets exceed allocatable memory",
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("2000m"), apiv1.ResourceMemory: resource.MustParse("8Gi")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 2000, 100*size.GiB, nil)},
+			want:              []*apiv1.Pod{},
+		},
+		{
+			name:              "clamping: CPU-only lookahead pod clamps CPU without dropping pod",
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("22000m")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 4000, 8*size.GiB, nil)},
+			want:              []*apiv1.Pod{lookaheadbuffer.BuildTestLookaheadPod("", 20000, 0, machinetypes.EK.Name())},
+		},
+		{
+			name:              "clamping: clamps E4A lookahead against E4A max node allocatable",
+			machineFamily:     machinetypes.E4A.Name(),
+			requests:          onePodReq,
+			dsClampingEnabled: true,
+			podRequests:       apiv1.ResourceList{apiv1.ResourceCPU: resource.MustParse("22000m"), apiv1.ResourceMemory: resource.MustParse("90Gi")},
+			daemonsets:        []*appsv1.DaemonSet{newDaemonSet("ds-1", 1, 4000, 16*size.GiB, nil)},
+			want:              []*apiv1.Pod{lookaheadbuffer.BuildTestLookaheadPod("", 20000, 80*size.GiB, machinetypes.E4A.Name())},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			family := tt.machineFamily
+			if family == "" {
+				family = machinetypes.EK.Name()
+			}
 			daemonSetLister := &mockDSLister{}
 			daemonSetLister.On("List", apilabels.Everything()).Return(tt.daemonsets, tt.dsListErr)
 			ctx := &ca_context.AutoscalingContext{
@@ -911,14 +1004,22 @@ func TestCreateLookaheadPodsForWorkloadID(t *testing.T) {
 				},
 			}
 
+			var optionsTracker *tracking.OptionsTracker
+			if tt.dsClampingEnabled {
+				optionsTracker = tracking.StaticOptionsTracker(options.AutoscalingOptions{
+					InternalOptions: options.InternalOptions{LookaheadDaemonSetClampingEnabled: true},
+				})
+			}
+
 			mcp := machinetypes.NewMachineConfigProvider(nil)
 			calculator := calculator_test.NewWithProvider(mcp)
 			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
-				PodProvider:   &fakeLookaheadPodProvider{},
-				CloudProvider: &fakeCloudProvider{mcp: mcp},
-				Calculator:    calculator,
+				PodProvider:    &fakeLookaheadPodProvider{podRequests: tt.podRequests},
+				CloudProvider:  &fakeCloudProvider{mcp: mcp},
+				Calculator:     calculator,
+				OptionsTracker: optionsTracker,
 			})
-			got, err := p.createLookaheadPodsForWorkloadID(tt.workloadID, tt.requests, machinetypes.EK.Name(), ctx)
+			got, err := p.createLookaheadPodsForWorkloadID(tt.workloadID, tt.requests, family, ctx)
 			if tt.wantErr {
 				assert.Error(t, err)
 				return
@@ -938,6 +1039,7 @@ func TestProcess(t *testing.T) {
 		desc                    string
 		launchStatus            lookaheadbuffer_strategy.Status
 		launchStatusByFamily    map[string]lookaheadbuffer_strategy.Status
+		dsClampingEnabled       bool
 		maxWorkloadSeparations  int
 		crds                    []crd.CRD
 		nodeInfos               []*framework.NodeInfo
@@ -1138,6 +1240,7 @@ func TestProcess(t *testing.T) {
 			desc                    string
 			launchStatus            lookaheadbuffer_strategy.Status
 			launchStatusByFamily    map[string]lookaheadbuffer_strategy.Status
+			dsClampingEnabled       bool
 			maxWorkloadSeparations  int
 			crds                    []crd.CRD
 			nodeInfos               []*framework.NodeInfo
@@ -1507,6 +1610,25 @@ func TestProcess(t *testing.T) {
 				},
 			},
 			{
+				desc:                   fmt.Sprintf("%ss in one workload ID - 32 default %s CPUs - DS bigger than lookahead pod with clamping enabled preserves lookahead pod", family, family),
+				launchStatus:           lookaheadbuffer_strategy.Enabled,
+				dsClampingEnabled:      true,
+				maxWorkloadSeparations: 10,
+				nodeInfos: []*framework.NodeInfo{
+					framework.NewTestNodeInfo(
+						node32(family, "node-1", 1000, 1000),
+						test.BuildTestPod("pod-1", 32000, 100)),
+				},
+				daemonSets: []*appsv1.DaemonSet{
+					newDaemonSet("ds-1", 1, 2000, 2000, nil),
+				},
+				unschedulablePods: []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+				expectedPods: []*apiv1.Pod{
+					lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, family),
+					test.BuildTestPod("pod-1", 100, 100),
+				},
+			},
+			{
 				desc:                   fmt.Sprintf("%ss in one workload ID - 32 default %s CPUs - error during fetching daemonSets", family, family),
 				launchStatus:           lookaheadbuffer_strategy.Enabled,
 				maxWorkloadSeparations: 10,
@@ -1597,6 +1719,9 @@ func TestProcess(t *testing.T) {
 			cccLister := lister.NewMockCrdListerWithLabel(tc.crds, gkelabels.ComputeClassLabel)
 			mcp := machinetypes.NewMachineConfigProvider(nil)
 			cp := &fakeCloudProvider{mcp: mcp}
+			optionsTracker := tracking.StaticOptionsTracker(options.AutoscalingOptions{
+				InternalOptions: options.InternalOptions{LookaheadDaemonSetClampingEnabled: tc.dsClampingEnabled},
+			})
 			p := NewLookaheadPodInjectionProcessor(PodInjectionConfig{
 				PodProvider:             &laPodProvider,
 				StrategyProvider:        strategyProvider,
@@ -1608,6 +1733,7 @@ func TestProcess(t *testing.T) {
 				Metrics:                 metrics,
 				ChurnTracker:            tc.lookaheadChurnTracker,
 				EmptyClusterEligibility: tc.emptyClusterEligibility,
+				OptionsTracker:          optionsTracker,
 			})
 
 			callsAfterInit := cp.calls
@@ -1843,6 +1969,8 @@ func TestStringifyResourceList(t *testing.T) {
 type fakeLookaheadPodProvider struct {
 	// newClusterPods is the number of lookahead pods for 0 CPUs, like a new-cluster tier can define for empty clusters.
 	newClusterPods int
+	// podRequests overrides the default 1000m / 1000B lookahead pod size when non-nil.
+	podRequests apiv1.ResourceList
 }
 
 // GetLookaheadPods returns lookahead pods number equal to floor(cpus/32), or newClusterPods for 0 CPUs.
@@ -1851,7 +1979,13 @@ func (s *fakeLookaheadPodProvider) GetLookaheadPods(cpus int, workloadID, machin
 	if cpus == 0 {
 		laNum = s.newClusterPods
 	}
-	return lookaheadbuffer.GenerateLookaheadPods(laNum, *resource.NewMilliQuantity(1000, resource.DecimalSI), *resource.NewQuantity(1000, resource.BinarySI), workloadID, machineFamily)
+	cpu := *resource.NewMilliQuantity(1000, resource.DecimalSI)
+	mem := *resource.NewQuantity(1000, resource.BinarySI)
+	if s.podRequests != nil {
+		cpu = *resource.NewMilliQuantity(s.podRequests.Cpu().MilliValue(), resource.DecimalSI)
+		mem = *resource.NewQuantity(s.podRequests.Memory().Value(), resource.BinarySI)
+	}
+	return lookaheadbuffer.GenerateLookaheadPods(laNum, cpu, mem, workloadID, machineFamily)
 }
 
 func node32(family, name string, milliCpu, bytes int64) *apiv1.Node {

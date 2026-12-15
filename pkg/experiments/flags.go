@@ -83,6 +83,14 @@ const EKOnManagedNodesMinCAVersionFlag = "EKOnManagedNodes::MinCaVersion"
 const ResizableClusterBackoffCustomThresholdsPerErrorTypeFlag = "EkClusterBackoff::CustomThresholdsPerErrorType"
 const ResizableVmChurnCircuitBreakerFlag = "AutopilotResizableVM::LookaheadChurnCircuitBreaker"
 
+// ResizableVmLookaheadDaemonSetClampingEnabledFlag and
+// ResizableVmLookaheadDaemonSetClampingMinCAVersionFlag gate clamping lookahead pod requests
+// against the remaining allocatable headroom of the largest resizable node after DaemonSets
+// instead of subtracting DaemonSet requests directly from each pod.
+// See go/gke-ek-lookahead-daemonset-clamping.
+const ResizableVmLookaheadDaemonSetClampingEnabledFlag = "AutopilotResizableVM::LookaheadDaemonSetClampingEnabled"
+const ResizableVmLookaheadDaemonSetClampingMinCAVersionFlag = "AutopilotResizableVM::LookaheadDaemonSetClampingMinCAVersion"
+
 const PodTopologySpreadCCCMinCAVersionFlag = "PodTopologySpreadCCC::MinCAVersion"
 const PodTopologySpreadNodeBasedMinCAVersionFlag = "PodTopologySpreadNodeBased::MinCAVersion"
 const PodTopologySpreadZonalMinCAVersionFlag = "PodTopologySpreadZonal::MinCAVersion"
