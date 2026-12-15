@@ -1114,6 +1114,13 @@ memory:
   architecture: amd64
   confidential: false
   physicalBytes: 1073741824
+  reservedBytes: 63037440
+  nodeVersions:
+  - 1.34.13-gke.1419000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 1073741824
   reservedBytes: 63041536
   nodeVersions:
   - 1.36.4-gke.1247000
@@ -1234,6 +1241,13 @@ memory:
   reservedBytes: 64364544
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 1073741824
+  reservedBytes: 64397312
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -2328,6 +2342,13 @@ memory:
   architecture: amd64
   confidential: false
   physicalBytes: 1824522240
+  reservedBytes: 76914688
+  nodeVersions:
+  - 1.34.13-gke.1419000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 1824522240
   reservedBytes: 76918784
   nodeVersions:
   - 1.36.4-gke.1247000
@@ -2436,6 +2457,13 @@ memory:
   reservedBytes: 78258176
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 1824522240
+  reservedBytes: 78290944
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -3542,6 +3570,13 @@ memory:
   architecture: amd64
   confidential: false
   physicalBytes: 2147483648
+  reservedBytes: 81387520
+  nodeVersions:
+  - 1.34.13-gke.1419000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 2147483648
   reservedBytes: 81391616
   nodeVersions:
   - 1.36.4-gke.1247000
@@ -3662,6 +3697,13 @@ memory:
   reservedBytes: 82714624
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 2147483648
+  reservedBytes: 82747392
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -4762,6 +4804,13 @@ memory:
   architecture: amd64
   confidential: false
   physicalBytes: 3221225472
+  reservedBytes: 101031936
+  nodeVersions:
+  - 1.34.13-gke.1419000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 3221225472
   reservedBytes: 101036032
   nodeVersions:
   - 1.36.4-gke.1247000
@@ -4876,6 +4925,13 @@ memory:
   reservedBytes: 102375424
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 3221225472
+  reservedBytes: 102408192
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -6075,6 +6131,7 @@ memory:
   physicalBytes: 4026531840
   reservedBytes: 181522432
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.4-gke.1247000
   - 1.36.4-gke.1391000
   - 1.36.4-gke.1391002
@@ -6210,6 +6267,13 @@ memory:
   reservedBytes: 182861824
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 4026531840
+  reservedBytes: 182886400
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -7421,6 +7485,7 @@ memory:
   physicalBytes: 4294967296
   reservedBytes: 185991168
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.4-gke.1247000
 - osDistribution: cos
   architecture: amd64
@@ -7556,6 +7621,13 @@ memory:
   reservedBytes: 187310080
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 4294967296
+  reservedBytes: 187351040
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -8754,6 +8826,7 @@ memory:
   physicalBytes: 8589934592
   reservedBytes: 259383296
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.0-gke.3070003
   - 1.36.0-gke.3712000
   - 1.36.0-gke.4447000
@@ -8908,6 +8981,13 @@ memory:
   reservedBytes: 260722688
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 8589934592
+  reservedBytes: 260747264
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -10092,6 +10172,7 @@ memory:
   physicalBytes: 17179869184
   reservedBytes: 406736896
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.35.11-gke.1059000
 - osDistribution: cos
   architecture: amd64
@@ -10260,6 +10341,13 @@ memory:
   reservedBytes: 408035328
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 17179869184
+  reservedBytes: 408068096
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -11460,6 +11548,7 @@ memory:
   physicalBytes: 34359738368
   reservedBytes: 701452288
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.4-gke.1247000
   - 1.36.4-gke.1495000
   - 1.36.4-gke.1495002
@@ -11600,6 +11689,13 @@ memory:
   reservedBytes: 702685184
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 34359738368
+  reservedBytes: 702717952
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -12775,6 +12871,7 @@ memory:
   reservedBytes: 1290866688
   nodeVersions:
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.35.11-gke.1059000
   - 1.35.11-gke.1143000
   - 1.36.0-gke.2253000
@@ -12952,6 +13049,13 @@ memory:
   reservedBytes: 1291988992
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 68719476736
+  reservedBytes: 1292013568
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -14134,6 +14238,7 @@ memory:
   physicalBytes: 137438953472
   reservedBytes: 2369069056
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.35.10-gke.1204000
   - 1.36.0-gke.3070003
   - 1.36.4-gke.2046000
@@ -14298,6 +14403,13 @@ memory:
   reservedBytes: 2369941504
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 137438953472
+  reservedBytes: 2369970176
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -15465,6 +15577,7 @@ memory:
   physicalBytes: 274877906944
   reservedBytes: 4427137024
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.0-gke.2459000
   - 1.36.0-gke.3070003
   - 1.36.2-gke.1498000
@@ -15638,6 +15751,13 @@ memory:
   reservedBytes: 4427542528
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 274877906944
+  reservedBytes: 4427546624
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: false
@@ -16875,6 +16995,7 @@ memory:
   nodeVersions:
   - 1.34.12-gke.1776001
   - 1.34.13-gke.1051000
+  - 1.34.13-gke.1419000
   - 1.35.6-gke.1250001
   - 1.36.4-gke.2046003
   - 1.37.0-gke.2155000
@@ -17086,6 +17207,13 @@ memory:
   reservedBytes: 32386342912
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: false
+  physicalBytes: 2063731785728
+  reservedBytes: 32386392064
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: true
@@ -18342,6 +18470,13 @@ memory:
   architecture: amd64
   confidential: true
   physicalBytes: 8589934592
+  reservedBytes: 734793728
+  nodeVersions:
+  - 1.34.13-gke.1419000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 8589934592
   reservedBytes: 734797824
   nodeVersions:
   - 1.36.4-gke.1247000
@@ -18450,6 +18585,13 @@ memory:
   reservedBytes: 736112640
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 8589934592
+  reservedBytes: 736145408
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: true
@@ -19719,6 +19861,13 @@ memory:
   architecture: amd64
   confidential: true
   physicalBytes: 17179869184
+  reservedBytes: 1425309696
+  nodeVersions:
+  - 1.34.13-gke.1419000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 17179869184
   reservedBytes: 1425313792
   nodeVersions:
   - 1.36.4-gke.1247000
@@ -19850,6 +19999,13 @@ memory:
   reservedBytes: 1426591744
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 17179869184
+  reservedBytes: 1426628608
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: true
@@ -21088,6 +21244,13 @@ memory:
   architecture: amd64
   confidential: true
   physicalBytes: 34359738368
+  reservedBytes: 1720012800
+  nodeVersions:
+  - 1.34.13-gke.1419000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 34359738368
   reservedBytes: 1720016896
   nodeVersions:
   - 1.36.4-gke.1247000
@@ -21220,6 +21383,13 @@ memory:
   reservedBytes: 1721245696
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 34359738368
+  reservedBytes: 1721282560
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: true
@@ -22422,6 +22592,7 @@ memory:
   reservedBytes: 2309443584
   nodeVersions:
   - 1.34.13-gke.1250000
+  - 1.34.13-gke.1419000
   - 1.36.0-gke.4681000
 - osDistribution: cos
   architecture: amd64
@@ -22572,6 +22743,13 @@ memory:
   reservedBytes: 2310545408
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 68719476736
+  reservedBytes: 2310574080
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: true
@@ -23828,6 +24006,7 @@ memory:
   physicalBytes: 137438953472
   reservedBytes: 3387654144
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.4-gke.1495003
   - 1.36.4-gke.2377000
   - 1.36.5-gke.1982002
@@ -23942,6 +24121,13 @@ memory:
   reservedBytes: 3388469248
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 137438953472
+  reservedBytes: 3388506112
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: true
@@ -25169,6 +25355,7 @@ memory:
   - 1.34.12-gke.1776000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.35.11-gke.1059000
   - 1.36.3-gke.1244000
   - 1.36.4-gke.1495000
@@ -25360,6 +25547,13 @@ memory:
   reservedBytes: 5647368192
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 274877906944
+  reservedBytes: 5647405056
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   confidential: true
@@ -26633,6 +26827,7 @@ memory:
   physicalBytes: 687194767360
   reservedBytes: 11895214080
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.4-gke.1495000
   - 1.36.4-gke.2046004
   - 1.36.4-gke.2326000
@@ -26754,6 +26949,13 @@ memory:
   reservedBytes: 11895369728
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: amd64
+  confidential: true
+  physicalBytes: 687194767360
+  reservedBytes: 11895414784
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   confidential: false
@@ -27868,6 +28070,7 @@ memory:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.35.10-gke.1122000
   - 1.35.10-gke.1204000
   - 1.35.11-gke.1059000
@@ -28004,6 +28207,7 @@ memory:
   reservedBytes: 188252160
   nodeVersions:
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   confidential: false
@@ -29181,6 +29385,7 @@ memory:
   - 1.34.13-gke.1125000
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.35.10-gke.1122000
   - 1.35.8-gke.2308000
   - 1.35.9-gke.1505000
@@ -29344,6 +29549,7 @@ memory:
   reservedBytes: 434085888
   nodeVersions:
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   confidential: false
@@ -30553,6 +30759,7 @@ memory:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.35.11-gke.1059000
   - 1.35.11-gke.1143000
   - 1.35.9-gke.1505000
@@ -30708,6 +30915,13 @@ memory:
   reservedBytes: 1417461760
   nodeVersions:
   - 1.37.3-gke.1303000
+- osDistribution: cos
+  architecture: arm64
+  confidential: false
+  physicalBytes: 68719476736
+  reservedBytes: 1417465856
+  nodeVersions:
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   confidential: false
@@ -31887,6 +32101,7 @@ memory:
   - 1.34.13-gke.1125000
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.35.10-gke.1122000
   - 1.35.11-gke.1143000
   - 1.36.0-gke.1759000
@@ -32048,6 +32263,7 @@ memory:
   reservedBytes: 3941507072
   nodeVersions:
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -32606,10 +32822,12 @@ memory:
   nodeVersions:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1403000
   - 1.36.6-gke.1558000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -33707,10 +33925,12 @@ memory:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1403000
   - 1.36.6-gke.1558000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -34801,8 +35021,10 @@ memory:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1558000
   - 1.37.3-gke.1094000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -35894,10 +36116,12 @@ memory:
   nodeVersions:
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1403000
   - 1.36.6-gke.1558000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -37038,9 +37262,11 @@ memory:
   nodeVersions:
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1403000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -38233,9 +38459,11 @@ memory:
   nodeVersions:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1558000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -39458,6 +39686,7 @@ memory:
   nodeVersions:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
+  - 1.34.13-gke.1419000
   - 1.37.3-gke.1303000
 - osDistribution: ubuntu
   architecture: amd64
@@ -39469,6 +39698,7 @@ memory:
   - 1.36.6-gke.1403000
   - 1.36.6-gke.1558000
   - 1.37.3-gke.1094000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -40719,6 +40949,14 @@ memory:
   reservedBytes: 412708864
   nodeVersions:
   - 1.34.13-gke.1260000
+- osDistribution: ubuntu
+  architecture: amd64
+  confidential: false
+  physicalBytes: 17179869184
+  reservedBytes: 412712960
+  nodeVersions:
+  - 1.34.13-gke.1419000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -41994,6 +42232,7 @@ memory:
   nodeVersions:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1403000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
@@ -42004,6 +42243,7 @@ memory:
   reservedBytes: 707764224
   nodeVersions:
   - 1.34.13-gke.1334000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -43325,7 +43565,9 @@ memory:
   reservedBytes: 1297874944
   nodeVersions:
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -44772,6 +45014,7 @@ memory:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.36.6-gke.1403000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -44792,6 +45035,7 @@ memory:
   physicalBytes: 137438953472
   reservedBytes: 2377437184
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.36.6-gke.1558000
 - osDistribution: ubuntu
   architecture: amd64
@@ -46805,6 +47049,7 @@ memory:
   physicalBytes: 274877906944
   reservedBytes: 4438380544
   nodeVersions:
+  - 1.34.13-gke.1419000
   - 1.35.9-gke.1505001
   - 1.36.5-gke.1982000
   - 1.36.6-gke.1258000
@@ -46821,6 +47066,7 @@ memory:
   - 1.36.5-gke.2262002
   - 1.36.5-gke.2370002
   - 1.37.3-gke.1040000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -48983,6 +49229,7 @@ memory:
   - 1.32.13-gke.1128000
   - 1.33.9-gke.1152000
   - 1.36.5-gke.2370002
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   confidential: false
@@ -49059,6 +49306,7 @@ memory:
   nodeVersions:
   - 1.34.13-gke.1051000
   - 1.34.13-gke.1125000
+  - 1.34.13-gke.1419000
   - 1.35.10-gke.1122000
   - 1.36.5-gke.1982002
   - 1.36.6-gke.1558000
@@ -49726,6 +49974,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -49912,6 +50161,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   physicalBytes: 107374182400
@@ -50536,6 +50786,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -50722,6 +50973,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   physicalBytes: 1073741824000
@@ -51346,6 +51598,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -51532,6 +51785,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: amd64
   physicalBytes: 10737418240000
@@ -52130,6 +52384,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -52316,6 +52571,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   physicalBytes: 10737418240
@@ -52945,6 +53201,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -53126,6 +53383,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   physicalBytes: 107374182400
@@ -53724,6 +53982,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -53905,6 +54164,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   physicalBytes: 1073741824000
@@ -54503,6 +54763,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -54684,6 +54945,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: cos
   architecture: arm64
   physicalBytes: 10737418240000
@@ -55282,6 +55544,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -55463,6 +55726,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   physicalBytes: 10737418240
@@ -56102,6 +56366,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -56283,6 +56548,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   physicalBytes: 107374182400
@@ -56912,6 +57178,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -57093,6 +57360,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   physicalBytes: 1073741824000
@@ -57722,6 +57990,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -57903,6 +58172,7 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
 - osDistribution: ubuntu
   architecture: amd64
   physicalBytes: 10737418240000
@@ -58506,6 +58776,7 @@ disk:
   - 1.34.13-gke.1250000
   - 1.34.13-gke.1260000
   - 1.34.13-gke.1334000
+  - 1.34.13-gke.1419000
   - 1.34.3-gke.1051000
   - 1.34.3-gke.1051003
   - 1.34.3-gke.1136000
@@ -58687,3 +58958,4 @@ disk:
   - 1.37.3-gke.1040000
   - 1.37.3-gke.1094000
   - 1.37.3-gke.1303000
+  - 1.37.4-gke.1117000
