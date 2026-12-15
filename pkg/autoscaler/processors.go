@@ -21,9 +21,6 @@ import (
 	"strings"
 	"time"
 
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
-
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/nodequota"
 	provreqcache "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/provisioningrequests/cache"
@@ -32,6 +29,9 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/capacitybuffer/fakepods"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/provreq"
 	"sigs.k8s.io/cluster-autoscaler/pkg/provisioningrequest/provreqclient"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiv1 "k8s.io/api/core/v1"
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
@@ -606,16 +606,19 @@ func (b *Builder) setUpProcessors(
 	}
 	scaleDownNodeProcessors = append(scaleDownNodeProcessors, internal_processors.NewSurgeUpgradeScaleDownNodeProcessor(fetcher))
 
-	// Nodes hosting gang-scheduled pods are protected from scale-down.
+	// Nodes hosting gang-scheduled pods are protected from scale-down, and
+	// from the defrag plugins that did not opt in to disrupting gangs.
+	var defragKubeClient ctrlclient.Client
 	if options.PodGroupSupportEnabled && manager != nil {
 		// Register the PodGroup informer now, so that it syncs at manager
 		// startup along with the others instead of on first use mid-iteration,
 		// and so that a cluster not serving the API is reported at startup.
 		// The cache is not running yet, so this must not block.
 		if _, err := manager.GetCache().GetInformer(context, &schedulingv1beta1.PodGroup{}, cache.BlockUntilSynced(false)); err != nil {
-			klog.Errorf("PodGroup support is enabled, but PodGroups cannot be watched; nodes hosting gang pods will not be protected from scale-down: %v", err)
+			klog.Errorf("PodGroup support is enabled, but PodGroups cannot be watched; nodes hosting gang pods will not be protected from scale-down or defrag: %v", err)
 		} else {
-			scaleDownNodeProcessors = append(scaleDownNodeProcessors, gang.NewScaleDownNodeProcessor(manager.GetClient()))
+			defragKubeClient = manager.GetClient()
+			scaleDownNodeProcessors = append(scaleDownNodeProcessors, gang.NewScaleDownNodeProcessor(defragKubeClient))
 		}
 	}
 
@@ -817,6 +820,7 @@ func (b *Builder) setUpProcessors(
 			CcLister:                 ccLister,
 			ScaleDownNodesFilter:     minCapacityProcessor,
 			MinCapacityPodPlacer:     cccMinCapacityProcessor,
+			KubeClient:               defragKubeClient,
 		})
 	}
 	var quotaProcessor *nodequota_processor.NodeQuotaProcessor

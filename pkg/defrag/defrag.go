@@ -170,3 +170,22 @@ type AtomicGroupReporter interface {
 	// group weren't among the nodes passed to it.
 	LatestAtomicGroupBlockedNodes() []string
 }
+
+// GangDisruptor is optionally implemented by plugins whose candidates may
+// include nodes hosting gang-scheduled pods (members of a PodGroup with the
+// gang scheduling policy). Evicting one member might restart the whole
+// gang, which the simulations cannot account for, so by default such nodes
+// are kept out of every candidate. Only plugins that repair a broken cluster
+// state, where the alternative is leaving the node broken, should opt in;
+// optimization (e.g. high-priority-migration) plugins must not.
+type GangDisruptor interface {
+	// MayDisruptGangs returns true if the plugin's candidates may include
+	// nodes hosting gang pods.
+	MayDisruptGangs() bool
+}
+
+// MayDisruptGangs reports whether the plugin opted in to disrupting gangs.
+func MayDisruptGangs(plugin Plugin) bool {
+	disruptor, ok := plugin.(GangDisruptor)
+	return ok && disruptor.MayDisruptGangs()
+}

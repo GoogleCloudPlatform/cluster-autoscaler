@@ -202,7 +202,7 @@ func TestFilterNodesViolatingMaxDisruption(t *testing.T) {
 				crd:     crdMap[tc.crdName],
 			}
 
-			factory := newDefragNodeFilterFactory(processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, customLister)
+			factory := newDefragNodeFilterFactory(nil, processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, customLister)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 

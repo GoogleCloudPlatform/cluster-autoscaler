@@ -24,8 +24,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/gang/gangtest"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	testprovider "sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider/test"
+	"sigs.k8s.io/cluster-autoscaler/pkg/config"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/annotations"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/drain"
@@ -154,7 +156,7 @@ func TestNewValidCandidateNodes(t *testing.T) {
 				allCandidateNodes[node] = true
 			}
 
-			factory := newDefragNodeFilterFactory(onlyNXNodesProcessor, options.NodeDeleteOptions{}, rules.Default(options.NodeDeleteOptions{}), newTestTrackerFactory(nil), nil)
+			factory := newDefragNodeFilterFactory(nil, onlyNXNodesProcessor, options.NodeDeleteOptions{}, rules.Default(options.NodeDeleteOptions{}), newTestTrackerFactory(nil), nil)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 
@@ -288,7 +290,7 @@ func TestFilterInvalidCandidateNodes(t *testing.T) {
 			}
 
 			deleteOpts := options.NodeDeleteOptions{}
-			factory := newDefragNodeFilterFactory(onlyNXNodesProcessor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
+			factory := newDefragNodeFilterFactory(nil, onlyNXNodesProcessor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 			nodeFilter.filterInvalidCandidateNodes(ctx, pdbTracker, tc.candidate)
@@ -339,7 +341,7 @@ func TestFilterDeletedCandidateNodes(t *testing.T) {
 			}
 
 			deleteOpts := options.NodeDeleteOptions{}
-			factory := newDefragNodeFilterFactory(onlyNXNodesProcessor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
+			factory := newDefragNodeFilterFactory(nil, onlyNXNodesProcessor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 			nodeFilter.filterDeletedCandidateNodes(ctx, tc.candidate)
@@ -362,7 +364,7 @@ func TestFilterDeletedCandidateNodesReportsPipelineReasonForCordonedNode(t *test
 	assert.NoError(t, ctx.ClusterSnapshot.AddNodeInfo(framework.NewTestNodeInfo(buildUnschedulableNode("n1", 1000, 1))))
 
 	deleteOpts := options.NodeDeleteOptions{}
-	factory := newDefragNodeFilterFactory(chain, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
+	factory := newDefragNodeFilterFactory(nil, chain, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
 	nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 	assert.NoError(t, err)
 
@@ -525,7 +527,7 @@ func TestIsCandidateNodeValid(t *testing.T) {
 			assert.NoError(t, ctx.ClusterSnapshot.AddNodeInfo(framework.NewTestNodeInfo(tc.node, tc.pods...)))
 
 			deleteOpts := options.NodeDeleteOptions{}
-			factory := newDefragNodeFilterFactory(tc.processor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
+			factory := newDefragNodeFilterFactory(nil, tc.processor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 
@@ -641,7 +643,7 @@ func TestHasBlockingPods(t *testing.T) {
 			assert.NoError(t, ctx.ClusterSnapshot.AddNodeInfo(framework.NewTestNodeInfo(tc.node, tc.pods...)))
 
 			deleteOpts := options.NodeDeleteOptions{}
-			factory := newDefragNodeFilterFactory(tc.processor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
+			factory := newDefragNodeFilterFactory(nil, tc.processor, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 
@@ -833,7 +835,7 @@ func TestFilterNodesViolatingMinSize(t *testing.T) {
 
 			trackerFactory := newTestTrackerFactory(nil)
 
-			factory := newDefragNodeFilterFactory(processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, nil)
+			factory := newDefragNodeFilterFactory(nil, processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, nil)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 
@@ -897,7 +899,7 @@ func TestFilterNodesViolatingMinQuotas(t *testing.T) {
 
 			trackerFactory := newTestTrackerFactory([]resourcequotas.Quota{quota})
 
-			factory := newDefragNodeFilterFactory(processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, nil)
+			factory := newDefragNodeFilterFactory(nil, processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, nil)
 			nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 			assert.NoError(t, err)
 
@@ -941,7 +943,7 @@ func TestFilterNodesViolatingMinQuotas_MultipleCandidates(t *testing.T) {
 
 	trackerFactory := newTestTrackerFactory([]resourcequotas.Quota{quota})
 
-	factory := newDefragNodeFilterFactory(processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, nil)
+	factory := newDefragNodeFilterFactory(nil, processor, deleteOpts, rules.Default(deleteOpts), trackerFactory, nil)
 	nodeFilter, err := factory.NewDefragNodeFilter(ctx)
 	assert.NoError(t, err)
 
@@ -1161,4 +1163,106 @@ func newTestTrackerFactoryWithActuator(quotas []resourcequotas.Quota, actuator s
 		QuotaProvider:            resourcequotas.NewFakeProvider(quotas),
 		NodeFilter:               &testNodeFilter{actuator: actuator},
 	})
+}
+
+// gangDisruptingFakePlugin is a fakePlugin that opted in to disrupting gangs.
+type gangDisruptingFakePlugin struct {
+	fakePlugin
+}
+
+func (gangDisruptingFakePlugin) MayDisruptGangs() bool {
+	return true
+}
+
+func newGangTestFilter(t *testing.T, autoscalingCtx *ca_context.AutoscalingContext) *defragNodeFilter {
+	t.Helper()
+	deleteOpts := options.NodeDeleteOptions{}
+	keepAll := &mockScaleDownNodeProcessor{candidatesFilter: func(allNodes []*apiv1.Node) []*apiv1.Node { return allNodes }}
+	kubeClient := gangtest.NewPodGroupReader(gangtest.NewGangPodGroup("gang", 2))
+	factory := newDefragNodeFilterFactory(kubeClient, keepAll, deleteOpts, rules.Default(deleteOpts), newTestTrackerFactory(nil), nil)
+	filter, err := factory.NewDefragNodeFilter(autoscalingCtx)
+	if err != nil {
+		t.Fatalf("factory.NewDefragNodeFilter() unexpected error: %v", err)
+	}
+	return filter
+}
+
+func newGangTestAutoscalingContext(t *testing.T, podGroupsEnabled bool) *ca_context.AutoscalingContext {
+	t.Helper()
+	autoscalingCtx := &ca_context.AutoscalingContext{
+		ClusterSnapshot: testsnapshot.NewTestSnapshotOrDie(t),
+		CloudProvider:   testprovider.NewTestCloudProviderBuilder().Build(),
+		AutoscalingOptions: config.AutoscalingOptions{
+			PodGroupSupportEnabled: podGroupsEnabled,
+		},
+	}
+	plain := buildReadyNode("plain", 1000, 1)
+	withGang := buildReadyNode("with-gang", 1000, 1)
+	assert.NoError(t, autoscalingCtx.ClusterSnapshot.AddNodeInfo(framework.NewTestNodeInfo(plain,
+		test.SetRSPodSpec(test.BuildScheduledTestPod("p1", 100, 1, plain.Name), "rs"))))
+	assert.NoError(t, autoscalingCtx.ClusterSnapshot.AddNodeInfo(framework.NewTestNodeInfo(withGang,
+		test.SetRSPodSpec(test.BuildScheduledTestPod("p2", 100, 1, withGang.Name), "rs"),
+		test.SetRSPodSpec(test.BuildTestPod("p3", 100, 1, test.WithNodeName(withGang.Name), gangtest.InPodGroup("gang")), "rs"))))
+	return autoscalingCtx
+}
+
+func TestFilterNodesWithGangPods(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		plugin           defrag.Plugin
+		podGroupsEnabled bool
+		want             []string
+		wantReason       map[string]observability.BlockReason
+	}{
+		{
+			name:             "plugin that may not disrupt gangs loses the node",
+			plugin:           &fakePlugin{},
+			podGroupsEnabled: true,
+			want:             []string{"plain"},
+			wantReason:       map[string]observability.BlockReason{"with-gang": observability.BlockingPods},
+		},
+		{
+			name:             "plugin that may disrupt gangs keeps the node",
+			plugin:           &gangDisruptingFakePlugin{},
+			podGroupsEnabled: true,
+			want:             []string{"plain", "with-gang"},
+		},
+		{
+			name:             "no filtering when pod groups are disabled",
+			plugin:           &fakePlugin{},
+			podGroupsEnabled: false,
+			want:             []string{"plain", "with-gang"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			autoscalingCtx := newGangTestAutoscalingContext(t, tc.podGroupsEnabled)
+			filter := newGangTestFilter(t, autoscalingCtx)
+
+			got := filter.filterNodesWithGangPods(t.Context(), autoscalingCtx, tc.plugin, []string{"plain", "with-gang"})
+			assert.Equal(t, tc.want, got)
+			for node, want := range tc.wantReason {
+				reason, ok := filter.BlockReasons().Reason(node)
+				assert.True(t, ok, "no reason recorded for %s", node)
+				assert.Equal(t, want, reason)
+			}
+		})
+	}
+}
+
+func TestFilterInvalidCandidateNodesDropsGangNodesPerPlugin(t *testing.T) {
+	autoscalingCtx := newGangTestAutoscalingContext(t, true)
+	pdbTracker := pdb.NewBasicRemainingPdbTracker()
+
+	optional := &defrag.Candidate{Plugin: &fakePlugin{}, Nodes: []string{"plain", "with-gang"}}
+	newGangTestFilter(t, autoscalingCtx).filterInvalidCandidateNodes(autoscalingCtx, pdbTracker, optional)
+	assert.Equal(t, []string{"plain"}, optional.Nodes)
+
+	required := &defrag.Candidate{Plugin: &gangDisruptingFakePlugin{}, Nodes: []string{"plain", "with-gang"}}
+	newGangTestFilter(t, autoscalingCtx).filterInvalidCandidateNodes(autoscalingCtx, pdbTracker, required)
+	assert.Equal(t, []string{"plain", "with-gang"}, required.Nodes)
+}
+
+func TestMayDisruptGangs(t *testing.T) {
+	assert.False(t, defrag.MayDisruptGangs(&fakePlugin{}))
+	assert.True(t, defrag.MayDisruptGangs(&gangDisruptingFakePlugin{}))
 }

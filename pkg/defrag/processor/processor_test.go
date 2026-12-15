@@ -2001,7 +2001,7 @@ func TestProcessCandidates(t *testing.T) {
 			assert.NoError(t, processor.ctx.RemainingPdbTracker.SetPdbs(tc.pdbs))
 			assert.NoError(t, processor.pdbTracker.SetPdbs(tc.pdbs))
 
-			pods, err := processor.processCandidates(nodeFilter)
+			pods, err := processor.processCandidates(t.Context(), nodeFilter)
 			if tc.wantErr {
 				assert.Error(t, err)
 			} else {
@@ -3135,7 +3135,7 @@ func TestNewCandidate(t *testing.T) {
 			for _, node := range tc.allCandidateNodes {
 				allCandidateNodes[node] = true
 			}
-			candidateInfo, err := processor.newCandidate(nodeFilter, allCandidateNodes)
+			candidateInfo, err := processor.newCandidate(t.Context(), nodeFilter, allCandidateNodes)
 			assert.Equal(t, tc.wantCandidateInfo, candidateInfo)
 			assert.NoError(t, err)
 
@@ -3474,7 +3474,7 @@ func TestNewCandidateRecordsIncompleteAtomicGroups(t *testing.T) {
 	nodeFilter, err := processor.nodeFilterFactory.NewDefragNodeFilter(processor.ctx)
 	assert.NoError(t, err)
 
-	candidateInfo, err := processor.newCandidate(nodeFilter, map[string]bool{})
+	candidateInfo, err := processor.newCandidate(t.Context(), nodeFilter, map[string]bool{})
 	assert.NoError(t, err)
 	assert.Nil(t, candidateInfo)
 
@@ -3996,7 +3996,7 @@ func TestProcessCandidatesRecordsBlockReasonsWithoutSearching(t *testing.T) {
 			nodeFilter, err := processor.nodeFilterFactory.NewDefragNodeFilter(processor.ctx)
 			assert.NoError(t, err)
 
-			pods, err := processor.processCandidates(nodeFilter)
+			pods, err := processor.processCandidates(t.Context(), nodeFilter)
 			assert.NoError(t, err)
 			assert.Equal(t, tc.wantPicked, len(pods) > 0, "unexpected pods returned for scale-up: %v", pods)
 			assert.Len(t, processor.candidateInfos, 1, "the attribution-only search must not create a candidate")
