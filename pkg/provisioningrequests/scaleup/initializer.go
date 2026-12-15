@@ -132,6 +132,8 @@ func (s *AsyncDWSNodeGroupInitializer) InitializeNodeGroup(result nodegroups.Asy
 	nodeInfos := make(map[string]*framework.NodeInfo)
 	var scaleUpInfos []nodegroupset.ScaleUpInfo
 	var perGroupPlan = map[string][]ngScaleUp{}
+
+	s.mutex.Lock()
 	for _, nodeGroup := range result.CreationResult.AllCreatedNodeGroups() {
 		upcomingId, ok := result.CreatedToUpcomingMapping[nodeGroup.Id()]
 		if !ok {
@@ -155,11 +157,12 @@ func (s *AsyncDWSNodeGroupInitializer) InitializeNodeGroup(result nodegroups.Asy
 			scaleUpInfos = append(scaleUpInfos, scaleUp.scaleUpInfo)
 			currentTargetSize += int(plannedPR.resize)
 		}
-		wantTargetSize := int(s.GetTargetSize(upcomingId))
+		wantTargetSize := int(s.allTargetSizes[upcomingId])
 		if currentTargetSize != wantTargetSize {
 			klog.Errorf("Error initializing DWS node group %v: want target size %d, but the ProvisioningRequests sum up to %d", nodeGroup.Id(), wantTargetSize, currentTargetSize)
 		}
 	}
+	s.mutex.Unlock()
 	klog.Infof("[DWS] Starting initial scale-up for async created node groups. Scale ups: %v", scaleUpInfos)
 	err, failedNodeGroups := s.executeInitializationPlans(perGroupPlan, nodeInfo, time.Now())
 	if err != nil {
