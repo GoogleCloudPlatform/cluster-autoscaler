@@ -51,6 +51,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/daemonset"
 	caerrors "sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/gpu"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/kubernetes"
@@ -139,6 +140,7 @@ type injectionContext struct {
 	resourceLimiter                 *cloudprovider.ResourceLimiter
 	clusterSnapshot                 clustersnapshot.ClusterSnapshot
 	daemonSets                      []*appsv1.DaemonSet
+	compiledDaemonSets              []*daemonset.CompiledDaemonSet
 	taintConfig                     taintutils.TaintConfig
 	zones                           []string
 	applyReducedZoneSetOptimisation bool
@@ -4302,7 +4304,7 @@ func (m *AutoprovisioningNodeGroupManager) injectNodeGroups(ctx *injectionContex
 			ctx.status.AddDisregardedNodeGroup(opts, UnableToBuildNodeGroup)
 			continue
 		}
-		nodeInfo, err := simulator.SanitizedTemplateNodeInfoFromNodeGroup(context.TODO(), nodeGroup, ctx.daemonSets, ctx.taintConfig)
+		nodeInfo, err := simulator.SanitizedTemplateNodeInfoFromNodeGroup(context.TODO(), nodeGroup, ctx.compiledDaemonSets, ctx.taintConfig)
 		if err != nil {
 			klog.Errorf("NAP: not injecting %s - couldn't build node info, this shouldn't happen (err: %v)", opts.String(), err)
 			ctx.status.AddDisregardedNodeGroup(opts, InternalError)
@@ -4552,6 +4554,7 @@ func (m *AutoprovisioningNodeGroupManager) prepareInjectionContext(ctx *ca_conte
 		resourceLimiter:                 resourceLimiter,
 		clusterSnapshot:                 ctx.ClusterSnapshot,
 		daemonSets:                      daemonSets,
+		compiledDaemonSets:              daemonset.CompileDaemonSets(daemonSets),
 		taintConfig:                     taintConfig,
 		zones:                           zones,
 		applyReducedZoneSetOptimisation: applyReducedZoneSetOptimisation,
