@@ -1173,7 +1173,7 @@ func injectedPodClone(pod *v1.Pod, replicaSetUID string) *v1.Pod {
 
 func replicaSetWithReplicas(name string, replicas int32) *appsv1.ReplicaSet {
 	return &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name)},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID(name)},
 		Spec:       appsv1.ReplicaSetSpec{Replicas: ptr.To(replicas)},
 	}
 }

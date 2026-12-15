@@ -261,7 +261,7 @@ func (m *AutoprovisioningNodeGroupManager) validateSchedulingPredicates(ctx *inj
 				otherErrors = append(otherErrors, err)
 				continue
 			}
-			nodeInfo, err := simulator.SanitizedTemplateNodeInfoFromNodeGroup(context.TODO(), nodeGroup, ctx.daemonSets, ctx.taintConfig)
+			nodeInfo, err := simulator.SanitizedTemplateNodeInfoFromNodeGroup(context.TODO(), nodeGroup, ctx.compiledDaemonSets, ctx.taintConfig)
 			if err != nil {
 				otherErrors = append(otherErrors, err)
 				continue

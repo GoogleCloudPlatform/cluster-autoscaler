@@ -29,6 +29,7 @@ import (
 	oss_nodeinfosprovider "sigs.k8s.io/cluster-autoscaler/pkg/processors/nodeinfosprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/framework"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/daemonset"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/klogx"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
@@ -63,6 +64,7 @@ func (p *ShortLivedUpgradeNodeInfoProvider) Process(ctx context.Context, autosca
 
 	loggingQuota := logging.NodeGroupLoggingQuota()
 	loggingAdditionalQuota := logging.NodeGroupLoggingQuota()
+	var compiledDaemonSets []*daemonset.CompiledDaemonSet
 	nodeGroups := autoscalingCtx.CloudProvider.NodeGroups(ctx)
 	for _, nodeGroup := range nodeGroups {
 		mig, ok := nodeGroup.(*gke.GkeMig)
@@ -80,7 +82,10 @@ func (p *ShortLivedUpgradeNodeInfoProvider) Process(ctx context.Context, autosca
 		}
 		// nodeInfo was created from existing node, so it might have used incorrect InstanceTemplate
 		// overwrite with nodeInfo generated from Template, as it would be done in MixedTemplateNodeInfoProvider when there are no good node candidates
-		generatedNodeInfo, err := simulator.SanitizedTemplateNodeInfoFromNodeGroup(ctx, nodeGroup, daemonsets, taintConfig)
+		if compiledDaemonSets == nil {
+			compiledDaemonSets = daemonset.CompileDaemonSets(daemonsets)
+		}
+		generatedNodeInfo, err := simulator.SanitizedTemplateNodeInfoFromNodeGroup(ctx, nodeGroup, compiledDaemonSets, taintConfig)
 		if err != nil {
 			klog.Errorf(`Failed to retrieve TemplateNodeInfo for MIG %s in %s, got error: %v"`, mig.GceRef().Name, mig.GceRef().Zone, err)
 			metrics.Metrics.RecordOverwrittenShortLivedNodeInfos(mig.GceRef().Name, nodeInfoOverwritingFailure)
