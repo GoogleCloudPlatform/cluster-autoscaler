@@ -713,6 +713,7 @@ func (b *Builder) setUpProcessors(
 			Metrics:                 internalmetrics.Metrics,
 			ChurnTracker:            laChurnTracker,
 			EmptyClusterEligibility: emptyClusterEligibility,
+			OptionsTracker:          optionsTracker,
 		})
 
 		preemptionReconciler := preemption.NewReconciler(kubeClient, informerFactory, provider, optionsTracker)

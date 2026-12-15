@@ -121,6 +121,7 @@ type InternalOptions struct {
 	E4aLookaheadPodStrategy                      string
 	E4LookaheadPodStrategy                       string
 	LookaheadChurnCircuitBreakerConfig           string
+	LookaheadDaemonSetClampingEnabled            bool
 	MachineConfigEnabled                         bool
 	CvmMachineConfigEnabled                      bool
 	MachineConfigRefreshInterval                 time.Duration

@@ -80,6 +80,7 @@ var allTrackedFields = []trackedField{
 	provisioningErrorDetailsEnabledField,
 	balloonPodIpprResizeEnabledField,
 	resizableVmUpsizeBeforeIpprPreemptionEnabledField,
+	lookaheadDaemonSetClampingEnabledField,
 	ekvmsIncrementStepField,
 	specificTypeReservationMatchEnabledField,
 	specificTypeReservationWithoutMatchEnabledField,

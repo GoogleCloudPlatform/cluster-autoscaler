@@ -228,6 +228,24 @@ func TestOptionsTrackerFieldsIntegration(t *testing.T) {
 			wantRestart: false,
 		},
 		{
+			testName: "LookaheadDaemonSetClampingEnabled_defaults_to_disabled_when_no_experiment_is_defined",
+			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.LookaheadDaemonSetClampingEnabled = false
+			},
+			wantRestart: false,
+		},
+		{
+			testName: "LookaheadDaemonSetClampingEnabled_is_tracked_when_MinCAVersion_enables_it",
+			setFlagValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.LookaheadDaemonSetClampingEnabled = false
+			},
+			experimentValues: map[string]bool{experiments.ResizableVmLookaheadDaemonSetClampingMinCAVersionFlag: true},
+			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
+				opts.LookaheadDaemonSetClampingEnabled = true
+			},
+			wantRestart: false,
+		},
+		{
 			testName: "ResizableVmUpsizeBeforeIpprPreemptionEnabled_defaults_to_disabled_when_no_experiment_is_defined",
 			setExpectedValue: func(opts *internalopts.AutoscalingOptions) {
 				opts.ResizableVmUpsizeBeforeIpprPreemptionEnabled = false
