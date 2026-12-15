@@ -32,6 +32,8 @@ linters:
   - ineffassign
   - staticcheck
   - misspell
-
-issues:
-  new-from-rev: HEAD~
+  settings:
+    misspell:
+      ignore-rules:
+        # Acronym for Slice of Hardware.
+        - sohw
