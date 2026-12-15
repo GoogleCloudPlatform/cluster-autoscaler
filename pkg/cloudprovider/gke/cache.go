@@ -446,6 +446,23 @@ func (g *GkeCache) InvalidateBlockedIrretrievableMigs() map[gce.GceRef]bool {
 	return result
 }
 
+// ClearIrretrievableMigsForProject clears irretrievable marks and blocks for
+// all MIGs belonging to projectID.
+func (g *GkeCache) ClearIrretrievableMigsForProject(projectID string) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	for migRef := range g.markedIrretrievableMigs {
+		if migRef.Project == projectID {
+			delete(g.markedIrretrievableMigs, migRef)
+		}
+	}
+	for migRef := range g.blockedIrretrievableMigs {
+		if migRef.Project == projectID {
+			delete(g.blockedIrretrievableMigs, migRef)
+		}
+	}
+}
+
 // SetZonesInRegion sets zones that are present in a given region
 func (g *GkeCache) SetZonesInRegion(region string, zones []string) {
 	g.zonesInRegionCache.Set(

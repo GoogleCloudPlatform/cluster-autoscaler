@@ -180,7 +180,7 @@ type GkeManager interface {
 	// instance ownership (--autoscaler-names is set). If it returns false,
 	// IsMigOwned always returns true.
 	IsMigOwnershipFilteringEnabled() bool
-	// GetGkeMigsBlockedByServerError returns a list of irretrievable migs blocked by server error (5xx).
+	// GetGkeMigsBlockedByServerError returns a list of irretrievable migs blocked with IrretrievableMigReasonServerError (e.g. 5xx, unreachable, permanent 403, or missing tenant GCE client).
 	GetGkeMigsBlockedByServerError() []*GkeMig
 	// GetGkeMigsBlockedByNotFoundError returns a list of irretrievable migs blocked by not found error (404).
 	GetGkeMigsBlockedByNotFoundError() []*GkeMig
