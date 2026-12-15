@@ -27,6 +27,7 @@ import (
 	cccfake "github.com/googlecloudplatform/compute-class-api/client/clientset/versioned/fake"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/oauth2"
+	"google.golang.org/api/compute/v1"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	resourceapi "k8s.io/api/resource/v1"
@@ -269,6 +270,11 @@ func DefaultAutoscalingBuilder(
 		WithDefaultNetwork(config.ProjectID).
 		WithTemplates(config.InstanceTemplates...).
 		WithReservations(config.Reservations)
+	if len(config.AcceleratorTypes) > 0 {
+		fakeGceClient = fakeGceClient.WithAcceleratorTypes(&compute.AcceleratorTypeList{
+			Items: config.AcceleratorTypes,
+		})
+	}
 
 	fakeGkeService, err := infra.Fakes.GkeService.
 		WithProject(config.ProjectID).

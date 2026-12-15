@@ -72,6 +72,15 @@ func TestA5XAcceleratorSliceNAPWithComputeDomainAndDenseReservation(t *testing.T
 		}).
 		Build()
 
+	var acceleratorTypes []*compute.AcceleratorType
+	for _, z := range integration.DefaultZones {
+		acceleratorTypes = append(acceleratorTypes, &compute.AcceleratorType{
+			Name:                    labels.NvidiaVR200,
+			Zone:                    z,
+			MaximumCardsPerInstance: 4,
+		})
+	}
+
 	testConfig := integration.NewTestConfig().
 		WithExperiments(experiments.ResourcePolicyPullerFlag).
 		WithOverrides(
@@ -89,6 +98,7 @@ func TestA5XAcceleratorSliceNAPWithComputeDomainAndDenseReservation(t *testing.T
 				{ResourceType: labels.NvidiaVR200, Maximum: 1000},
 			}),
 		).
+		WithAcceleratorTypes(acceleratorTypes...).
 		WithCccCrds(cc).
 		AddReservation(
 			integration.DefaultProject(),
@@ -118,16 +128,6 @@ func TestA5XAcceleratorSliceNAPWithComputeDomainAndDenseReservation(t *testing.T
 			},
 		})
 		autoscaler := integration.MustSetupAutoscaler(ctx, t, testConfig, infra)
-
-		var acceleratorTypes []*compute.AcceleratorType
-		for _, z := range integration.DefaultZones {
-			acceleratorTypes = append(acceleratorTypes, &compute.AcceleratorType{
-				Name:                    labels.NvidiaVR200,
-				Zone:                    z,
-				MaximumCardsPerInstance: 4,
-			})
-		}
-		infra.Fakes.GceService.WithAcceleratorTypes(&compute.AcceleratorTypeList{Items: acceleratorTypes})
 
 		for i := range 18 {
 			claimName := fmt.Sprintf("a5x-cd-claim-%d", i)
