@@ -23,6 +23,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/eligibility"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils/systempods"
@@ -89,7 +90,7 @@ func (c *EmptyClusterEligibilityChecker) hasOnlyEmptyEKNodes(nodeInfos []*framew
 		if err != nil || machineFamily != machinetypes.EK.Name() {
 			return false
 		}
-		if !isEligibleForLookahead(node, taintConfig, mcp, c.cccLister) || podrequirements.ExtractWorkloadID(node) != expectedWorkloadID {
+		if !eligibility.IsNodeSupported(node, taintConfig, mcp, c.cccLister) || podrequirements.ExtractWorkloadID(node) != expectedWorkloadID {
 			return false
 		}
 		// Pending user pods don't count: they haven't created nodes yet.
@@ -133,7 +134,7 @@ func (c *EmptyClusterEligibilityChecker) isEKSelectedForFirstWorkload() bool {
 }
 
 func isEligibleDefaultComputeClass(c crd.CRD) bool {
-	if !isEligibleComputeClass(c) {
+	if !eligibility.IsComputeClassSupported(c) {
 		return false
 	}
 	topRule := c.Rules()[0]
