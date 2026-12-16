@@ -31,11 +31,10 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/eligibility"
 	lookaheadbuffer_strategy "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size/calculator"
@@ -309,7 +308,7 @@ func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadI
 			continue
 		}
 
-		if !isEligibleForLookahead(ni.Node(), taintConfig, mcp, p.cccLister) {
+		if !eligibility.IsNodeSupported(ni.Node(), taintConfig, mcp, p.cccLister) {
 			continue
 		}
 		podRequests := sumUserPodRequests(ni, p.systemPodsClassifier)
@@ -549,90 +548,6 @@ func sumUserPodRequests(nodeInfo *framework.NodeInfo, classifier systempods.Clas
 		resources = quota.Add(resources, podResources)
 	}
 	return resources
-}
-
-// isEligibleForLookahead checks if pods running on this node should be included in the calculation for lookahead buffer.
-func isEligibleForLookahead(n *apiv1.Node, taintConfig *taintutils.TaintConfig, mcp *machinetypes.MachineConfigProvider, cccLister lister.Lister) bool {
-	isResizable, err := utils.IsResizableNode(n, mcp)
-	if err != nil || !isResizable {
-		return false
-	}
-
-	if _, usesCC := n.Labels[gkelabels.ComputeClassLabel]; usesCC && !hasEligibleComputeClass(n, cccLister) {
-		return false
-	}
-
-	// Lookahead buffer is only supported on on-demand nodes.
-	// NAP creates a workload separation for spot VMs without compute class,
-	// which would pass hasSupportedTaints check
-	if utils.IsPreemptible(n) {
-		return false
-	}
-
-	if !hasSupportedTaints(n, taintConfig) {
-		return false
-	}
-	return true
-}
-
-// hasEligibleComputeClass checks if the compute class associated with this node
-// supports lookahead buffer. No compute class results in `true`.
-//
-// Currently, resizable VM nodes are only consumable through following compute classes:
-// `autopilot`, `autopilot-spot`, `autopilot-arm`, `autopilot-arm-spot`.
-// Since lookahead buffer is a latency optimization,
-// we decided to only support lookahead on pod-billed compute classes where on-demand
-// resizable VM nodes are the highest priority.
-func hasEligibleComputeClass(node *apiv1.Node, lister lister.Lister) bool {
-	c, _, err := lister.NodeCrd(node)
-	if err != nil {
-		klog.Errorf("Unexpected error while listing CCC CRD for node %q: %v", node.Name, err)
-		return false
-	}
-	if c == nil {
-		return true
-	}
-	return isEligibleComputeClass(c)
-}
-
-func isEligibleComputeClass(c crd.CRD) bool {
-	if !c.AutopilotManaged() || len(c.Rules()) == 0 {
-		return false
-	}
-	/*
-		We only support lookahead if the highest priority is a non-spot resizable node.
-		* It makes little sense to support lookahead for any but the highest priority.
-		* Spot VMs don't warrant the same latency requirements.
-	*/
-	topRule := c.Rules()[0]
-	return rules.IsPodFamily(topRule.PodFamilyName()) && !topRule.Spot()
-}
-
-// hasSupportedTaints checks if the node only has taints either ignored by the taint config or those belonging to its
-// workload separation or custom compute class.
-func hasSupportedTaints(node *apiv1.Node, taintConfig *taintutils.TaintConfig) bool {
-	if node == nil {
-		return false
-	}
-	if taintConfig == nil {
-		klog.Error("taintConfig is nil, this should not happen")
-		return false
-	}
-
-	workloadIDTaints := podrequirements.ExtractWorkloadIDTaints(node)
-	sanitizedTaints := taintutils.SanitizeTaints(context.TODO(), node.Spec.Taints, *taintConfig)
-
-	if len(workloadIDTaints) != len(sanitizedTaints) {
-		return false
-	}
-	// Set equality check.
-	slices.SortFunc(workloadIDTaints, func(a, b apiv1.Taint) int {
-		return strings.Compare(a.Key, b.Key)
-	})
-	slices.SortFunc(sanitizedTaints, func(a, b apiv1.Taint) int {
-		return strings.Compare(a.Key, b.Key)
-	})
-	return slices.Equal(workloadIDTaints, sanitizedTaints)
 }
 
 func updateNodeWithWorkloadID(node *apiv1.Node, wsTolerations []apiv1.Toleration) *apiv1.Node {
