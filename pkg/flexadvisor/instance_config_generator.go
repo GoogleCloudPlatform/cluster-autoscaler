@@ -349,11 +349,16 @@ func (g *instanceConfigGenerator) deriveMachineConfigsFromRule(rule rules.Rule, 
 			}
 			if machineFamily.Name() == "n1" {
 				instanceConfigs = append(instanceConfigs, g.instanceConfigsForMachineTypeFromN1Family(rule, machineTypeInfo, machineFamily, rank, subRank)...)
-			} else {
-				if gce.IsCustomMachine(machineTypeInfo.Name) && len(machineFamily.SupportedGpuTypes()) > 0 && machineTypeInfo.GpuType() == "" {
-					// TODO(b/586382855): populate fixed GPU metadata for GPU-attached custom shapes (e.g. g2-custom-*) in ToCustomMachineType.
-					continue
+			} else if gce.IsCustomMachine(machineTypeInfo.Name) && len(machineFamily.SupportedGpuTypes()) > 0 && machineTypeInfo.GpuType() == "" {
+				// ToCustomMachineType leaves fixed GpuType empty even for fixed-GPU families.
+				// TODO(b/586382855): Handle GPUs for custom machine types directly in
+				// ToCustomMachineType and remove this branch and resolveCustomMachineGPU.
+				gpuType, gpuCount, err := resolveCustomMachineGPU(rule.GpuRequest(), machineTypeInfo, machineFamily)
+				if err != nil {
+					return nil, err
 				}
+				instanceConfigs = append(instanceConfigs, g.buildInstanceConfig(rule, machineTypeInfo, rank, subRank, ptr.To(gpuType), ptr.To(gpuCount)))
+			} else {
 				instanceConfigs = append(instanceConfigs, g.buildInstanceConfig(rule, machineTypeInfo, rank, subRank, nil, nil))
 			}
 		}
@@ -571,6 +576,43 @@ func (g *instanceConfigGenerator) instanceConfigsForMachineTypeFromN1Family(rule
 		instanceConfigs = append(instanceConfigs, g.buildInstanceConfig(rule, machineTypeInfo, rank, subRank, nil, nil))
 	}
 	return instanceConfigs
+}
+
+var (
+	errInvalidCustomMachineGPURequest = errors.New("invalid custom machine GPU request")
+	errUnsupportedCustomMachineGPU    = errors.New("unsupported GPU configuration for custom machine type")
+	errMissingDefaultCustomMachineGPU = errors.New("cannot infer default GPU for custom machine type")
+)
+
+// resolveCustomMachineGPU resolves the GPU type and physical GPU count for a
+// custom machine type in a non-N1 GPU family whose MachineType lacks fixed GPU
+// metadata. When req specifies an explicit GPU type and count, both are
+// validated against the family's supported GPUs. When req is empty, the sibling
+// <family>-standard-<vcpu> predefined type is used.
+func resolveCustomMachineGPU(req machinetypes.GpuRequest, machineType machinetypes.MachineType, machineFamily machinetypes.MachineFamily) (string, int, error) {
+	if req != (machinetypes.GpuRequest{}) {
+		// Reject partial or metadata-only GPU specs; such rules do not match GPU node pools.
+		if req.Config.GpuType == "" || req.PhysicalGPUCount <= 0 {
+			return "", 0, fmt.Errorf("%w: %q requires both GPU type and positive physical GPU count", errInvalidCustomMachineGPURequest, machineType.Name)
+		}
+		gpu, supported := machineFamily.SupportedGpuTypes()[req.Config.GpuType]
+		if !supported {
+			return "", 0, fmt.Errorf("%w: %q on %q", errUnsupportedCustomMachineGPU, req.Config.GpuType, machineType.Name)
+		}
+		// Check only that req.PhysicalGPUCount is a valid GPU count key, not the
+		// per-count maxCpuCount value: custom shapes can exceed the predefined
+		// per-count CPU limits recorded in MaxCpuCount().
+		if _, validCount := gpu.MaxCpuCount()[req.PhysicalGPUCount]; !validCount {
+			return "", 0, fmt.Errorf("%w: count %d of %q on %q", errUnsupportedCustomMachineGPU, req.PhysicalGPUCount, req.Config.GpuType, machineType.Name)
+		}
+		return req.Config.GpuType, int(req.PhysicalGPUCount), nil
+	}
+	siblingName := fmt.Sprintf("%s-standard-%d", machineFamily.Name(), machineType.CPU)
+	sibling, ok := machineFamily.AllMachineTypes(machinetypes.NoConstraints)[siblingName]
+	if !ok || sibling.GpuType() == "" || sibling.FixedGpuCount() <= 0 {
+		return "", 0, fmt.Errorf("%w: no fixed GPU found on predefined type %q for %q", errMissingDefaultCustomMachineGPU, siblingName, machineType.Name)
+	}
+	return sibling.GpuType(), int(sibling.FixedGpuCount()), nil
 }
 
 // buildInstanceConfig builds InstanceConfig from passed machineType and rule. GpuType & count is taken from rule unless overridden with overrideGpuType and overrideGpuCount.

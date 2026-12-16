@@ -470,6 +470,8 @@ func (f MachineFamily) AllMachineTypesWithCustom(constraints Constraints) map[st
 		return machineTypes
 	}
 
+	// Non-empty ExplicitMachineTypes bypasses the shared f.allMachineTypes map
+	// in AllMachineTypes, so machineTypes is a fresh, non-nil map safe to mutate.
 	maps.Copy(machineTypes, f.explicitlySetCustomMachineTypes(constraints))
 	return machineTypes
 }

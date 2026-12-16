@@ -16,8 +16,11 @@ package flexadvisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -108,6 +111,10 @@ func (m *mockInstanceConfigCloudProvider) GetMachineType(machineType string, zon
 	defer m.mu.Unlock()
 
 	m.getMachineTypeCallsQty++
+	// Real GKE GetMachineType synthesizes custom types without checking zones.
+	if gce.IsCustomMachine(machineType) {
+		return gce.NewCustomMachineType(machineType)
+	}
 	if m.availableByDefault {
 		return gce.MachineType{}, nil
 	}
@@ -3832,9 +3839,10 @@ func TestGenerateInstanceConfigs_NodePoolsMinEstimatedSpotUptime(t *testing.T) {
 }
 
 // TestGenerateInstanceConfigs_CustomMachineType verifies that ComputeClass
-// priorities specifying custom machine types generate InstanceConfigs, while
-// nodepool and predefined rules continue working and unavailable custom shapes
-// return ErrMachineUnavailableInZones.
+// priorities specifying custom machine types generate InstanceConfigs across
+// all cluster zones (or explicit Location.Zones) without GetMachineType zone
+// filtering, while predefined machine types remain zone-filtered and return
+// ErrMachineUnavailableInZones when unavailable in all zones.
 func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 	registerOnce.Do(metrics.RegisterAll)
 
@@ -3847,10 +3855,7 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 		Build()
 
 	availableMachineTypes := map[string]set.Set[string]{
-		"n2-standard-4":       set.New("us-central1-a", "us-central1-b"),
-		"n2-custom-4-16384":   set.New("us-central1-a", "us-central1-b"),
-		"n2-custom-80-327680": set.New("us-central1-a"),
-		"custom-4-16384-ext":  set.New("us-central1-a", "us-central1-b", "us-central1-f"),
+		"n2-standard-4": set.New("us-central1-a", "us-central1-b"),
 	}
 
 	for _, tc := range []struct {
@@ -3875,15 +3880,26 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 			}),
 		},
 		{
+			name:        "predefined_machine_type_unavailable_in_all_zones",
+			priority:    v1.Priority{MachineType: ptr.To("n4-standard-4")},
+			wantConfigs: testInstanceConfigMap(nil),
+			wantErrs: []error{
+				&ErrMachineUnavailableInZones{MachineType: "n4-standard-4"},
+			},
+		},
+		{
 			name:     "custom_machine_type_rule",
 			priority: v1.Priority{MachineType: ptr.To("n2-custom-4-16384")},
 			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
-				api.NewInstanceConfigWithZones("n2-custom-4-16384", "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a", "us-central1-b")),
+				api.NewInstanceConfigWithZones("n2-custom-4-16384", "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a", "us-central1-b", "us-central1-f")),
 			}),
 		},
 		{
-			name:     "n2_custom_80_vcpu_rule",
-			priority: v1.Priority{MachineType: ptr.To("n2-custom-80-327680")},
+			name: "custom_machine_type_with_location_zones",
+			priority: v1.Priority{
+				MachineType: ptr.To("n2-custom-80-327680"),
+				Location:    &v1.Location{Zones: []string{"us-central1-a"}},
+			},
 			wantConfigs: testInstanceConfigMap([]*api.InstanceConfig{
 				api.NewInstanceConfigWithZones("n2-custom-80-327680", "", 0, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, set.New("us-central1-a")),
 			}),
@@ -3918,18 +3934,10 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 					1,
 					instanceavailability.Spot,
 					api.EmptyMaxRunDuration,
-					set.New("us-central1-a", "us-central1-b"),
+					set.New("us-central1-a", "us-central1-b", "us-central1-f"),
 					api.WithMinEstimatedSpotUptime(60),
 				),
 			}),
-		},
-		{
-			name:        "custom_machine_type_unavailable_in_all_zones",
-			priority:    v1.Priority{MachineType: ptr.To("n4-custom-4-16384")},
-			wantConfigs: testInstanceConfigMap(nil),
-			wantErrs: []error{
-				&ErrMachineUnavailableInZones{MachineType: "n4-custom-4-16384"},
-			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3961,56 +3969,396 @@ func TestGenerateInstanceConfigs_CustomMachineType(t *testing.T) {
 	}
 }
 
-// TestGenerateInstanceConfigs_GpuFamilyCustomMachineTypeSkipped verifies that
-// custom machine types on non-N1 GPU families without fixed GPU metadata are
-// skipped instead of emitting CPU-only InstanceConfigs.
-func TestGenerateInstanceConfigs_GpuFamilyCustomMachineTypeSkipped(t *testing.T) {
+// TestGenerateInstanceConfigs_GPUFamilyCustomMachineType verifies that G2
+// custom machine types resolve GPU metadata from an explicit gpu request or
+// fall back to the sibling g2-standard-<vcpu> predefined type when gpu is
+// omitted.
+func TestGenerateInstanceConfigs_GPUFamilyCustomMachineType(t *testing.T) {
 	registerOnce.Do(metrics.RegisterAll)
 
+	const scope = "g2-custom-ccc"
 	zones := []string{"us-central1-a", "us-central1-b"}
-	availableMachineTypes := map[string]set.Set[string]{
-		"g2-custom-4-16384": set.New("us-central1-a", "us-central1-b"),
-	}
+	wantZones := set.New(zones...)
 
 	for _, tc := range []struct {
-		name     string
-		priority v1.Priority
+		name         string
+		priority     v1.Priority
+		wantGPUCount int
 	}{
 		{
-			name: "with_gpu_request",
+			name: "g2_custom_4_explicit_1_l4",
 			priority: v1.Priority{
 				MachineType: ptr.To("g2-custom-4-16384"),
 				Gpu:         &v1.GPU{Type: "nvidia-l4", Count: 1},
 			},
+			wantGPUCount: 1,
 		},
 		{
-			name:     "without_gpu_request",
-			priority: v1.Priority{MachineType: ptr.To("g2-custom-4-16384")},
+			name: "g2_custom_28_explicit_2_l4",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-28-114688"),
+				Gpu:         &v1.GPU{Type: "nvidia-l4", Count: 2},
+			},
+			wantGPUCount: 2,
+		},
+		{
+			name: "g2_custom_24_explicit_1_l4",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-24-98304"),
+				Gpu:         &v1.GPU{Type: "nvidia-l4", Count: 1},
+			},
+			wantGPUCount: 1,
+		},
+		{
+			name: "g2_custom_24_explicit_2_l4",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-24-98304"),
+				Gpu:         &v1.GPU{Type: "nvidia-l4", Count: 2},
+			},
+			wantGPUCount: 2,
+		},
+		{
+			name: "g2_custom_24_explicit_1_l4_time_sharing",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-24-98304"),
+				Gpu: &v1.GPU{
+					Type:  "nvidia-l4",
+					Count: 1,
+					GpuSharing: &v1.GpuSharing{
+						SharingStrategy:        "TIME_SHARING",
+						MaxSharedClientsPerGPU: 4,
+					},
+				},
+			},
+			wantGPUCount: 1,
+		},
+		{
+			name:         "g2_custom_4_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-4-32768")},
+			wantGPUCount: 1,
+		},
+		{
+			name:         "g2_custom_8_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-8-40960")},
+			wantGPUCount: 1,
+		},
+		{
+			name:         "g2_custom_12_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-12-53248")},
+			wantGPUCount: 1,
+		},
+		{
+			name:         "g2_custom_16_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-16-61440")},
+			wantGPUCount: 1,
+		},
+		{
+			name:         "g2_custom_24_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-24-98304")},
+			wantGPUCount: 2,
+		},
+		{
+			name:         "g2_custom_32_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-32-122880")},
+			wantGPUCount: 1,
+		},
+		{
+			name:         "g2_custom_48_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-48-196608")},
+			wantGPUCount: 4,
+		},
+		{
+			name:         "g2_custom_96_omitted_gpu",
+			priority:     v1.Priority{MachineType: ptr.To("g2-custom-96-393216")},
+			wantGPUCount: 8,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			computeClassCRD := ccc.NewCccCrd(&v1.ComputeClass{
-				ObjectMeta: metav1.ObjectMeta{Name: "g2-custom-ccc"},
+				ObjectMeta: metav1.ObjectMeta{Name: scope},
 				Spec:       v1.ComputeClassSpec{Priorities: []v1.Priority{tc.priority}},
 			}, "", false, crd.TestDefaultDataProvider(), nil)
 
 			initialMetric, err := metrics.GetFlexAdvisorGenerationErrorsCountForTest(metrics.ZeroConfigsGeneratedForRule)
-			assert.NoError(t, err)
+			if err != nil {
+				t.Fatalf("initial GetFlexAdvisorGenerationErrorsCountForTest(ZeroConfigsGeneratedForRule) failed: %v", err)
+			}
 
-			provider := newMockInstanceConfigCloudProvider(zones, nil, machinetypes.N2, false, availableMachineTypes)
+			provider := newMockInstanceConfigCloudProvider(zones, nil, machinetypes.N2, false, nil)
 			tracker := optstracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, experiments.NewMockManager())
 			generator := NewInstanceConfigGenerator(t.Context(), lister.NewMockCrdLister([]crd.CRD{computeClassCRD}), provider, tracker)
 
-			generated, errs := generator.generateInstanceConfigs("g2-custom-ccc")
+			generated, errs := generator.generateInstanceConfigs(scope)
 			updatedMetric, err := metrics.GetFlexAdvisorGenerationErrorsCountForTest(metrics.ZeroConfigsGeneratedForRule)
-			assert.NoError(t, err)
-
-			assert.Empty(t, errs)
-			if assert.NotNil(t, generated) {
-				assert.Empty(t, generated.Configs)
+			if err != nil {
+				t.Fatalf("post-generation GetFlexAdvisorGenerationErrorsCountForTest(ZeroConfigsGeneratedForRule) failed: %v", err)
 			}
-			assert.Equal(t, float64(1), updatedMetric-initialMetric)
-			assert.Zero(t, provider.getMachineTypeCallsQty)
+
+			if len(errs) != 0 {
+				t.Errorf("generateInstanceConfigs(%q) [%s] errs = %v, want empty", scope, tc.name, errs)
+			}
+			if generated == nil {
+				t.Fatalf("generateInstanceConfigs(%q) [%s] = nil, want non-nil artifacts", scope, tc.name)
+			}
+			wantConfigs := testInstanceConfigMap([]*api.InstanceConfig{
+				api.NewInstanceConfigWithZones(*tc.priority.MachineType, "nvidia-l4", tc.wantGPUCount, 1, instanceavailability.Standard, api.EmptyMaxRunDuration, wantZones),
+			})
+			if diff := cmp.Diff(wantConfigs, generated.Configs, cmp.AllowUnexported(api.InstanceConfig{})); diff != "" {
+				t.Errorf("generateInstanceConfigs(%q) [%s] configs diff (-want +got):\n%s", scope, tc.name, diff)
+			}
+			if gotDelta := updatedMetric - initialMetric; gotDelta != 0 {
+				t.Errorf("generateInstanceConfigs(%q) [%s] ZeroConfigsGeneratedForRule delta = %v, want 0", scope, tc.name, gotDelta)
+			}
+		})
+	}
+}
+
+// TestGenerateInstanceConfigs_GPUFamilyCustomMachineTypeSkipped verifies that
+// GPU-family custom shapes with no matching predefined sibling or with invalid
+// or partial GPU requests are skipped without emitting CPU-only configs,
+// returning descriptive errors when rejected by resolveCustomMachineGPU.
+func TestGenerateInstanceConfigs_GPUFamilyCustomMachineTypeSkipped(t *testing.T) {
+	registerOnce.Do(metrics.RegisterAll)
+
+	const scope = "gpu-custom-ccc"
+	zones := []string{"us-central1-a", "us-central1-b"}
+
+	for _, tc := range []struct {
+		name     string
+		priority v1.Priority
+		wantErr  bool
+	}{
+		{
+			name:     "g2_custom_unknown_vcpu_omitted_gpu",
+			priority: v1.Priority{MachineType: ptr.To("g2-custom-7-28672")},
+			wantErr:  true,
+		},
+		{
+			name:     "a2_custom_omitted_gpu",
+			priority: v1.Priority{MachineType: ptr.To("a2-custom-12-87040")},
+			wantErr:  true,
+		},
+		{
+			name: "g2_custom_invalid_gpu_count",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-4-16384"),
+				Gpu:         &v1.GPU{Type: "nvidia-l4", Count: 3},
+			},
+			wantErr: true,
+		},
+		{
+			name: "g2_custom_incompatible_gpu_type",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-4-16384"),
+				Gpu:         &v1.GPU{Type: "nvidia-tesla-t4", Count: 1},
+			},
+		},
+		{
+			name: "g2_custom_partial_gpu_missing_count",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-24-98304"),
+				Gpu:         &v1.GPU{Type: "nvidia-l4"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "g2_custom_partial_gpu_missing_type",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-24-98304"),
+				Gpu:         &v1.GPU{Count: 1},
+			},
+			wantErr: true,
+		},
+		{
+			name: "g2_custom_partial_gpu_driver_only",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-24-98304"),
+				Gpu:         &v1.GPU{DriverVersion: "latest"},
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			computeClassCRD := ccc.NewCccCrd(&v1.ComputeClass{
+				ObjectMeta: metav1.ObjectMeta{Name: scope},
+				Spec:       v1.ComputeClassSpec{Priorities: []v1.Priority{tc.priority}},
+			}, "", false, crd.TestDefaultDataProvider(), nil)
+
+			initialMetric, err := metrics.GetFlexAdvisorGenerationErrorsCountForTest(metrics.ZeroConfigsGeneratedForRule)
+			if err != nil {
+				t.Fatalf("initial GetFlexAdvisorGenerationErrorsCountForTest(ZeroConfigsGeneratedForRule) failed: %v", err)
+			}
+
+			provider := newMockInstanceConfigCloudProvider(zones, nil, machinetypes.N2, false, nil)
+			tracker := optstracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, experiments.NewMockManager())
+			generator := NewInstanceConfigGenerator(t.Context(), lister.NewMockCrdLister([]crd.CRD{computeClassCRD}), provider, tracker)
+
+			generated, errs := generator.generateInstanceConfigs(scope)
+			updatedMetric, err := metrics.GetFlexAdvisorGenerationErrorsCountForTest(metrics.ZeroConfigsGeneratedForRule)
+			if err != nil {
+				t.Fatalf("post-generation GetFlexAdvisorGenerationErrorsCountForTest(ZeroConfigsGeneratedForRule) failed: %v", err)
+			}
+
+			if !tc.wantErr {
+				if len(errs) != 0 {
+					t.Errorf("generateInstanceConfigs(%q) [%s] errs = %v, want empty", scope, tc.name, errs)
+				}
+			} else if len(errs) != 1 {
+				t.Errorf("generateInstanceConfigs(%q) [%s] errs = %v, want 1 error", scope, tc.name, errs)
+			}
+			if generated == nil {
+				t.Fatalf("generateInstanceConfigs(%q) [%s] = nil, want non-nil artifacts", scope, tc.name)
+			}
+			if len(generated.Configs) != 0 {
+				t.Errorf("generateInstanceConfigs(%q) [%s] configs = %v, want empty", scope, tc.name, slices.Sorted(maps.Keys(generated.Configs)))
+			}
+			if gotDelta := updatedMetric - initialMetric; gotDelta != 1 {
+				t.Errorf("generateInstanceConfigs(%q) [%s] ZeroConfigsGeneratedForRule delta = %v, want 1", scope, tc.name, gotDelta)
+			}
+			if provider.getMachineTypeCallsQty != 0 {
+				t.Errorf("generateInstanceConfigs(%q) [%s] GetMachineType call count = %d, want 0", scope, tc.name, provider.getMachineTypeCallsQty)
+			}
+		})
+	}
+}
+
+// TestResolveCustomMachineGPU_Errors directly exercises every error category
+// returned by resolveCustomMachineGPU, including the family-supported GPU guard
+// that is normally pre-filtered upstream by AllMachineTypesWithCustom.
+func TestResolveCustomMachineGPU_Errors(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		machineType string
+		family      machinetypes.MachineFamily
+		req         machinetypes.GpuRequest
+		wantErr     error
+	}{
+		{
+			name:        "partial_gpu_request",
+			machineType: "g2-custom-24-98304",
+			family:      machinetypes.G2,
+			req:         machinetypes.GpuRequest{Config: machinetypes.GpuConfig{GpuType: "nvidia-l4"}},
+			wantErr:     errInvalidCustomMachineGPURequest,
+		},
+		{
+			name:        "unsupported_gpu_type",
+			machineType: "g2-custom-4-16384",
+			family:      machinetypes.G2,
+			req:         machinetypes.GpuRequest{Config: machinetypes.GpuConfig{GpuType: "nvidia-tesla-t4"}, PhysicalGPUCount: 1},
+			wantErr:     errUnsupportedCustomMachineGPU,
+		},
+		{
+			name:        "invalid_gpu_count",
+			machineType: "g2-custom-4-16384",
+			family:      machinetypes.G2,
+			req:         machinetypes.GpuRequest{Config: machinetypes.GpuConfig{GpuType: "nvidia-l4"}, PhysicalGPUCount: 3},
+			wantErr:     errUnsupportedCustomMachineGPU,
+		},
+		{
+			name:        "unknown_sibling_vcpu",
+			machineType: "g2-custom-7-28672",
+			family:      machinetypes.G2,
+			wantErr:     errMissingDefaultCustomMachineGPU,
+		},
+		{
+			name:        "missing_standard_sibling_family",
+			machineType: "a2-custom-12-87040",
+			family:      machinetypes.A2,
+			wantErr:     errMissingDefaultCustomMachineGPU,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt, err := machinetypes.ToCustomMachineType(tc.machineType)
+			if err != nil {
+				t.Fatalf("ToCustomMachineType(%q) [%s] failed: %v", tc.machineType, tc.name, err)
+			}
+			gotType, gotCount, err := resolveCustomMachineGPU(tc.req, mt, tc.family)
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("resolveCustomMachineGPU(%v, %q, %q) [%s] err = %v, want %v", tc.req, mt.Name, tc.family.Name(), tc.name, err, tc.wantErr)
+			}
+			if gotType != "" || gotCount != 0 {
+				t.Errorf("resolveCustomMachineGPU(%v, %q, %q) [%s] = (%q, %d), want (\"\", 0)", tc.req, mt.Name, tc.family.Name(), tc.name, gotType, gotCount)
+			}
+		})
+	}
+}
+
+// TestGenerateInstanceConfigs_G2CustomMatchesNodePoolReference verifies that
+// generated InstanceConfig keys for g2-custom-* priorities match the cache
+// lookup keys produced by ConstructInstanceReferenceForScope.
+func TestGenerateInstanceConfigs_G2CustomMatchesNodePoolReference(t *testing.T) {
+	registerOnce.Do(metrics.RegisterAll)
+
+	const scope = "g2-custom-ref-ccc"
+	zones := []string{"us-central1-a", "us-central1-b"}
+	manager := experiments.NewMockManager()
+
+	for _, tc := range []struct {
+		name        string
+		priority    v1.Priority
+		accelerator *container.AcceleratorConfig
+	}{
+		{
+			name:     "omitted_gpu_matches_sibling_count",
+			priority: v1.Priority{MachineType: ptr.To("g2-custom-24-98304")},
+			accelerator: &container.AcceleratorConfig{
+				AcceleratorType:  "nvidia-l4",
+				AcceleratorCount: 2,
+			},
+		},
+		{
+			name: "explicit_gpu_with_time_sharing_matches_physical_count",
+			priority: v1.Priority{
+				MachineType: ptr.To("g2-custom-24-98304"),
+				Gpu: &v1.GPU{
+					Type:  "nvidia-l4",
+					Count: 1,
+					GpuSharing: &v1.GpuSharing{
+						SharingStrategy:        "TIME_SHARING",
+						MaxSharedClientsPerGPU: 4,
+					},
+				},
+			},
+			accelerator: &container.AcceleratorConfig{
+				AcceleratorType:  "nvidia-l4",
+				AcceleratorCount: 1,
+				GpuSharingConfig: &container.GPUSharingConfig{
+					GpuSharingStrategy:     "TIME_SHARING",
+					MaxSharedClientsPerGpu: 4,
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			computeClassCRD := ccc.NewCccCrd(&v1.ComputeClass{
+				ObjectMeta: metav1.ObjectMeta{Name: scope},
+				Spec:       v1.ComputeClassSpec{Priorities: []v1.Priority{tc.priority}},
+			}, "", false, crd.TestDefaultDataProvider(), nil)
+
+			provider := newMockInstanceConfigCloudProvider(zones, nil, machinetypes.N2, false, nil)
+			tracker := optstracking.TestOptionsTracker(options.AutoscalingOptions{}, gkeclient.Cluster{}, manager)
+			generator := NewInstanceConfigGenerator(t.Context(), lister.NewMockCrdLister([]crd.CRD{computeClassCRD}), provider, tracker)
+
+			generated, errs := generator.generateInstanceConfigs(scope)
+			if len(errs) != 0 {
+				t.Errorf("generateInstanceConfigs(%q) [%s] errs = %v, want empty", scope, tc.name, errs)
+			}
+			if generated == nil {
+				t.Fatalf("generateInstanceConfigs(%q) [%s] = nil, want non-nil artifacts", scope, tc.name)
+			}
+
+			mig := newTestMig(zones[0], *tc.priority.MachineType, map[string]string{gkelabels.ComputeClassLabel: scope}, false, false, []*container.AcceleratorConfig{tc.accelerator}, EmptyTpuType, EmptyTpuTopology, api.EmptyMaxRunDuration)
+			ref, err := ConstructInstanceReferenceForScope(mig, scope, manager)
+			if err != nil {
+				t.Fatalf("ConstructInstanceReferenceForScope(%q) [%s] failed: %v", *tc.priority.MachineType, tc.name, err)
+			}
+			cfg, ok := generated.Configs[ref.InstanceConfigKey]
+			if !ok {
+				t.Fatalf("generateInstanceConfigs(%q) [%s] produced keys %v, want key %q", scope, tc.name, slices.Sorted(maps.Keys(generated.Configs)), ref.InstanceConfigKey)
+			}
+			if !cfg.Zones().Has(ref.Zone) {
+				t.Errorf("generateInstanceConfigs(%q) [%s] config zones = %v, want zone %q", scope, tc.name, slices.Sorted(maps.Keys(cfg.Zones())), ref.Zone)
+			}
 		})
 	}
 }
