@@ -50,16 +50,32 @@ func ShieldedInstanceConfig(base *gke_api_beta.ShieldedInstanceConfig, metadata 
 		return &result
 	}
 
-	result.ForceSendFields = nil
 	if hasSecureBoot {
 		result.EnableSecureBoot = secureBoot == "true"
-		result.ForceSendFields = append(result.ForceSendFields, "EnableSecureBoot")
+		markOverride(&result, "EnableSecureBoot")
 	}
 	if hasIntegrityMonitoring {
 		result.EnableIntegrityMonitoring = integrityMonitoring == "true"
-		result.ForceSendFields = append(result.ForceSendFields, "EnableIntegrityMonitoring")
+		markOverride(&result, "EnableIntegrityMonitoring")
 	}
 	return &result
+}
+
+func markOverride(cfg *gke_api_beta.ShieldedInstanceConfig, name string) {
+	if !slices.Contains(cfg.ForceSendFields, name) {
+		cfg.ForceSendFields = append(cfg.ForceSendFields, name)
+	}
+	// gensupport.MarshalJSON checks NullFields before ForceSendFields
+	// (errors on true, emits null for false).
+	if len(cfg.NullFields) == 0 {
+		return
+	}
+	cfg.NullFields = slices.DeleteFunc(cfg.NullFields, func(f string) bool {
+		return f == name
+	})
+	if len(cfg.NullFields) == 0 {
+		cfg.NullFields = nil
+	}
 }
 
 // secureBootFeature is a self-service feature that enables ShieldedInstanceConfig
