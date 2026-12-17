@@ -21,9 +21,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/oauth2"
+	cbv1beta1 "k8s.io/autoscaler/cluster-autoscaler/apis/capacitybuffer/autoscaling.x-k8s.io/v1beta1"
 	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
+	cr_v1alpha1 "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/capacityrequests/apis/internal.autoscaling.gke.io/v1alpha1"
 	fakeapi "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient/fake"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"sigs.k8s.io/cluster-autoscaler/pkg/loop"
@@ -165,5 +168,16 @@ func TestIsSynchronizedBackoffEnabled(t *testing.T) {
 			got := isSynchronizedBackoffEnabled(opts)
 			assert.Equal(t, tc.expected, got)
 		})
+	}
+}
+
+func TestRegisterCapacityRequestAndBufferSchemes(t *testing.T) {
+	RegisterCapacityRequestAndBufferSchemes()
+
+	if _, _, err := scheme.Scheme.ObjectKinds(&cr_v1alpha1.CapacityRequest{}); err != nil {
+		t.Errorf("scheme.Scheme.ObjectKinds(CapacityRequest) returned unexpected error: %v", err)
+	}
+	if _, _, err := scheme.Scheme.ObjectKinds(&cbv1beta1.CapacityBuffer{}); err != nil {
+		t.Errorf("scheme.Scheme.ObjectKinds(CapacityBuffer) returned unexpected error: %v", err)
 	}
 }
