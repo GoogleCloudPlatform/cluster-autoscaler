@@ -1549,3 +1549,272 @@ func TestScaleUpStatusMetricsProcessorConcurrentProcess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func setUpListerContext(pods ...*apiv1.Pod) *ca_context.AutoscalingContext {
+	copies := make([]*apiv1.Pod, len(pods))
+	for i, pod := range pods {
+		copies[i] = pod.DeepCopy()
+	}
+	autoscalingCtx := &ca_context.AutoscalingContext{}
+	autoscalingCtx.ListerRegistry = kubeutil.NewListerRegistry(nil, nil, kubeutil.NewTestPodLister(copies), nil, nil, nil, nil, nil, nil)
+	return autoscalingCtx
+}
+
+func makeSchedulingGatedPod(uid string, createdAt time.Time, gates []string, conditionReason string) *apiv1.Pod {
+	pod := &apiv1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			UID:               types.UID(uid),
+			CreationTimestamp: metav1.NewTime(createdAt),
+		},
+	}
+	setSchedulingGates(pod, gates)
+	if conditionReason != "" {
+		pod.Status.Conditions = []apiv1.PodCondition{
+			{
+				Type:               apiv1.PodScheduled,
+				Status:             apiv1.ConditionFalse,
+				Reason:             conditionReason,
+				LastTransitionTime: metav1.NewTime(createdAt),
+			},
+		}
+	}
+	return pod
+}
+
+func setSchedulingGates(pod *apiv1.Pod, gates []string) {
+	pod.Spec.SchedulingGates = nil
+	for _, gate := range gates {
+		pod.Spec.SchedulingGates = append(pod.Spec.SchedulingGates, apiv1.PodSchedulingGate{Name: gate})
+	}
+}
+
+func markUnschedulable(pod *apiv1.Pod, transitionAt time.Time) {
+	pod.Spec.SchedulingGates = nil
+	pod.Status.Conditions = []apiv1.PodCondition{
+		{
+			Type:               apiv1.PodScheduled,
+			Status:             apiv1.ConditionFalse,
+			Reason:             apiv1.PodReasonUnschedulable,
+			LastTransitionTime: metav1.NewTime(transitionAt),
+		},
+	}
+}
+
+type testHarness struct {
+	aggregator *PodStatusAggregator
+	observer   *testObserver
+	processor  *ScaleUpStatusMetricsProcessor
+}
+
+func newTestHarness(startTime time.Time) *testHarness {
+	aggregator, observer, processor, _ := setUpProcessor(startTime)
+	return &testHarness{
+		aggregator: aggregator,
+		observer:   observer,
+		processor:  processor,
+	}
+}
+
+func (h *testHarness) process(at time.Time, pods ...*apiv1.Pod) {
+	h.processStatus(at, &status.ScaleUpStatus{Result: status.ScaleUpNotNeeded}, pods...)
+}
+
+func (h *testHarness) processStatus(at time.Time, scaleUpStatus *status.ScaleUpStatus, pods ...*apiv1.Pod) {
+	h.processor.processImpl(setUpListerContext(pods...), scaleUpStatus, at)
+}
+
+func (h *testHarness) setUnschedulable(pods ...*apiv1.Pod) {
+	copies := make([]*apiv1.Pod, len(pods))
+	for i, pod := range pods {
+		copies[i] = pod.DeepCopy()
+	}
+	h.aggregator.SetUnschedulable(copies)
+}
+
+func TestSchedulingGatedPodDuration(t *testing.T) {
+	createdAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	autoscalerStart := createdAt.Add(-10 * time.Minute)
+	gatedFor := 2 * longUnschedulableThreshold
+	lastGatedAt := createdAt.Add(gatedFor + 5*time.Minute)
+	scheduledAt := lastGatedAt.Add(3 * time.Minute)
+	gate := []string{"kueue.x-k8s.io/admission"}
+
+	type gatedPoll struct {
+		at    time.Time
+		gates []string
+	}
+
+	for name, tc := range map[string]struct {
+		initialReason             string
+		gatedPolls                []gatedPoll
+		unschedulableTransitionAt time.Time
+		preAggregatorPolls        []time.Time
+		want                      time.Duration
+	}{
+		"1-step ungating (SchedulingGated -> Unschedulable with stale LastTransitionTime)": {
+			initialReason: apiv1.PodReasonSchedulingGated,
+			gatedPolls: []gatedPoll{
+				{at: createdAt.Add(gatedFor), gates: gate},
+				{at: lastGatedAt, gates: gate},
+			},
+			unschedulableTransitionAt: createdAt,
+			want:                      3 * time.Minute,
+		},
+		"Gated without PodScheduled condition yet -> Unschedulable with stale LastTransitionTime": {
+			gatedPolls:                []gatedPoll{{at: lastGatedAt, gates: gate}},
+			unschedulableTransitionAt: createdAt,
+			want:                      3 * time.Minute,
+		},
+		"2-step ungating (Spec.SchedulingGates removed while Reason stays SchedulingGated)": {
+			initialReason: apiv1.PodReasonSchedulingGated,
+			gatedPolls: []gatedPoll{
+				{at: createdAt.Add(gatedFor), gates: gate},
+				{at: lastGatedAt},
+			},
+			unschedulableTransitionAt: createdAt,
+			want:                      3 * time.Minute,
+		},
+		"Unschedulable LastTransitionTime newer than lastSeenGated wins": {
+			gatedPolls:                []gatedPoll{{at: lastGatedAt, gates: gate}},
+			unschedulableTransitionAt: lastGatedAt.Add(1 * time.Minute),
+			want:                      2 * time.Minute,
+		},
+		"Out-of-order poll timestamp keeps newer lastSeenGated": {
+			initialReason: apiv1.PodReasonSchedulingGated,
+			gatedPolls: []gatedPoll{
+				{at: lastGatedAt, gates: gate},
+				{at: createdAt.Add(gatedFor), gates: gate},
+			},
+			unschedulableTransitionAt: createdAt,
+			want:                      3 * time.Minute,
+		},
+		"Async poll after ungating before aggregator update": {
+			initialReason:             apiv1.PodReasonSchedulingGated,
+			gatedPolls:                []gatedPoll{{at: lastGatedAt, gates: gate}},
+			unschedulableTransitionAt: createdAt,
+			preAggregatorPolls:        []time.Time{lastGatedAt.Add(10 * time.Second)},
+			want:                      3 * time.Minute,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHarness(autoscalerStart)
+			pod := makeSchedulingGatedPod("gated-pod", createdAt, nil, tc.initialReason)
+
+			// Pod sits gated beyond longUnschedulableThreshold.
+			for _, poll := range tc.gatedPolls {
+				setSchedulingGates(pod, poll.gates)
+				h.process(poll.at, pod)
+			}
+			assert.Equal(t, 0, h.observer.longUnschedulable)
+
+			// Gate removed and kube-scheduler marks Unschedulable.
+			markUnschedulable(pod, tc.unschedulableTransitionAt)
+			// Simulate async polls observing the ungated pod in AllPodLister
+			// before the main loop updates PodStatusAggregator.
+			for _, pollAt := range tc.preAggregatorPolls {
+				h.process(pollAt, pod)
+			}
+			h.setUnschedulable(pod)
+			h.process(lastGatedAt.Add(1*time.Minute), pod)
+			assert.Equal(t, 0, h.observer.longUnschedulable)
+
+			schedulePod(pod, scheduledAt)
+			h.setUnschedulable()
+			h.process(scheduledAt, pod)
+
+			assert.Equal(t, 0, h.observer.longUnschedulable)
+			assert.Equal(t, []time.Duration{tc.want}, h.observer.schedulingDurations["false"])
+			assert.Equal(t, []time.Duration{tc.want}, h.observer.unschedulableDurations)
+		})
+	}
+}
+
+func TestSchedulingGatedPodUnhelpable(t *testing.T) {
+	createdAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	autoscalerStart := createdAt.Add(-10 * time.Minute)
+	lastGatedAt := createdAt.Add(2 * longUnschedulableThreshold)
+
+	h := newTestHarness(autoscalerStart)
+	pod := makeSchedulingGatedPod("gated-pod", createdAt, []string{"kueue.x-k8s.io/admission"}, apiv1.PodReasonSchedulingGated)
+
+	h.process(lastGatedAt, pod)
+
+	markUnschedulable(pod, createdAt)
+	unhelpableStatus := &status.ScaleUpStatus{
+		Result:                  status.ScaleUpNotNeeded,
+		PodsRemainUnschedulable: []status.NoScaleUpInfo{{Pod: pod.DeepCopy()}},
+	}
+	h.setUnschedulable(pod)
+	h.processStatus(lastGatedAt.Add(1*time.Minute), unhelpableStatus, pod)
+	assert.Equal(t, 0, h.observer.longUnschedulable)
+
+	scheduledAt := lastGatedAt.Add(3 * time.Minute)
+	schedulePod(pod, scheduledAt)
+	h.setUnschedulable()
+	h.process(scheduledAt, pod)
+
+	assert.Equal(t, 0, h.observer.longUnschedulable)
+	assert.Equal(t, []time.Duration{3 * time.Minute}, h.observer.schedulingDurations["false"])
+	// unhelpableUntil was set at lastGatedAt + 1m, leaving 2m unschedulable duration.
+	assert.Equal(t, []time.Duration{2 * time.Minute}, h.observer.unschedulableDurations)
+}
+
+func TestSchedulingGatedPodIgnoredInUnschedulableLoopsWhileGated(t *testing.T) {
+	createdAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	autoscalerStart := createdAt.Add(-10 * time.Minute)
+	lastGatedAt := createdAt.Add(2 * longUnschedulableThreshold)
+
+	h := newTestHarness(autoscalerStart)
+	pod := makeSchedulingGatedPod("gated-bypassed", createdAt, []string{"kueue.x-k8s.io/admission"}, "")
+
+	// Simulate bypassed-scheduler Unprocessed pod entering aggregator/PodsRemainUnschedulable while still gated.
+	unhelpableStatus := &status.ScaleUpStatus{
+		Result:                  status.ScaleUpNotNeeded,
+		PodsRemainUnschedulable: []status.NoScaleUpInfo{{Pod: pod.DeepCopy()}},
+	}
+	h.setUnschedulable(pod)
+	h.processStatus(lastGatedAt, unhelpableStatus, pod)
+	assert.Equal(t, 0, h.observer.longUnschedulable)
+	assert.Empty(t, h.observer.unschedulableDurations)
+
+	// Gate removed and marked Unschedulable with stale LastTransitionTime.
+	markUnschedulable(pod, createdAt)
+	h.setUnschedulable(pod)
+	h.process(lastGatedAt.Add(1*time.Minute), pod)
+
+	scheduledAt := lastGatedAt.Add(3 * time.Minute)
+	schedulePod(pod, scheduledAt)
+	h.setUnschedulable()
+	h.process(scheduledAt, pod)
+
+	assert.Equal(t, []time.Duration{3 * time.Minute}, h.observer.schedulingDurations["false"])
+	assert.Equal(t, []time.Duration{3 * time.Minute}, h.observer.unschedulableDurations)
+}
+
+func TestSchedulingGatedPodCleanup(t *testing.T) {
+	createdAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	autoscalerStart := createdAt.Add(-10 * time.Minute)
+
+	h := newTestHarness(autoscalerStart)
+	deletedWhileGated := makeSchedulingGatedPod("deleted-gated", createdAt, []string{"gate"}, apiv1.PodReasonSchedulingGated)
+	terminatingWhileGated := makeSchedulingGatedPod("terminating-gated", createdAt, []string{"gate"}, apiv1.PodReasonSchedulingGated)
+	directlyScheduled := makeSchedulingGatedPod("direct-scheduled", createdAt, []string{"gate"}, apiv1.PodReasonSchedulingGated)
+
+	t1 := createdAt.Add(15 * time.Minute)
+	h.process(t1, deletedWhileGated, terminatingWhileGated, directlyScheduled)
+	assert.Len(t, h.processor.lastSeenGated, 3)
+
+	// Pod 1 deleted (absent from AllPodLister), Pod 2 terminating (DeletionTimestamp set),
+	// Pod 3 ungated and scheduled directly without becoming unschedulable.
+	deletionTime := metav1.NewTime(t1.Add(1 * time.Minute))
+	terminatingWhileGated.DeletionTimestamp = &deletionTime
+	directlyScheduled.Spec.SchedulingGates = nil
+	schedulePod(directlyScheduled, t1.Add(1*time.Minute))
+
+	h.setUnschedulable()
+	h.process(t1.Add(2*time.Minute), terminatingWhileGated, directlyScheduled)
+
+	assert.Empty(t, h.processor.lastSeenGated)
+	assert.Empty(t, h.observer.schedulingDurations["false"])
+	assert.Empty(t, h.observer.unschedulableDurations)
+}
