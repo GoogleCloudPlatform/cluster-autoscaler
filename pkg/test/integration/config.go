@@ -1499,6 +1499,17 @@ func WithNodePoolAccelerators(accelerators ...*gke_api_beta.AcceleratorConfig) O
 	}
 }
 
+// WithReservationAffinity sets the node pool's reservation affinity consume type.
+func WithReservationAffinity(consumeReservationType string) Option[*gke_api_beta.NodePool] {
+	return func(np *gke_api_beta.NodePool) *gke_api_beta.NodePool {
+		if np.Config == nil {
+			np.Config = &gke_api_beta.NodeConfig{}
+		}
+		np.Config.ReservationAffinity = &gke_api_beta.ReservationAffinity{ConsumeReservationType: consumeReservationType}
+		return np
+	}
+}
+
 // WithCompactPlacementEnabled enables or disables compact placement in the
 // autoscaler (e.g. required by dynamic slicing for the underlying
 // instance-group growth to proceed even when capacity isn't fully available).

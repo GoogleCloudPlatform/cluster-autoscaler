@@ -21,7 +21,6 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/reservation"
-	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
@@ -137,7 +136,7 @@ func (t *reservationsThreshold) nodeLimitForAnyReservationThenFailAffinityNodeGr
 		anyThenFailThresholdEnabled = t.optionsTracker.ExperimentsManager().EvaluateBoolFlagOrFailsafe(experiments.AnyThenFailReservationAffinityThresholdEnabledFlag, true)
 	}
 
-	if nodeLimit == 0 && mig.Spec().Labels[gkelabels.ReservationAffinityLabel] == reservations.AnyThenFail && anyThenFailThresholdEnabled {
+	if nodeLimit == 0 && reservations.IsAnyThenFailReservationAffinity(mig) && anyThenFailThresholdEnabled {
 		klog.V(4).Infof("Rejecting mig %s with affinity any-then-fail, no reservations available", mig.Id())
 		return -1
 	}

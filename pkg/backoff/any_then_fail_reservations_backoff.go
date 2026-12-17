@@ -20,7 +20,6 @@ import (
 
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
-	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/reservations"
 	klog "k8s.io/klog/v2"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
@@ -67,7 +66,7 @@ func (b *anyThenFailReservationsBackoff) Backoff(nodeGroup cloudprovider.NodeGro
 	if !ok {
 		return currentTime
 	}
-	if affinity, ok := gkeMig.Spec().Labels[gkelabels.ReservationAffinityLabel]; !ok || affinity != reservations.AnyThenFail {
+	if !reservations.IsAnyThenFailReservationAffinity(gkeMig) {
 		return currentTime
 	}
 	if !isAffinityAnyThenFailError(errorInfo) {
@@ -97,7 +96,7 @@ func (b *anyThenFailReservationsBackoff) BackoffStatus(nodeGroup cloudprovider.N
 	if !ok {
 		return base_backoff.Status{IsBackedOff: false}
 	}
-	if affinity, ok := mig.Spec().Labels[gkelabels.ReservationAffinityLabel]; !ok || affinity != reservations.AnyThenFail {
+	if !reservations.IsAnyThenFailReservationAffinity(mig) {
 		return base_backoff.Status{IsBackedOff: false}
 	}
 

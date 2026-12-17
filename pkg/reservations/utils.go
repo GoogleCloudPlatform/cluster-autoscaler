@@ -40,6 +40,22 @@ func IsReservationAffinitySpecified(nodeGroup gke.NodeGroup) bool {
 		spec.ReservationAffinity.ConsumeReservationType != gkeclient.ReservationAffinityNone
 }
 
+// IsAnyThenFailReservationAffinity reports whether nodeGroup's spec sets the
+// ReservationAffinityAnyThenFail reservation affinity.
+//
+// The affinity is read from the node pool spec rather than from the
+// reservation affinity label, because the label is not guaranteed to be set on
+// manually created node pools, while the spec is populated for all of them.
+func IsAnyThenFailReservationAffinity(nodeGroup gke.NodeGroup) bool {
+	if nodeGroup == nil {
+		return false
+	}
+	spec := nodeGroup.Spec()
+	return spec != nil &&
+		spec.ReservationAffinity != nil &&
+		spec.ReservationAffinity.ConsumeReservationType == gkeclient.ReservationAffinityAnyThenFail
+}
+
 func getTotalLocalSSDSize(ip *reservation.InstanceProperties, targetInterface string) int64 {
 	var totalLocalSSDSize int64
 	for _, ssd := range ip.LocalSSDs {
