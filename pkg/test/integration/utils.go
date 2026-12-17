@@ -322,9 +322,7 @@ func DefaultAutoscalingBuilder(
 	}
 
 	var resizableVmClientToUse resizablevms.Client
-	if config.ResizableVmClient != nil {
-		resizableVmClientToUse = config.ResizableVmClient
-	} else if infra.Fakes.ResizableVmClient != nil {
+	if infra.Fakes.ResizableVmClient != nil {
 		resizableVmClientToUse = infra.Fakes.ResizableVmClient
 	} else {
 		resizableVmClientToUse = resizablevms.NewNoOpClient()
@@ -346,11 +344,6 @@ func DefaultAutoscalingBuilder(
 		tagClientToUse = config.TagClient
 	} else if infra.Fakes.TagClient != nil {
 		tagClientToUse = infra.Fakes.TagClient
-	}
-
-	nodeSizeRecommenderFactory := config.NodeSizeRecommenderFactory
-	if nodeSizeRecommenderFactory == nil {
-		nodeSizeRecommenderFactory = infra.Fakes.NodeSizeRecommender.Factory()
 	}
 
 	b := autoscaler.NewBuilder(tracker).
@@ -382,7 +375,7 @@ func DefaultAutoscalingBuilder(
 		WithEventLogger(infra.Fakes.EventLogger).
 		WithMachineConfigProvider(machineConfigProvider).
 		WithProviderConfigInformer(provConfigInformer).
-		WithNodeSizeRecommenderFactory(nodeSizeRecommenderFactory).
+		WithNodeSizeRecommenderFactory(infra.Fakes.NodeSizeRecommender.Factory()).
 		WithCapacityBufferClient(infra.Fakes.CapacityBufferClient).
 		// TODO(b/457181524): Refactor NodeSnowflakeWatcher to accept an injectable HTTP client.
 		// Currently, it creates a real REST client, preventing the use of fake clients in tests.
