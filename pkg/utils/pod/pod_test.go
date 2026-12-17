@@ -105,6 +105,146 @@ func TestPodRequests(t *testing.T) {
 	}
 }
 
+func TestIsSchedulingGated(t *testing.T) {
+	now := metav1.Now()
+	testCases := []struct {
+		desc string
+		pod  *v1.Pod
+		want bool
+	}{
+		{
+			desc: "nil pod",
+			pod:  nil,
+			want: false,
+		},
+		{
+			desc: "pending pod without scheduling gates or PodScheduled condition",
+			pod:  &v1.Pod{},
+			want: false,
+		},
+		{
+			desc: "pending pod with scheduling gates and no condition",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					SchedulingGates: []v1.PodSchedulingGate{{Name: "kueue.x-k8s.io/admission"}},
+				},
+			},
+			want: true,
+		},
+		{
+			desc: "pending pod with scheduling gates and SchedulingGated condition",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					SchedulingGates: []v1.PodSchedulingGate{{Name: "kueue.x-k8s.io/admission"}},
+				},
+				Status: v1.PodStatus{
+					Conditions: []v1.PodCondition{
+						{
+							Type:   v1.PodScheduled,
+							Status: v1.ConditionFalse,
+							Reason: v1.PodReasonSchedulingGated,
+						},
+					},
+				},
+			},
+			want: true,
+		},
+		{
+			desc: "pending pod with gates removed while condition reason is still SchedulingGated",
+			pod: &v1.Pod{
+				Status: v1.PodStatus{
+					Conditions: []v1.PodCondition{
+						{
+							Type:   v1.PodScheduled,
+							Status: v1.ConditionFalse,
+							Reason: v1.PodReasonSchedulingGated,
+						},
+					},
+				},
+			},
+			want: true,
+		},
+		{
+			desc: "pending pod with gates removed and condition reason Unschedulable",
+			pod: &v1.Pod{
+				Status: v1.PodStatus{
+					Conditions: []v1.PodCondition{
+						{
+							Type:   v1.PodScheduled,
+							Status: v1.ConditionFalse,
+							Reason: v1.PodReasonUnschedulable,
+						},
+					},
+				},
+			},
+			want: false,
+		},
+		{
+			desc: "pending pod with ConditionTrue and SchedulingGated reason",
+			pod: &v1.Pod{
+				Status: v1.PodStatus{
+					Conditions: []v1.PodCondition{
+						{
+							Type:   v1.PodScheduled,
+							Status: v1.ConditionTrue,
+							Reason: v1.PodReasonSchedulingGated,
+						},
+					},
+				},
+			},
+			want: false,
+		},
+		{
+			desc: "scheduled pod with scheduling gates or SchedulingGated condition",
+			pod: &v1.Pod{
+				Spec: v1.PodSpec{
+					NodeName:        "node-1",
+					SchedulingGates: []v1.PodSchedulingGate{{Name: "kueue.x-k8s.io/admission"}},
+				},
+				Status: v1.PodStatus{
+					Conditions: []v1.PodCondition{
+						{
+							Type:   v1.PodScheduled,
+							Status: v1.ConditionFalse,
+							Reason: v1.PodReasonSchedulingGated,
+						},
+					},
+				},
+			},
+			want: false,
+		},
+		{
+			desc: "terminating pod with scheduling gates or SchedulingGated condition",
+			pod: &v1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					DeletionTimestamp: &now,
+				},
+				Spec: v1.PodSpec{
+					SchedulingGates: []v1.PodSchedulingGate{{Name: "kueue.x-k8s.io/admission"}},
+				},
+				Status: v1.PodStatus{
+					Conditions: []v1.PodCondition{
+						{
+							Type:   v1.PodScheduled,
+							Status: v1.ConditionFalse,
+							Reason: v1.PodReasonSchedulingGated,
+						},
+					},
+				},
+			},
+			want: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			if got := IsSchedulingGated(tc.pod); got != tc.want {
+				t.Errorf("IsSchedulingGated(%q) = %t, want %t", tc.desc, got, tc.want)
+			}
+		})
+	}
+}
+
 func resList(cpu, memory string) v1.ResourceList {
 	return v1.ResourceList{
 		v1.ResourceCPU:    resource.MustParse(cpu),

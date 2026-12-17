@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	resourcehelper "k8s.io/component-helpers/resource"
+	podv1 "k8s.io/kubernetes/pkg/api/v1/pod"
 	"k8s.io/kubernetes/pkg/features"
 )
 
@@ -59,4 +60,17 @@ func GetMissingPods(before, after []*v1.Pod) []*v1.Pod {
 		}
 	}
 	return schedulable
+}
+
+// IsSchedulingGated reports whether an unscheduled, non-terminating pod is gated
+// or still carries Reason: SchedulingGated before kube-scheduler updates it.
+func IsSchedulingGated(pod *v1.Pod) bool {
+	if pod == nil || pod.Spec.NodeName != "" || pod.DeletionTimestamp != nil {
+		return false
+	}
+	if len(pod.Spec.SchedulingGates) > 0 {
+		return true
+	}
+	_, condition := podv1.GetPodCondition(&pod.Status, v1.PodScheduled)
+	return condition != nil && condition.Status == v1.ConditionFalse && condition.Reason == v1.PodReasonSchedulingGated
 }
