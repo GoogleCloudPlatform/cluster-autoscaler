@@ -48,29 +48,6 @@ import (
 	kube_test "sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
-func ekNodePool(name string, initialCount, maxCount int, extraLabels map[string]string) *gke_api_beta.NodePool {
-	return ekNodePoolWithOpts(name, nodePoolOpts{
-		min:         1,
-		initial:     initialCount,
-		max:         maxCount,
-		extraLabels: extraLabels,
-	})
-}
-
-func findNodeBalloonPod(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, nodeName string) *apiv1.Pod {
-	t.Helper()
-	pods, err := infra.Fakes.KubeClient.CoreV1().Pods("kube-system").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		t.Fatalf("failed to list kube-system pods: %v", err)
-	}
-	for i := range pods.Items {
-		if operationtracker.IsBalloonPod(&pods.Items[i]) && pods.Items[i].Spec.NodeName == nodeName {
-			return &pods.Items[i]
-		}
-	}
-	return nil
-}
-
 func TestEkvmsUpsizeAndBalloonPodIppr(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
@@ -541,4 +518,27 @@ func preemptionOwners(ctx context.Context, t *testing.T, infra *integration.Test
 		return nil
 	}
 	return node.Spec.PodPreemptionPolicy.DisableResizePreemption
+}
+
+func ekNodePool(name string, initialCount, maxCount int, extraLabels map[string]string) *gke_api_beta.NodePool {
+	return ekNodePoolWithOpts(name, nodePoolOpts{
+		min:         1,
+		initial:     initialCount,
+		max:         maxCount,
+		extraLabels: extraLabels,
+	})
+}
+
+func findNodeBalloonPod(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, nodeName string) *apiv1.Pod {
+	t.Helper()
+	pods, err := infra.Fakes.KubeClient.CoreV1().Pods("kube-system").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("failed to list kube-system pods: %v", err)
+	}
+	for i := range pods.Items {
+		if operationtracker.IsBalloonPod(&pods.Items[i]) && pods.Items[i].Spec.NodeName == nodeName {
+			return &pods.Items[i]
+		}
+	}
+	return nil
 }
