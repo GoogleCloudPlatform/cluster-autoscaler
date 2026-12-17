@@ -13,7 +13,7 @@ GO_BUILD_TAGS?=
 
 GOBUILDFLAGS=-ldflags "-s -w" -v
 DOCKER_TARGET=release
-ifeq (${BUILD_DEBUG_VERSION},true)
+ifneq ($(filter true standard solver,${BUILD_DEBUG_VERSION}),)
 	GOBUILDFLAGS=-gcflags=all="-N -l" -v
 	DOCKER_TARGET=debug
 endif
@@ -265,7 +265,7 @@ test-largescaleuprequest: clean-binary docker-builder
 .PHONY: deploy
 deploy: check-registry-defined compute-tag
 	./hack/deploy.sh --cluster-hash ${CLUSTER_HASH} --env ${ENV} --image ${REGISTRY}/cluster-autoscaler:${TAG} \
-		--ca-flags "${CA_FLAGS}" --sandbox-name "${SANDBOX_NAME}" --run-ca-under-dlv "${BUILD_DEBUG_VERSION}"
+		--ca-flags "${CA_FLAGS}" --ca-solver-flags "${CA_SOLVER_FLAGS}" --sandbox-name "${SANDBOX_NAME}" --run-ca-under-dlv "${BUILD_DEBUG_VERSION}"
 
 .PHONY: test-in-docker-multiarch
 test-in-docker-multiarch:
