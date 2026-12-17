@@ -201,7 +201,7 @@ func setupUpsizeBufferScaleDownTest(ctx context.Context, t *testing.T, pools []*
 	}
 
 	autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
-	ekNodes := waitForEkNodesReady(ctx, t, infra, autoscaler, expectedEkNodes, infra.Fakes.NodeSizeRecommender.HasSeenNode)
+	ekNodes := waitForEkNodesReady(ctx, t, infra, autoscaler, expectedEkNodes)
 	return infra, autoscaler, ekNodes
 }
 
@@ -236,7 +236,7 @@ func stdNodePoolWithOpts(name string, opts nodePoolOpts) *gke_api_beta.NodePool 
 		Build()
 }
 
-func waitForEkNodesReady(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, autoscaler core.Autoscaler, expectedCount int, hasSeenNode func(string) bool) []string {
+func waitForEkNodesReady(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, autoscaler core.Autoscaler, expectedCount int) []string {
 	t.Helper()
 	var readyNames []string
 	integration_synctest.WaitUntil(t, 5*time.Second, 50*time.Millisecond, func() bool {
@@ -262,7 +262,7 @@ func waitForEkNodesReady(ctx context.Context, t *testing.T, infra *integration.T
 	})
 	integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Millisecond)
 	for _, name := range readyNames {
-		if !hasSeenNode(name) {
+		if !infra.Fakes.NodeSizeRecommender.HasSeenNode(name) {
 			t.Fatalf("ScaleUpNodeProcessor did not register EK node %s with recommender", name)
 		}
 	}
