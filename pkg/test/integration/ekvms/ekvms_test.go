@@ -114,7 +114,7 @@ func TestEkvmsUpsizeAndBalloonPodIppr(t *testing.T) {
 					WithOverrides(integration.WithEkvmsEnabled(true))
 
 				autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
-				ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
+				ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1)[0]
 				initialBP := findNodeBalloonPod(ctx, t, infra, ekNodeName)
 				if initialBP == nil {
 					t.Fatalf("expected initial balloon pod on node %q", ekNodeName)
@@ -214,7 +214,7 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 
 			autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
 
-			waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)
+			waitForEkNodesReady(ctx, t, infra, autoscaler, 1)
 
 			pod := kube_test.BuildTestPod("ek-upsize-fail-pod", 3000, 4*1024*1024*1024, kube_test.MarkUnschedulable())
 			pod.Namespace = "default"
@@ -301,7 +301,7 @@ func TestEkvmsWithUnmanagedNodeAndComputeClassDoesNotPanic(t *testing.T) {
 
 		autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
 
-		waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)
+		waitForEkNodesReady(ctx, t, infra, autoscaler, 1)
 
 		// Add an unschedulable pod targeting ek-ccc to trigger ScaleUpNodeProcessor's CCC rule splitting.
 		pod := kube_test.BuildTestPod("ek-ccc-pod", 3000, 4*1024*1024*1024, kube_test.MarkUnschedulable())
@@ -354,7 +354,7 @@ func TestEkvmsDisableResizePreemptionKillSwitch(t *testing.T) {
 		autoscaler, _, err := builder.Build(ctx, infra.Snapshotter, osconfig.OsReservedContent)
 		require.NoError(t, err)
 
-		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
+		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1)[0]
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
 
@@ -411,7 +411,7 @@ func TestEkvmsDisableResizePreemptionGateCooldown(t *testing.T) {
 		cfg := newResizePreemptionTestConfig(eval)
 
 		autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
-		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
+		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1)[0]
 
 		// Initial pass attempted 1 patch and entered 1m cooldown (no
 		// patch storm across the 30s reconcile tick).
@@ -448,7 +448,7 @@ func TestEkvmsDynamicResizePreemption(t *testing.T) {
 
 		cfg := newResizePreemptionTestConfig(eval)
 		autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
-		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1, infra.Fakes.NodeSizeRecommender.HasSeenNode)[0]
+		ekNodeName := waitForEkNodesReady(ctx, t, infra, autoscaler, 1)[0]
 		integration_synctest.WaitUntil(t, 45*time.Second, time.Second, func() bool {
 			return slices.Equal([]string{preemption.DisableResizePreemptionOwner}, preemptionOwners(ctx, t, infra, ekNodeName))
 		})
