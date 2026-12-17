@@ -179,17 +179,10 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 
 			autoscaler := integration.MustSetupAutoscaler(ctx, t, cfg, infra)
 
-			for range 5 {
-				time.Sleep(50 * time.Millisecond)
-				synctest.Wait()
+			integration_synctest.WaitUntil(t, 250*time.Millisecond, 50*time.Millisecond, func() bool {
 				bulkCalls, getCalls, _ := infra.Fakes.ResizableVmClient.CallCounts()
-				if bulkCalls >= 1 && getCalls >= 1 {
-					break
-				}
-			}
-			bulkCalls, getCalls, _ := infra.Fakes.ResizableVmClient.CallCounts()
-			assert.GreaterOrEqual(t, bulkCalls, 1)
-			assert.GreaterOrEqual(t, getCalls, 1)
+				return bulkCalls >= 1 && getCalls >= 1
+			})
 
 			integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Millisecond)
 		})
@@ -221,14 +214,9 @@ func TestEkvmsResizableVmClientErrorsHandledGracefully(t *testing.T) {
 			infra.Fakes.K8s.AddPod(pod)
 
 			integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Millisecond)
-			for range 5 {
-				time.Sleep(50 * time.Millisecond)
-				synctest.Wait()
-				if len(infra.Fakes.ResizableVmClient.ResizeCalls()) >= 1 {
-					break
-				}
-			}
-			assert.GreaterOrEqual(t, len(infra.Fakes.ResizableVmClient.ResizeCalls()), 1, "expected ResizeVm to be attempted")
+			integration_synctest.WaitUntil(t, 250*time.Millisecond, 50*time.Millisecond, func() bool {
+				return len(infra.Fakes.ResizableVmClient.ResizeCalls()) >= 1
+			})
 
 			// Subsequent RunOnce after ResizeVm failure and backoff/reconciliation must not panic.
 			integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Second)
@@ -312,16 +300,11 @@ func TestEkvmsWithUnmanagedNodeAndComputeClassDoesNotPanic(t *testing.T) {
 		infra.Fakes.K8s.AddPod(pod)
 
 		integration_synctest.MustRunOnceAfter(ctx, t, autoscaler, 10*time.Millisecond)
-		for range 5 {
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
-			if len(infra.Fakes.ResizableVmClient.ResizeCalls()) >= 1 {
-				break
-			}
-		}
+		integration_synctest.WaitUntil(t, 250*time.Millisecond, 50*time.Millisecond, func() bool {
+			return len(infra.Fakes.ResizableVmClient.ResizeCalls()) >= 1
+		})
 
 		assert.True(t, infra.Fakes.NodeSizeRecommender.HasSeenNode(unmanagedNode.Name), "expected unmanaged-ek-node to be processed without panic")
-		assert.GreaterOrEqual(t, len(infra.Fakes.ResizableVmClient.ResizeCalls()), 1, "expected managed ek-ccc-pool node to be upsized")
 	})
 }
 
