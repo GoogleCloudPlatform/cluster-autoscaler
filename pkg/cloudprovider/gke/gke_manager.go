@@ -2211,6 +2211,7 @@ func (m *gkeManagerImpl) refresh(force bool) error {
 	m.cache.InvalidateAllMigInstances(context.TODO())
 	m.refreshShortLivedUpgradeInProgress()
 	m.cache.InvalidateAllMigTargetSizes(context.TODO())
+	m.cache.InvalidateAllMigIsStable(context.TODO())
 	m.cache.InvalidateAllMigBasenames()
 	m.cache.InvalidateAllListManagedInstancesResults()
 	m.cache.InvalidateAllMigInstanceTemplateNames(context.TODO())

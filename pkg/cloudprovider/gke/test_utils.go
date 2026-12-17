@@ -3336,6 +3336,10 @@ func (g *MockGceCache) InvalidateAllMigBasenames() {
 func (g *MockGceCache) InvalidateAllMigTargetSizes(ctx context.Context) {
 }
 
+// InvalidateAllMigIsStable clears the isStable cache
+func (g *MockGceCache) InvalidateAllMigIsStable(ctx context.Context) {
+}
+
 // InvalidateAllMigInstanceTemplateNames clears the instance template name cache
 func (g *MockGceCache) InvalidateAllMigInstanceTemplateNames(ctx context.Context) {
 }

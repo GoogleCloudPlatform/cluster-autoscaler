@@ -64,6 +64,8 @@ type GceCacheInterface interface {
 	InvalidateAllMigBasenames()
 	// InvalidateAllMigTargetSizes clears the target size cache
 	InvalidateAllMigTargetSizes(context.Context)
+	// InvalidateAllMigIsStable clears the isStable cache
+	InvalidateAllMigIsStable(context.Context)
 	// InvalidateAllMigInstanceTemplateNames clears the instance template name cache
 	InvalidateAllMigInstanceTemplateNames(context.Context)
 	// GetMachine retrieves machine type from cache under lock.
