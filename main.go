@@ -335,6 +335,7 @@ func main() {
 	go lockWatchdog.Run(rootCtx.Done())
 
 	updateMachineFamiliesOnFlag(options)
+	internalautoscaler.RegisterCapacityRequestAndBufferSchemes()
 
 	go func() {
 		pathRecorderMux := mux.NewPathRecorderMux(("cluster-autoscaler"))

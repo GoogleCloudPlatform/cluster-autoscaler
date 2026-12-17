@@ -164,6 +164,18 @@ var _ = func(c ctx.Context, cfg gke.Config) edps.CloudProvider {
 	return p
 }
 
+// RegisterCapacityRequestAndBufferSchemes registers CapacityRequest and
+// CapacityBuffer CRD types into the global client-go scheme. Must be called
+// once at process startup before any EventRecorder reads scheme.Scheme.
+func RegisterCapacityRequestAndBufferSchemes() {
+	if err := cr_v1alpha1.AddToScheme(scheme.Scheme); err != nil {
+		klog.Warningf("Failed to add Capacity Request to scheme: %v", err)
+	}
+	if err := cbv1beta1.AddToScheme(scheme.Scheme); err != nil {
+		klog.Warningf("Failed to add CapacityBuffer (v1beta1) to scheme: %v", err)
+	}
+}
+
 // GkeCloudProvider is cloud provider interface extended for GKE use cases.
 type GkeCloudProvider interface {
 	napprovider.AutoprovisioningCloudProvider
@@ -203,10 +215,6 @@ func initCapacityRequestProcessors(bgContext ctx.Context, kubeConfig *rest.Confi
 	if err != nil {
 		klog.Warningf("Failed to create Capacity Request lister, will not use Capacity Requests. Error was: %v", err)
 		return nil, nil, nil, false
-	}
-	// Add Capacity Requests to scheme to be able to emit events for them.
-	if err := cr_v1alpha1.AddToScheme(scheme.Scheme); err != nil {
-		klog.Warningf("Failed to add Capacity Request to scheme: %v", err)
 	}
 	crStatus := cr_utils.NewCapacityRequestState(crClient)
 
@@ -472,13 +480,6 @@ func (b *Builder) setUpProcessors(
 		}
 		if err := capacitybuffers.InitializeAndRunBufferController(context, manager, capacitybufferClient, fakePodsResolver, ccLister, options.AutopilotEnabled, options.CSNEnabled); err != nil {
 			return nil, fmt.Errorf("failed to initialize and run Capacity Buffer controller: %w", err)
-		}
-	}
-
-	if cbReady {
-		// Add CapacityBuffer types to the default scheme for event recording.
-		if err := cbv1beta1.AddToScheme(scheme.Scheme); err != nil {
-			klog.Warningf("Failed to add CapacityBuffer (v1beta1) to scheme: %v", err)
 		}
 	}
 
