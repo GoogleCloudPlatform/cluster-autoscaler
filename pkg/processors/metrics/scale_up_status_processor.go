@@ -76,11 +76,13 @@ type unschedulablePodInfo struct {
 // ScaleUpStatusMetricsProcessor gathers gke specific metrics.
 // With asynchronous node group provisioning (e.g. NAP), the scale-up status
 // processors can run on a separate goroutine concurrently with the main loop,
-// so access to internal state (podInfos and labelCounter) is synchronized.
+// so access to internal state (podInfos, lastSeenGated, and labelCounter) is
+// synchronized.
 type ScaleUpStatusMetricsProcessor struct {
 	mu                  sync.Mutex
 	autoscalerStartTime time.Time
 	podInfos            map[types.UID]unschedulablePodInfo
+	lastSeenGated       map[types.UID]time.Time
 	labelCounter        labelCounter
 	aggregator          *PodStatusAggregator
 	observer            podSchedulableObserver
@@ -93,6 +95,7 @@ func NewScaleUpStatusMetricsProcessor(aggregator *PodStatusAggregator, metricsFi
 	return &ScaleUpStatusMetricsProcessor{
 		autoscalerStartTime: time.Now(),
 		podInfos:            make(map[types.UID]unschedulablePodInfo),
+		lastSeenGated:       make(map[types.UID]time.Time),
 		labelCounter:        labelCounter{},
 		aggregator:          aggregator,
 		observer:            &metricsPodSchedulableObserver{},
@@ -103,10 +106,13 @@ func NewScaleUpStatusMetricsProcessor(aggregator *PodStatusAggregator, metricsFi
 
 func (p *ScaleUpStatusMetricsProcessor) podUnschedulableSince(pod *apiv1.Pod) time.Time {
 	// We use the latest time among pod creation time, autoscaler start time,
-	// or the time the pod was marked as unschedulable (if applicable).
-	// This ensures that pods pending before the autoscaler started,
-	// Only impacts the SLO from the time the autoscaler started.
-	// And pods that are not processed by the scheduler yet impact the SLO from the time they got created.
+	// the time the pod was marked as unschedulable (if applicable), or the
+	// last time the pod was observed scheduling-gated (because Kubernetes
+	// preserves PodScheduled.LastTransitionTime across the
+	// SchedulingGated -> Unschedulable transition).
+	// This ensures that pods pending before the autoscaler started only impact
+	// the SLO from the time the autoscaler started, and pods not yet
+	// processed by the scheduler impact the SLO from creation time.
 	startTimeCandidates := []time.Time{pod.CreationTimestamp.Time, p.autoscalerStartTime}
 
 	_, condition := podv1.GetPodCondition(&pod.Status, apiv1.PodScheduled)
@@ -115,6 +121,9 @@ func (p *ScaleUpStatusMetricsProcessor) podUnschedulableSince(pod *apiv1.Pod) ti
 	// never consider here anyway. Still better safe than sorry with nil ptrs.
 	if condition != nil && condition.Status == apiv1.ConditionFalse && condition.Reason == apiv1.PodReasonUnschedulable {
 		startTimeCandidates = append(startTimeCandidates, condition.LastTransitionTime.Time)
+	}
+	if lastGated, found := p.lastSeenGated[pod.UID]; found {
+		startTimeCandidates = append(startTimeCandidates, lastGated)
 	}
 	return slices.MaxFunc(startTimeCandidates, time.Time.Compare)
 }
@@ -128,6 +137,7 @@ func (p *ScaleUpStatusMetricsProcessor) observePendingPod(pod *apiv1.Pod) {
 		p.podInfos[pod.UID] = unschedulablePodInfo{
 			unschedulableSince: p.podUnschedulableSince(pod),
 		}
+		delete(p.lastSeenGated, pod.UID)
 	}
 }
 
@@ -158,6 +168,7 @@ func (p *ScaleUpStatusMetricsProcessor) processScheduledPod(pod *apiv1.Pod, info
 func (p *ScaleUpStatusMetricsProcessor) forgetPod(podId types.UID) {
 	p.metricsFilter.ForgetPod(podId)
 	delete(p.podInfos, podId)
+	delete(p.lastSeenGated, podId)
 }
 
 // Process analyses the scale up status and emits appropriate visibility events.
@@ -185,6 +196,9 @@ func (p *ScaleUpStatusMetricsProcessor) processImpl(context *ca_context.Autoscal
 	// There is nothing CA can do, so we don't want to count them towards SLI.
 	for _, noScaleUp := range scaleUpStatus.PodsRemainUnschedulable {
 		pod := noScaleUp.Pod
+		if podutils.IsSchedulingGated(pod) {
+			continue
+		}
 		p.observePendingPod(pod)
 		info := p.podInfos[pod.UID]
 		info.unhelpableUntil = now
@@ -206,7 +220,7 @@ func (p *ScaleUpStatusMetricsProcessor) processImpl(context *ca_context.Autoscal
 	unschedulable := p.aggregator.GetUnschedulable()
 	unscheduledPodsLabels := p.filterPodsAndAddLabels(unschedulable)
 	for _, pod := range unschedulable {
-		if crutils.IsPodCapacityRequest(pod) {
+		if crutils.IsPodCapacityRequest(pod) || podutils.IsSchedulingGated(pod) {
 			continue
 		}
 		unschedulablePods[pod.UID] = true
@@ -233,6 +247,7 @@ func (p *ScaleUpStatusMetricsProcessor) processImpl(context *ca_context.Autoscal
 		klog.Warningf("Failed to list scheduled pods when calculating SLI metrics: %v", err)
 		return
 	}
+	p.updateGated(pods, now)
 	// We only process pods present in p.podInfos further, filter others out so that
 	// we don't run expensive processing for the entire cluster each loop
 	pods = slices.DeleteFunc(
@@ -388,6 +403,40 @@ func (p *ScaleUpStatusMetricsProcessor) filterPodsAndAddLabels(pods []*apiv1.Pod
 	}
 
 	return podLabels
+}
+
+func (p *ScaleUpStatusMetricsProcessor) updateGated(allPods []*apiv1.Pod, now time.Time) {
+	var next map[types.UID]time.Time
+	for _, pod := range allPods {
+		if pod == nil || pod.Spec.NodeName != "" || pod.DeletionTimestamp != nil {
+			continue
+		}
+		if _, tracked := p.podInfos[pod.UID]; tracked {
+			continue
+		}
+
+		prev, wasGated := p.lastSeenGated[pod.UID]
+		gated := podutils.IsSchedulingGated(pod)
+		if !gated && !wasGated {
+			continue
+		}
+		if next == nil {
+			next = make(map[types.UID]time.Time, len(p.lastSeenGated))
+		}
+		if gated && (!wasGated || now.After(prev)) {
+			next[pod.UID] = now
+		} else {
+			// Keep lastSeenGated while an ungated pod is still unscheduled and
+			// non-deleted: an async scale-up Process() call can observe it ungated
+			// in AllPodLister before the main loop adds it to PodStatusAggregator.
+			next[pod.UID] = prev
+		}
+	}
+	if next == nil {
+		clear(p.lastSeenGated)
+		return
+	}
+	p.lastSeenGated = next
 }
 
 // CleanUp cleans up
