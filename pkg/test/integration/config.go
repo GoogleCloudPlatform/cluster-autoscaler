@@ -27,14 +27,12 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/resizablevms"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/resourcemanager"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/tpu"
 	config "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/nodesizerecommender"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments/fake"
 	ossconfig "sigs.k8s.io/cluster-autoscaler/pkg/config"
@@ -165,10 +163,6 @@ type TestConfig struct {
 	ProvisioningRequests []*provreqwrapper.ProvisioningRequest
 	// GkeNetworkParamSets are populated into the networking matcher during test initialization.
 	GkeNetworkParamSets []*netapi.GKENetworkParamSet
-	// ResizableVmClient allows overriding the default NoOp ResizableVmClient.
-	ResizableVmClient resizablevms.Client
-	// NodeSizeRecommenderFactory allows injecting a NodeSizeRecommenderFactory into the builder.
-	NodeSizeRecommenderFactory nodesizerecommender.RecommenderFactory
 	// GceClient allows overriding the default fake GCE client.
 	GceClient gceclient.AutoscalingInternalGceClient
 	// TagClient overrides FakeSet.TagClient when set (including nil via WithTagClient(nil)).
@@ -1487,18 +1481,6 @@ func WithReservationSubBlockDeduplicationEnabled(enabled bool) Option[*config.Au
 		o.ReservationSubBlockDeduplicationEnabled = enabled
 		return o
 	}
-}
-
-// WithResizableVmClient sets a custom ResizableVmClient on TestConfig.
-func (c *TestConfig) WithResizableVmClient(client resizablevms.Client) *TestConfig {
-	c.ResizableVmClient = client
-	return c
-}
-
-// WithNodeSizeRecommenderFactory sets a custom NodeSizeRecommenderFactory on TestConfig.
-func (c *TestConfig) WithNodeSizeRecommenderFactory(factory nodesizerecommender.RecommenderFactory) *TestConfig {
-	c.NodeSizeRecommenderFactory = factory
-	return c
 }
 
 // WithGceClient sets a custom AutoscalingInternalGceClient on TestConfig.
