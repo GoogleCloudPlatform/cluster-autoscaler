@@ -165,3 +165,29 @@ func TestLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestLimitDoesNotMutateInput(t *testing.T) {
+	w := &workloadSeparationLimiter{
+		resizableVmLimiters: map[string]resizableVmLimitProvider{
+			machinetypes.EK.Name(): &fakeResizableVmLimitProvider{limit: 1},
+		},
+	}
+	requests := map[string]map[string]apiv1.ResourceList{
+		machinetypes.EK.Name(): {
+			"":  {apiv1.ResourceCPU: *resource.NewMilliQuantity(100, resource.DecimalSI)},
+			"a": {apiv1.ResourceCPU: *resource.NewMilliQuantity(200, resource.DecimalSI)},
+			"b": {apiv1.ResourceCPU: *resource.NewMilliQuantity(300, resource.DecimalSI)},
+		},
+	}
+	wantInput := map[string]map[string]apiv1.ResourceList{
+		machinetypes.EK.Name(): {
+			"":  {apiv1.ResourceCPU: *resource.NewMilliQuantity(100, resource.DecimalSI)},
+			"a": {apiv1.ResourceCPU: *resource.NewMilliQuantity(200, resource.DecimalSI)},
+			"b": {apiv1.ResourceCPU: *resource.NewMilliQuantity(300, resource.DecimalSI)},
+		},
+	}
+
+	_ = w.Limit(requests)
+
+	assert.Equal(t, wantInput, requests)
+}
