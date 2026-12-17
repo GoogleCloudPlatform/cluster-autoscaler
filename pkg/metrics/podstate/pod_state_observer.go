@@ -266,7 +266,7 @@ func (o *PodStateObserver) updatePodUnschedulableTime(oldPod, newPod *v1.Pod) {
 	if transitionTime == nil {
 		return
 	}
-	if isSchedulingGated(oldPod) {
+	if podutils.IsSchedulingGated(oldPod) {
 		// The condition status stays False on SchedulingGated -> Unschedulable, so
 		// LastTransitionTime is still from when the pod was gated. The same holds
 		// if the informer coalesced the SchedulingGated update with the ungating.
@@ -706,16 +706,6 @@ func hasSchedulingGates(pod *v1.Pod) bool {
 // that node rather than unschedulable, so it never acts on them.
 func hasNominatedNode(pod *v1.Pod) bool {
 	return pod.Status.NominatedNodeName != ""
-}
-
-// isSchedulingGated reports whether the pod is gated, or was gated the last
-// time kube-scheduler set its PodScheduled condition.
-func isSchedulingGated(pod *v1.Pod) bool {
-	if hasSchedulingGates(pod) {
-		return true
-	}
-	_, condition := podv1.GetPodCondition(&pod.Status, v1.PodScheduled)
-	return condition != nil && condition.Reason == v1.PodReasonSchedulingGated
 }
 
 type pendingPodCounts struct {
