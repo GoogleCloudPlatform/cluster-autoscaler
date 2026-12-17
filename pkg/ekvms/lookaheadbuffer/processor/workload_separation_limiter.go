@@ -15,6 +15,7 @@
 package processor
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -60,7 +61,8 @@ func (w *workloadSeparationLimiter) Limit(requestsByFamily map[string]map[string
 	return limitedRequests
 }
 
-func limitRequestsForFamily(requests map[string]apiv1.ResourceList, limit int) map[string]apiv1.ResourceList {
+func limitRequestsForFamily(allRequests map[string]apiv1.ResourceList, limit int) map[string]apiv1.ResourceList {
+	requests := maps.Clone(allRequests)
 	defaultWID, defaultExists := requests[""]
 	delete(requests, "")
 
