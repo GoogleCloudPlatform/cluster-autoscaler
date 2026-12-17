@@ -15,6 +15,7 @@
 package selfservice
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -69,6 +70,83 @@ func TestShieldedInstanceConfig(t *testing.T) {
 				ForceSendFields:           []string{"EnableIntegrityMonitoring"},
 			},
 		},
+		{
+			name: "secure_boot_metadata_preserves_base_force_send_fields",
+			base: &container.ShieldedInstanceConfig{
+				EnableSecureBoot:          false,
+				EnableIntegrityMonitoring: false,
+				ForceSendFields:           []string{"EnableIntegrityMonitoring"},
+			},
+			metadata: Metadata{secureBootMetadataKey: "true"},
+			want: &container.ShieldedInstanceConfig{
+				EnableSecureBoot:          true,
+				EnableIntegrityMonitoring: false,
+				ForceSendFields:           []string{"EnableIntegrityMonitoring", "EnableSecureBoot"},
+			},
+		},
+		{
+			name: "integrity_monitoring_metadata_preserves_base_force_send_fields",
+			base: &container.ShieldedInstanceConfig{
+				EnableSecureBoot:          false,
+				EnableIntegrityMonitoring: true,
+				ForceSendFields:           []string{"EnableSecureBoot"},
+			},
+			metadata: Metadata{integrityMonitoringMetadataKey: "false"},
+			want: &container.ShieldedInstanceConfig{
+				EnableSecureBoot:          false,
+				EnableIntegrityMonitoring: false,
+				ForceSendFields:           []string{"EnableSecureBoot", "EnableIntegrityMonitoring"},
+			},
+		},
+		{
+			name: "metadata_override_deduplicates_base_force_send_fields",
+			base: &container.ShieldedInstanceConfig{
+				EnableSecureBoot:          false,
+				EnableIntegrityMonitoring: false,
+				ForceSendFields:           []string{"EnableSecureBoot", "EnableIntegrityMonitoring"},
+			},
+			metadata: Metadata{secureBootMetadataKey: "true"},
+			want: &container.ShieldedInstanceConfig{
+				EnableSecureBoot:          true,
+				EnableIntegrityMonitoring: false,
+				ForceSendFields:           []string{"EnableSecureBoot", "EnableIntegrityMonitoring"},
+			},
+		},
+		{
+			name: "metadata_override_clears_overridden_null_fields",
+			base: &container.ShieldedInstanceConfig{
+				NullFields: []string{"EnableSecureBoot", "EnableIntegrityMonitoring"},
+			},
+			metadata: Metadata{secureBootMetadataKey: "true"},
+			want: &container.ShieldedInstanceConfig{
+				EnableSecureBoot: true,
+				ForceSendFields:  []string{"EnableSecureBoot"},
+				NullFields:       []string{"EnableIntegrityMonitoring"},
+			},
+		},
+		{
+			name: "integrity_monitoring_metadata_clears_overridden_null_fields",
+			base: &container.ShieldedInstanceConfig{
+				NullFields: []string{"EnableSecureBoot", "EnableIntegrityMonitoring"},
+			},
+			metadata: Metadata{integrityMonitoringMetadataKey: "false"},
+			want: &container.ShieldedInstanceConfig{
+				EnableIntegrityMonitoring: false,
+				ForceSendFields:           []string{"EnableIntegrityMonitoring"},
+				NullFields:                []string{"EnableSecureBoot"},
+			},
+		},
+		{
+			name: "metadata_override_clears_all_null_fields_to_nil",
+			base: &container.ShieldedInstanceConfig{
+				NullFields: []string{"EnableSecureBoot"},
+			},
+			metadata: Metadata{secureBootMetadataKey: "true"},
+			want: &container.ShieldedInstanceConfig{
+				EnableSecureBoot: true,
+				ForceSendFields:  []string{"EnableSecureBoot"},
+			},
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,6 +164,54 @@ func TestShieldedInstanceConfig(t *testing.T) {
 			}
 			if diff := cmp.Diff(wantBase, tc.base); diff != "" {
 				t.Errorf("ShieldedInstanceConfig(%+v, %v) modified base (-want +got):\n%s", wantBase, tc.metadata, diff)
+			}
+		})
+	}
+}
+
+func TestShieldedInstanceConfigJSON(t *testing.T) {
+	testCases := []struct {
+		name     string
+		base     *container.ShieldedInstanceConfig
+		metadata Metadata
+		want     string
+	}{
+		{
+			name: "preserves_inherited_false_force_send_field",
+			base: &container.ShieldedInstanceConfig{
+				EnableSecureBoot:          false,
+				EnableIntegrityMonitoring: false,
+				ForceSendFields:           []string{"EnableIntegrityMonitoring"},
+			},
+			metadata: Metadata{secureBootMetadataKey: "true"},
+			want:     `{"enableIntegrityMonitoring":false,"enableSecureBoot":true}`,
+		},
+		{
+			name: "null_field_overridden_to_true",
+			base: &container.ShieldedInstanceConfig{
+				NullFields: []string{"EnableSecureBoot"},
+			},
+			metadata: Metadata{secureBootMetadataKey: "true"},
+			want:     `{"enableSecureBoot":true}`,
+		},
+		{
+			name: "null_field_overridden_to_false",
+			base: &container.ShieldedInstanceConfig{
+				NullFields: []string{"EnableIntegrityMonitoring"},
+			},
+			metadata: Metadata{integrityMonitoringMetadataKey: "false"},
+			want:     `{"enableIntegrityMonitoring":false}`,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ShieldedInstanceConfig(tc.base, tc.metadata)
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("json.Marshal(%+v) failed: %v", got, err)
+			}
+			if string(raw) != tc.want {
+				t.Errorf("json.Marshal(%+v) = %s, want %s", got, string(raw), tc.want)
 			}
 		})
 	}
