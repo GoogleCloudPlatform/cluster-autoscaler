@@ -56,6 +56,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
+	ekvms_customthresholds "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/backoff/customthresholds"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	internalmetrics "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/multitenancy"
@@ -8028,4 +8029,36 @@ func TestRefreshTargetNodeVersion(t *testing.T) {
 			assert.Equal(t, tc.want, g.GetTargetNodeVersion())
 		})
 	}
+}
+
+func TestRefreshInvalidatesMigIsStableCache(t *testing.T) {
+	server := NewHttpServerMock(MockFieldStatusCode, MockFieldResponse)
+	t.Cleanup(server.Close)
+
+	g := newTestGkeManager(t, server.URL, napDisabled, false, false, nil, false, nil)
+	g.lastRefresh = time.Now()
+	g.provisioningRequestManager = nil
+	g.resizableVmAutoprovisioningProvider = &mockResizableVmAutoprovisioningProvider{}
+	g.resizableVmCustomThresholdsProvider = ekvms_customthresholds.NewCustomThresholdsProvider(nil, version.Version{})
+
+	np := testZonalNodePool()
+	np.configure(g)
+	mig := np.migs[0]
+
+	listPath := "/projects/project1/zones/us-central1-b/instanceGroupManagers"
+	stablePart := buildListInstanceGroupManagersResponsePart(defaultPoolMigName, zoneB, 1)
+	unstablePart := strings.Replace(stablePart, `"isStable": true`, `"isStable": false`, 1)
+
+	server.On("handle", listPath).Return(http.StatusOK, buildListInstanceGroupManagersResponse(stablePart)).Once()
+	gotStable, err := g.IsMigStable(mig)
+	assert.NoError(t, err)
+	assert.True(t, gotStable)
+
+	assert.NoError(t, g.Refresh())
+
+	server.On("handle", listPath).Return(http.StatusOK, buildListInstanceGroupManagersResponse(unstablePart)).Once()
+	gotStable, err = g.IsMigStable(mig)
+	assert.NoError(t, err)
+	assert.False(t, gotStable)
+	mock.AssertExpectationsForObjects(t, server)
 }
