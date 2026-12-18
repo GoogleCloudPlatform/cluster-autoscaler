@@ -180,10 +180,8 @@ type GkeManager interface {
 	// instance ownership (--autoscaler-names is set). If it returns false,
 	// IsMigOwned always returns true.
 	IsMigOwnershipFilteringEnabled() bool
-	// GetGkeMigsBlockedByServerError returns a list of irretrievable migs blocked with IrretrievableMigReasonServerError (e.g. 5xx, unreachable, permanent 403, or missing tenant GCE client).
-	GetGkeMigsBlockedByServerError() []*GkeMig
-	// GetGkeMigsBlockedByNotFoundError returns a list of irretrievable migs blocked by not found error (404).
-	GetGkeMigsBlockedByNotFoundError() []*GkeMig
+	// GetBlockedGkeMigs returns a list of irretrievable migs blocked for any of the given reasons.
+	GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig
 	// GetAllNodePoolNames returns all node pool names
 	GetAllNodePoolNames() sets.Set[string]
 	// CreateNodePool creates a MIG based on blueprint and returns the newly created MIG.
@@ -1962,12 +1960,8 @@ func (m *gkeManagerImpl) GetGkeMigs() []*GkeMig {
 	return m.migLister.GetGkeMigs()
 }
 
-func (m *gkeManagerImpl) GetGkeMigsBlockedByNotFoundError() []*GkeMig {
-	return m.migLister.GetBlockedGkeMigs(IrretrievableMigReasonNotFound)
-}
-
-func (m *gkeManagerImpl) GetGkeMigsBlockedByServerError() []*GkeMig {
-	return m.migLister.GetBlockedGkeMigs(IrretrievableMigReasonServerError)
+func (m *gkeManagerImpl) GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig {
+	return m.migLister.GetBlockedGkeMigs(reasons...)
 }
 
 func (m *gkeManagerImpl) GetAllNodePoolNames() sets.Set[string] {

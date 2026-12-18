@@ -1762,11 +1762,7 @@ func (fake *FakeGkeManager) IsNodeOwned(node *apiv1.Node) bool {
 	return true
 }
 
-func (fake *FakeGkeManager) GetGkeMigsBlockedByServerError() []*GkeMig {
-	panic("not implemented")
-}
-
-func (fake *FakeGkeManager) GetGkeMigsBlockedByNotFoundError() []*GkeMig {
+func (fake *FakeGkeManager) GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig {
 	panic("not implemented")
 }
 
@@ -2623,15 +2619,13 @@ func (m *GkeManagerMock) IsNodeOwned(node *apiv1.Node) bool {
 	return true
 }
 
-// GetGkeMigsBlockedByServerError is a mocked method.
-func (m *GkeManagerMock) GetGkeMigsBlockedByServerError() []*GkeMig {
-	args := m.Called()
-	return args.Get(0).([]*GkeMig)
-}
-
-// GetGkeMigsBlockedByNotFoundError is a mocked method.
-func (m *GkeManagerMock) GetGkeMigsBlockedByNotFoundError() []*GkeMig {
-	args := m.Called()
+// GetBlockedGkeMigs is a mocked method.
+func (m *GkeManagerMock) GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig {
+	callArgs := make([]any, len(reasons))
+	for i, r := range reasons {
+		callArgs[i] = r
+	}
+	args := m.Called(callArgs...)
 	return args.Get(0).([]*GkeMig)
 }
 

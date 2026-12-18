@@ -29,7 +29,7 @@ type nodeGroupFilter interface {
 type migListerInterface interface {
 	GetMigs() []gce.Mig
 	GetGkeMigs() []*GkeMig
-	GetBlockedGkeMigs(reason IrretrievableMigBlockReason) []*GkeMig
+	GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig
 	GetGkeMigsLocations() []string
 	HandleMigIssue(migRef gce.GceRef, err error)
 	InvalidateIrretrievableMigsCacheIfExpired() map[gce.GceRef]bool
@@ -127,9 +127,9 @@ func (f *FilteredMigLister) GetMigs() []gce.Mig {
 // filtered to stop both CA instances from deleting the same node pools. Whether
 // a MIG is blocked is checked directly in GkeCache (e.g. BlockReason), not via
 // this method, so that isn't affected.
-func (f *FilteredMigLister) GetBlockedGkeMigs(reason IrretrievableMigBlockReason) []*GkeMig {
+func (f *FilteredMigLister) GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig {
 	var filtered []*GkeMig
-	for _, mig := range f.baseLister.GetBlockedGkeMigs(reason) {
+	for _, mig := range f.baseLister.GetBlockedGkeMigs(reasons...) {
 		if f.IsMigOwned(mig) {
 			filtered = append(filtered, mig)
 		}

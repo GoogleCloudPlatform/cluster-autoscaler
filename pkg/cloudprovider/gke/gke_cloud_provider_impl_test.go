@@ -98,10 +98,10 @@ func TestNodeGroupsBlockedByServerError(t *testing.T) {
 	gke := &gkeCloudProviderImpl{
 		gkeManager: gkeManagerMock,
 	}
-	mig := []*GkeMig{{gceRef: gce.GceRef{Name: "ng1"}}}
-	gkeManagerMock.On("GetGkeMigsBlockedByServerError").Return(mig).Once()
+	migs := []*GkeMig{{gceRef: gce.GceRef{Name: "ng1"}}, {gceRef: gce.GceRef{Name: "ng2"}}}
+	gkeManagerMock.On("GetBlockedGkeMigs", IrretrievableMigReasonServerError, IrretrievableMigReasonForbidden).Return(migs).Once()
 	result := gke.NodeGroupsBlockedByServerError()
-	assert.Equal(t, []cloudprovider.NodeGroup{mig[0]}, result)
+	assert.Equal(t, []cloudprovider.NodeGroup{migs[0], migs[1]}, result)
 	mock.AssertExpectationsForObjects(t, gkeManagerMock)
 }
 
@@ -111,7 +111,7 @@ func TestNodeGroupsBlockedByNotFoundError(t *testing.T) {
 		gkeManager: gkeManagerMock,
 	}
 	mig := []*GkeMig{{gceRef: gce.GceRef{Name: "ng1"}}}
-	gkeManagerMock.On("GetGkeMigsBlockedByNotFoundError").Return(mig).Once()
+	gkeManagerMock.On("GetBlockedGkeMigs", IrretrievableMigReasonNotFound).Return(mig).Once()
 	result := gke.NodeGroupsBlockedByNotFoundError()
 	assert.Equal(t, []cloudprovider.NodeGroup{mig[0]}, result)
 	mock.AssertExpectationsForObjects(t, gkeManagerMock)

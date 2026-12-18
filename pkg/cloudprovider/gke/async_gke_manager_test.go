@@ -772,18 +772,18 @@ func TestAsyncMgr_ReturnsFilteredAsyncGkeMigs(t *testing.T) {
 			},
 		},
 		{
-			name: "GetGkeMigsBlockedByServerError()",
-			getMigs: func(asyncGkeManager *asyncGkeManager) []*GkeMig {
-				return asyncGkeManager.GetGkeMigsBlockedByServerError()
+			name: "GetBlockedGkeMigs(ServerError, Forbidden)",
+			getMigs: func(m *asyncGkeManager) []*GkeMig {
+				return m.GetBlockedGkeMigs(IrretrievableMigReasonServerError, IrretrievableMigReasonForbidden)
 			},
 			wantMigs: func(createdMig *GkeMig, upcomingMigs []*GkeMig) []string {
 				return []string{createdMig.Id()}
 			},
 		},
 		{
-			name: "GetGkeMigsBlockedByNotFoundError()",
-			getMigs: func(asyncGkeManager *asyncGkeManager) []*GkeMig {
-				return asyncGkeManager.GetGkeMigsBlockedByNotFoundError()
+			name: "GetBlockedGkeMigs(NotFound)",
+			getMigs: func(m *asyncGkeManager) []*GkeMig {
+				return m.GetBlockedGkeMigs(IrretrievableMigReasonNotFound)
 			},
 			wantMigs: func(createdMig *GkeMig, upcomingMigs []*GkeMig) []string {
 				return []string{createdMig.Id()}
@@ -801,8 +801,8 @@ func TestAsyncMgr_ReturnsFilteredAsyncGkeMigs(t *testing.T) {
 				upcomingMigs := result.AllCreatedMigs()
 				// and one created mig
 				createdMig, _ := ctx.sampleCreatedMigWithNodePool()
-				ctx.gkeManager.mock.On("GetGkeMigsBlockedByServerError").Return(append(upcomingMigs, createdMig))
-				ctx.gkeManager.mock.On("GetGkeMigsBlockedByNotFoundError").Return(append(upcomingMigs, createdMig))
+				ctx.gkeManager.mock.On("GetBlockedGkeMigs", IrretrievableMigReasonServerError, IrretrievableMigReasonForbidden).Return(append(upcomingMigs, createdMig))
+				ctx.gkeManager.mock.On("GetBlockedGkeMigs", IrretrievableMigReasonNotFound).Return(append(upcomingMigs, createdMig))
 
 				migs := test.getMigs(asyncGkeManager)
 				wantMigIds := test.wantMigs(createdMig, upcomingMigs)

@@ -818,17 +818,9 @@ func (m *asyncGkeManager) validateNodePoolToDelete(mig *GkeMig) error {
 	return nil
 }
 
-// GetGkeMigsBlockedByServerError returns a list of irretrievable migs blocked by server error (5xx).
-func (m *asyncGkeManager) GetGkeMigsBlockedByServerError() []*GkeMig {
-	migs := m.GkeManager.GetGkeMigsBlockedByServerError()
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-	return m.toFilteredAsyncMigs(migs)
-}
-
-// GetGkeMigsBlockedByNotFoundError returns a list of irretrievable migs blocked by not found error (404).
-func (m *asyncGkeManager) GetGkeMigsBlockedByNotFoundError() []*GkeMig {
-	migs := m.GkeManager.GetGkeMigsBlockedByNotFoundError()
+// GetBlockedGkeMigs returns a list of irretrievable migs blocked for any of the given reasons.
+func (m *asyncGkeManager) GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig {
+	migs := m.GkeManager.GetBlockedGkeMigs(reasons...)
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	return m.toFilteredAsyncMigs(migs)

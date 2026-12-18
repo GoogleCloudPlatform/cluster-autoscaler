@@ -214,6 +214,7 @@ func TestCachingMigInfoProviderMTTransientProjectErrorIsolatesHealthyProject(t *
 		wantTenantBlocked bool
 	}{
 		{name: "transient_403_quota_exceeded_on_one_project", statusCode: http.StatusForbidden, reason: "quotaExceeded", wantTenantBlocked: false},
+		{name: "rate_limit_403_on_one_project", statusCode: http.StatusForbidden, reason: "rateLimitExceeded", wantTenantBlocked: false},
 		{name: "permanent_403_forbidden_on_one_project", statusCode: http.StatusForbidden, reason: "forbidden", wantTenantBlocked: true},
 		{name: "transient_503_on_one_project", statusCode: http.StatusServiceUnavailable, reason: "backendError", wantTenantBlocked: true},
 	}

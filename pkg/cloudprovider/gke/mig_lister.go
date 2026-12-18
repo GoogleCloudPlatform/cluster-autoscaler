@@ -20,11 +20,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"google.golang.org/api/googleapi"
 
 	machinerynet "k8s.io/apimachinery/pkg/util/net"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
@@ -49,6 +51,8 @@ func (r IrretrievableMigBlockReason) String() string {
 		return "CloudProviderError"
 	case IrretrievableMigReasonNotFound:
 		return "NotFound"
+	case IrretrievableMigReasonForbidden:
+		return "Forbidden"
 	case IrretrievableMigReasonServerError:
 		return "ServerError"
 	default:
@@ -61,8 +65,35 @@ var (
 	IrretrievableMigReasonCloudProviderError IrretrievableMigBlockReason = -1
 	// IrretrievableMigReasonNotFound means a MIG has been blocked because it could not be found.
 	IrretrievableMigReasonNotFound IrretrievableMigBlockReason = 404
+	// IrretrievableMigReasonForbidden means a MIG has been blocked because access to it was forbidden.
+	IrretrievableMigReasonForbidden IrretrievableMigBlockReason = 403
 	// IrretrievableMigReasonServerError means a MIG has been blocked because data could not have been fetched due to a server error.
 	IrretrievableMigReasonServerError IrretrievableMigBlockReason = 500
+)
+
+// excludedGCEHTTP403Reasons lists legacy Apiary/GCE HTTP 403 quota,
+// rate-limit, and transient throttling reasons (gErr.Errors[].Reason)
+// that should not cause MIGs to be blocked.
+var excludedGCEHTTP403Reasons = sets.New(
+	"rateLimitExceeded",
+	"userRateLimitExceeded",
+	"quotaExceeded",
+	"limitExceeded",
+	"dailyLimitExceeded",
+	"resourceOperationRateExceeded",
+	"servingLimitExceeded",
+	"concurrentLimitExceeded",
+)
+
+// excludedGCEHTTP403ErrorInfoReasons lists GCE Actionable Errors / Chemist
+// HTTP 403 quota and rate-limit reasons (google.rpc.ErrorInfo.reason in
+// gErr.Details) that should not cause MIGs to be blocked.
+var excludedGCEHTTP403ErrorInfoReasons = sets.New(
+	"RATE_LIMIT_EXCEEDED",
+	"QUOTA_EXCEEDED",
+	"LIMIT_EXCEEDED",
+	"RESOURCE_QUOTA_EXCEEDED",
+	"CONCURRENT_OPERATIONS_QUOTA_EXCEEDED",
 )
 
 type gkeMigLister struct {
@@ -108,11 +139,11 @@ func (l *gkeMigLister) GetGkeMigs() []*GkeMig {
 	return result
 }
 
-// GetBlockedGkeMigs returns the cached list of gkeMigs blocked for the given reason
-func (l *gkeMigLister) GetBlockedGkeMigs(reason IrretrievableMigBlockReason) []*GkeMig {
+// GetBlockedGkeMigs returns the cached list of gkeMigs blocked for any of the given reasons.
+func (l *gkeMigLister) GetBlockedGkeMigs(reasons ...IrretrievableMigBlockReason) []*GkeMig {
 	var result []*GkeMig
 	for _, mig := range l.cache.GetGkeMigs() {
-		if blocked, blockReason := l.cache.BlockReason(mig.GceRef()); blocked && blockReason == reason {
+		if blocked, blockReason := l.cache.BlockReason(mig.GceRef()); blocked && slices.Contains(reasons, blockReason) {
 			result = append(result, mig)
 		}
 	}
@@ -144,44 +175,23 @@ func (l *gkeMigLister) GetGkeMigsLocations() []string {
 func (l *gkeMigLister) HandleMigIssue(migRef gce.GceRef, err error) {
 	if isNotFoundError(err) {
 		l.cache.MarkIrretrievableMig(migRef, l.maxIrretrievableErrsBeforeBlocked, IrretrievableMigReasonNotFound)
-	} else if isServerError(err) || isUnreachableError(err) || isPermanentForbiddenError(err) || isMissingGceClientError(err) {
+	} else if isNonQuotaHTTP403Error(err) {
+		l.cache.MarkIrretrievableMig(migRef, l.maxIrretrievableErrsBeforeBlocked, IrretrievableMigReasonForbidden)
+	} else if isServerError(err) || isUnreachableError(err) || isMissingGceClientError(err) {
 		l.cache.MarkIrretrievableMig(migRef, l.maxIrretrievableErrsBeforeBlocked, IrretrievableMigReasonServerError)
 	}
 }
 
-var (
-	// permanentForbiddenReasons are legacy googleapi.ErrorItem reasons for HTTP
-	// 403 responses indicating persistent project or IAM misconfiguration.
-	permanentForbiddenReasons = map[string]bool{
-		"accessNotConfigured": true,
-		"accountDisabled":     true,
-		"billingNotEnabled":   true,
-		"forbidden":           true,
-	}
-
-	// permanentForbiddenErrorInfoReasons are google.rpc.ErrorInfo reasons for
-	// HTTP 403 responses indicating persistent project or IAM failures.
-	permanentForbiddenErrorInfoReasons = map[string]bool{
-		"BILLING_DISABLED":         true,
-		"IAM_PERMISSION_DENIED":    true,
-		"RESOURCE_PROJECT_INVALID": true,
-		"SERVICE_DISABLED":         true,
-	}
-)
-
-// isPermanentForbiddenError returns true if err is an HTTP 403 Forbidden error
-// from Google APIs with an allowlisted permanent reason (e.g., disabled API,
-// disabled billing, invalid/disabled project, or IAM permission denied).
-// Quota, rate-limit, and unknown/reasonless 403s return false so they keep
-// existing retry behavior.
-func isPermanentForbiddenError(err error) bool {
+// isNonQuotaHTTP403Error returns true if err is an HTTP 403 Google API error
+// whose reason is not a rate-limit or quota exhaustion error.
+func isNonQuotaHTTP403Error(err error) bool {
 	var gErr *googleapi.Error
 	if !errors.As(err, &gErr) || gErr.Code != http.StatusForbidden {
 		return false
 	}
 	for _, item := range gErr.Errors {
-		if permanentForbiddenReasons[item.Reason] {
-			return true
+		if excludedGCEHTTP403Reasons.Has(item.Reason) {
+			return false
 		}
 	}
 	for _, detail := range gErr.Details {
@@ -189,11 +199,11 @@ func isPermanentForbiddenError(err error) bool {
 		if !ok || info["@type"] != "type.googleapis.com/google.rpc.ErrorInfo" {
 			continue
 		}
-		if reason, reasonOK := info["reason"].(string); reasonOK && permanentForbiddenErrorInfoReasons[reason] {
-			return true
+		if reason, isString := info["reason"].(string); isString && excludedGCEHTTP403ErrorInfoReasons.Has(reason) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func isMissingGceClientError(err error) bool {
