@@ -25,11 +25,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	clientset "k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/consistency"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/utils"
 	"k8s.io/klog/v2"
-	consistencyutil "k8s.io/kubernetes/pkg/controller/util/consistency"
 	"k8s.io/kubernetes/pkg/util/taints"
 )
 
@@ -51,7 +51,7 @@ type balloonPodController interface {
 type defaultBalloonPodResizer struct {
 	bPController     balloonPodController
 	clientSet        clientset.Interface
-	consistencyStore consistencyutil.ConsistencyStore
+	consistencyStore consistency.ConsistencyStore
 }
 
 func (b *defaultBalloonPodResizer) init() error {

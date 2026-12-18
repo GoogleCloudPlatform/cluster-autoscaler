@@ -68,7 +68,6 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/callbacks"
 	cbprocessors "sigs.k8s.io/cluster-autoscaler/pkg/processors/capacitybuffer"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/podinjection"
-	podinjectionbackoff "sigs.k8s.io/cluster-autoscaler/pkg/processors/podinjection/backoff"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/clustersnapshot/testsnapshot"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/drainability"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator/fake"
@@ -1129,7 +1128,7 @@ func TestCccPodFilterAfterPodInjectionProcessor(t *testing.T) {
 			processor := &GkeInternalPodListProcessor{
 				defaultPodListerProcessor: defaultPodListProcessor,
 				scaleToZeroProcessor:      scaleToZero,
-				podInjectionProcessor:     podinjection.NewPodInjectionPodListProcessor(podinjectionbackoff.NewFakePodControllerRegistry()),
+				podInjectionProcessor:     podinjection.NewPodInjectionPodListProcessor(),
 				cccPodFilter:              cc_processors.NewCccAnnotationPodFilter(&mockCccLister{ownership: tc.ownership}),
 				podStatusAggregator:       metrics_processors.NewPodStatusAggregator(),
 				experimentsManager:        experiments.NewMockManagerWithOptions(version.Version{}, map[string]bool{}, map[string]string{}),

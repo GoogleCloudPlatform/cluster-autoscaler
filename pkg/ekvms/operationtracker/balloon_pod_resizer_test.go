@@ -34,10 +34,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	client_testing "k8s.io/client-go/testing"
+	"k8s.io/client-go/util/consistency"
 	ek_errors "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/errors"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/size"
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
-	consistencyutil "k8s.io/kubernetes/pkg/controller/util/consistency"
 	"k8s.io/kubernetes/pkg/util/taints"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
@@ -108,7 +108,7 @@ func TestResizeBalloonPod(t *testing.T) {
 				mockBPController.On("CreateBalloonPod", mock.Anything, tc.expectedBalloonPodCpu, tc.expectedBalloonPodMem).Return(tc.createBalloonPodErr).Once()
 			}
 
-			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistencyutil.NewNoopConsistencyStore(),
+			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistency.NewNoopConsistencyStore(),
 				bPController: mockBPController,
 				clientSet:    fakeClient,
 			}
@@ -128,7 +128,7 @@ func TestResizeBalloonPod(t *testing.T) {
 func TestResizeBalloonPodInPlace(t *testing.T) {
 	t.Parallel()
 
-	desiredCpu := resource.MustParse("2000m")
+	desiredCpu := *resource.NewMilliQuantity(2000, resource.DecimalSI)
 	desiredMem := *resource.NewQuantity(200*size.MiB, resource.DecimalSI)
 	baseNode := test.BuildTestNode("test-node", 4000, 400*size.MiB)
 	desiredSize := size.Allocatable{MilliCpus: 2000, KBytes: 200 * 1024}
@@ -252,7 +252,7 @@ func TestAddTaint(t *testing.T) {
 				})
 			}
 
-			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistencyutil.NewNoopConsistencyStore(),
+			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistency.NewNoopConsistencyStore(),
 				clientSet: fakeClient,
 			}
 
@@ -329,7 +329,7 @@ func TestRemoveTaint(t *testing.T) {
 				})
 			}
 
-			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistencyutil.NewNoopConsistencyStore(),
+			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistency.NewNoopConsistencyStore(),
 				clientSet: fakeClient,
 			}
 
@@ -382,7 +382,7 @@ func TestHasTaint(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.desc, func(t *testing.T) {
-			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistencyutil.NewNoopConsistencyStore()}
+			balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistency.NewNoopConsistencyStore()}
 			got := balloonPodResizer.hasTaint(tc.node)
 			assert.Equal(t, tc.expected, got)
 		})
@@ -403,7 +403,7 @@ func TestAddTaintWithConcurrentUpdate(t *testing.T) {
 	freshNode.Spec.Taints = append(freshNode.Spec.Taints, concurrentTaint)
 
 	fakeClient := fake.NewSimpleClientset(freshNode.DeepCopy())
-	balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistencyutil.NewNoopConsistencyStore(), clientSet: fakeClient}
+	balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistency.NewNoopConsistencyStore(), clientSet: fakeClient}
 
 	updatedNode, err := balloonPodResizer.addTaint(staleNode, timeAdded)
 
@@ -421,7 +421,7 @@ func TestRemoveTaintWithConcurrentUpdate(t *testing.T) {
 	freshNode.Spec.Taints = append(freshNode.Spec.Taints, concurrentTaint)
 
 	fakeClient := fake.NewSimpleClientset(freshNode.DeepCopy())
-	balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistencyutil.NewNoopConsistencyStore(), clientSet: fakeClient}
+	balloonPodResizer := &defaultBalloonPodResizer{consistencyStore: consistency.NewNoopConsistencyStore(), clientSet: fakeClient}
 
 	updatedNode, err := balloonPodResizer.removeTaint(staleNode)
 
@@ -455,7 +455,7 @@ func TestBalloonPodResizerConsistencyStore(t *testing.T) {
 	fakeClient := fake.NewSimpleClientset(node)
 	rvGetter := &fakeRVGetter{rv: "1"}
 
-	consistencyStore := consistencyutil.NewConsistencyStore(map[schema.GroupResource]consistencyutil.LastSyncRVGetter{
+	consistencyStore := consistency.NewConsistencyStore(map[schema.GroupResource]consistency.LastSyncRVGetter{
 		{Resource: "nodes"}: rvGetter,
 	})
 

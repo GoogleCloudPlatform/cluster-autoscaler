@@ -129,8 +129,8 @@ func buildPodTemplateSSAConfig(cc *ccapiv1.ComputeClass, strategy string) (*core
 	}
 
 	limits := corev1.ResourceList{
-		corev1.ResourceCPU:    defaultCPUQuantity.DeepCopy(),
-		corev1.ResourceMemory: defaultMemQuantity.DeepCopy(),
+		corev1.ResourceCPU:    defaultCPUQuantity,
+		corev1.ResourceMemory: defaultMemQuantity,
 	}
 
 	containerConfig := corev1ac.Container().
@@ -174,7 +174,7 @@ func buildPodTemplateSSAConfig(cc *ccapiv1.ComputeClass, strategy string) (*core
 func toCBResourceList(limits corev1.ResourceList) cbv1beta1.ResourceList {
 	cbLimits := make(cbv1beta1.ResourceList, len(limits))
 	for k, v := range limits {
-		cbLimits[cbv1beta1.ResourceName(k)] = v.DeepCopy()
+		cbLimits[cbv1beta1.ResourceName(k)] = v
 	}
 	return cbLimits
 }
@@ -185,7 +185,7 @@ func toCoreResourceList(limits *cbv1beta1.ResourceList) corev1.ResourceList {
 	}
 	res := make(corev1.ResourceList, len(*limits))
 	for k, v := range *limits {
-		res[corev1.ResourceName(k)] = v.DeepCopy()
+		res[corev1.ResourceName(k)] = v
 	}
 	return res
 }

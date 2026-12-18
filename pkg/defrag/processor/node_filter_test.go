@@ -1061,7 +1061,7 @@ func buildOnCompletionPod(name, node string) *apiv1.Pod {
 }
 
 func buildPdb(label string, remaining int32) *v1.PodDisruptionBudget {
-	zero := intstr.FromInt(0)
+	zero := intstr.FromInt32(0)
 	return &v1.PodDisruptionBudget{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "pdb",

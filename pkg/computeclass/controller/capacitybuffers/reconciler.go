@@ -32,11 +32,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
-	"k8s.io/apimachinery/pkg/util/validation"
 	cbv1beta1 "k8s.io/autoscaler/cluster-autoscaler/apis/capacitybuffer/autoscaling.x-k8s.io/v1beta1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/client-go/rest"
@@ -164,7 +164,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (reco
 	}
 
 	if len(cc.Spec.Buffers) > 0 && !crd.NameIsValidLabelValue(cc.Name) {
-		msg := fmt.Sprintf("ComputeClass name must be a valid label value of at most %d characters when capacity buffers are configured", validation.LabelValueMaxLength)
+		msg := fmt.Sprintf("ComputeClass name must be a valid label value of at most %d characters when capacity buffers are configured", content.LabelValueMaxLength)
 		klog.Warningf("%s %s in ComputeClass %s", logPrefix, msg, cc.Name)
 		return reconcile.Result{}, r.updateStatus(
 			ctx,

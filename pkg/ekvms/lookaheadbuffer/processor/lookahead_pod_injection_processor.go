@@ -395,9 +395,9 @@ func (p *LookaheadPodInjectionProcessor) isDaemonSetClampingEnabled() bool {
 }
 
 func clampForDaemonSets(pods []*apiv1.Pod, dsSize apiv1.ResourceList, sampleNode *apiv1.Node, workloadID string) []*apiv1.Pod {
-	availableCPU := sampleNode.Status.Allocatable.Cpu().DeepCopy()
+	availableCPU := *sampleNode.Status.Allocatable.Cpu()
 	availableCPU.Sub(*dsSize.Cpu())
-	availableMem := sampleNode.Status.Allocatable.Memory().DeepCopy()
+	availableMem := *sampleNode.Status.Allocatable.Memory()
 	availableMem.Sub(*dsSize.Memory())
 
 	machineFamily := sampleNode.Labels[gkelabels.MachineFamilyLabel]
@@ -410,11 +410,11 @@ func clampForDaemonSets(pods []*apiv1.Pod, dsSize apiv1.ResourceList, sampleNode
 	for _, pod := range pods {
 		laRequests := lookaheadbuffer.CpuMemRequests(pod)
 		if laRequests.Cpu().Cmp(availableCPU) > 0 {
-			pod.Spec.Containers[0].Resources.Requests[apiv1.ResourceCPU] = availableCPU.DeepCopy()
+			pod.Spec.Containers[0].Resources.Requests[apiv1.ResourceCPU] = availableCPU
 			clamped = true
 		}
 		if laRequests.Memory().Cmp(availableMem) > 0 {
-			pod.Spec.Containers[0].Resources.Requests[apiv1.ResourceMemory] = availableMem.DeepCopy()
+			pod.Spec.Containers[0].Resources.Requests[apiv1.ResourceMemory] = availableMem
 			clamped = true
 		}
 	}

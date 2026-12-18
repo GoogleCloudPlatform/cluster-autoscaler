@@ -15,15 +15,12 @@
 package pod
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	utilfeature "k8s.io/apiserver/pkg/util/feature"
-	"k8s.io/kubernetes/pkg/features"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
@@ -105,26 +102,6 @@ func TestPodRequests(t *testing.T) {
 				t.Errorf("PodRequests(%q) mismatch (-want +got):\n%s", tc.name, diff)
 			}
 		})
-	}
-}
-
-func TestPodRequests_FeatureGateDisabled(t *testing.T) {
-	orig := utilfeature.DefaultFeatureGate.Enabled(features.InPlacePodLevelResourcesVerticalScaling)
-	disableFlag := fmt.Sprintf("%s=false", features.InPlacePodLevelResourcesVerticalScaling)
-	if err := utilfeature.DefaultMutableFeatureGate.Set(disableFlag); err != nil {
-		t.Fatalf("utilfeature.DefaultMutableFeatureGate.Set(%q) failed: %v", disableFlag, err)
-	}
-	restoreFlag := fmt.Sprintf("%s=%t", features.InPlacePodLevelResourcesVerticalScaling, orig)
-	t.Cleanup(func() {
-		if err := utilfeature.DefaultMutableFeatureGate.Set(restoreFlag); err != nil {
-			t.Errorf("utilfeature.DefaultMutableFeatureGate.Set(%q) failed: %v", restoreFlag, err)
-		}
-	})
-
-	got := PodRequests(shrunkContainer())
-	want := resList("500m", "1Gi")
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("PodRequests() with %s mismatch (-want +got):\n%s", disableFlag, diff)
 	}
 }
 

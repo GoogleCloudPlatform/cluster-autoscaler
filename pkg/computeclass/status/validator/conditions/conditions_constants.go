@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Conditions for crd status.
@@ -228,7 +228,7 @@ func InvalidComputeClassNameCondition(crdLabel string) *metav1.Condition {
 		Status:             metav1.ConditionTrue,
 		LastTransitionTime: metav1.Now(),
 		Reason:             InvalidComputeClassNameReason,
-		Message:            fmt.Sprintf(InvalidComputeClassNameMessage, validation.LabelValueMaxLength, crdLabel),
+		Message:            fmt.Sprintf(InvalidComputeClassNameMessage, content.LabelValueMaxLength, crdLabel),
 	}
 }
 
