@@ -515,7 +515,7 @@ func TestBalloonPodIsCorrect_IpprEnabled(t *testing.T) {
 				bPod.Status = newStatus(balloonContainerName, matchedAlloc)
 				// A node that only sets the deprecated field reports no resize at all, so a pod whose spec and
 				// allocation already match is correct. The resize conditions below are the only source consulted.
-				bPod.Status.Resize = apiv1.PodResizeStatusInfeasible
+				bPod.Status.Resize = apiv1.PodResizeStatusInfeasible //nolint:staticcheck // Intentionally testing that deprecated Pod.Status.Resize is ignored.
 				return []*apiv1.Pod{bPod}
 			},
 			wantResult: true,
@@ -1004,14 +1004,14 @@ func TestGetResizeState(t *testing.T) {
 		{
 			desc: "deprecated Pod.Status.Resize is ignored",
 			pod: &apiv1.Pod{Status: apiv1.PodStatus{
-				Resize: apiv1.PodResizeStatusInProgress,
+				Resize: apiv1.PodResizeStatusInProgress, //nolint:staticcheck // Intentionally testing that deprecated Pod.Status.Resize is ignored.
 			}},
 			wantState: resizeStateNone,
 		},
 		{
 			desc: "deprecated Pod.Status.Resize does not override the conditions",
 			pod: &apiv1.Pod{Status: apiv1.PodStatus{
-				Resize:     apiv1.PodResizeStatusInProgress,
+				Resize:     apiv1.PodResizeStatusInProgress, //nolint:staticcheck // Intentionally testing that deprecated Pod.Status.Resize is ignored.
 				Conditions: []apiv1.PodCondition{condition(apiv1.PodResizePending, apiv1.PodReasonInfeasible)},
 			}},
 			wantState: resizeStateInfeasible,

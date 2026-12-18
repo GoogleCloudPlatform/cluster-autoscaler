@@ -130,8 +130,8 @@ func scaleDownWithPdb(p *SdTestParameters, maxUnavailable int, testTimeout time.
 	unavailableStep := (maxUnavailable - minUnavailable) / p.numNodeGroups
 	for i, name := range nodeGroupsName {
 		s.AddAndFillUpNodePool(name, machineType, p.nodesInNodeGroup, 10, nodeUtilization, nodeUtilization, "ReplicaSet", defaultPodsTerminationTime, labelsForNodeGroup[i])
-		maxUnavail := intstr.FromInt(minUnavailable + i*unavailableStep)
-		minAvail := intstr.FromInt(p.numNodeGroups / 2)
+		maxUnavail := intstr.FromInt32(int32(minUnavailable + i*unavailableStep))
+		minAvail := intstr.FromInt32(int32(p.numNodeGroups / 2))
 		pdb := &policyv1.PodDisruptionBudget{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: "default",

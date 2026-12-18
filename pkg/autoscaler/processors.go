@@ -71,7 +71,6 @@ import (
 	oss_nodeinfosprovider "sigs.k8s.io/cluster-autoscaler/pkg/processors/nodeinfosprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/nodes"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/podinjection"
-	podinjectionbackoff "sigs.k8s.io/cluster-autoscaler/pkg/processors/podinjection/backoff"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/pods"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/scaledowncandidates"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/scaledowncandidates/emptycandidates"
@@ -495,10 +494,8 @@ func (b *Builder) setUpProcessors(
 
 	// FakePodsScaleUpStatusProcessor processor needs to be the first processor in the chain as it filters out fake pods from
 	// Scale Up status so that we don't emit events, visibility logs, ..etc for them.
-	var podInjectionBackoffRegistry *podinjectionbackoff.ControllerRegistry
 	if options.ProactiveScaleupEnabled {
-		podInjectionBackoffRegistry = podinjectionbackoff.NewFakePodControllerRegistry()
-		if err := scaleUpProcessorChain.AddProcessor(podinjection.NewFakePodsScaleUpStatusProcessor(podInjectionBackoffRegistry)); err != nil {
+		if err := scaleUpProcessorChain.AddProcessor(podinjection.NewFakePodsScaleUpStatusProcessor()); err != nil {
 			return nil, err
 		}
 	}
@@ -859,7 +856,7 @@ func (b *Builder) setUpProcessors(
 	var podInjectionProcessor *podinjection.PodInjectionPodListProcessor
 	var enforceFakePodsLimitProcessor *podinjection.EnforceInjectedPodsLimitProcessor
 	if options.ProactiveScaleupEnabled {
-		podInjectionProcessor = podinjection.NewPodInjectionPodListProcessor(podInjectionBackoffRegistry)
+		podInjectionProcessor = podinjection.NewPodInjectionPodListProcessor()
 		enforceFakePodsLimitProcessor = podinjection.NewEnforceInjectedPodsLimitProcessor(options.PodInjectionLimit)
 	}
 

@@ -347,8 +347,8 @@ func (mng *MockNodeGroup) TemplateNodeInfo(ctx context.Context) (*framework.Node
 	node.Labels = mng.Labels()
 	node.Annotations = mng.Annotations()
 	if gpuRequest, found := mng.extraResources[gpu.ResourceNvidiaGPU]; found {
-		node.Status.Capacity[gpu.ResourceNvidiaGPU] = gpuRequest.DeepCopy()
-		node.Status.Allocatable[gpu.ResourceNvidiaGPU] = gpuRequest.DeepCopy()
+		node.Status.Capacity[gpu.ResourceNvidiaGPU] = gpuRequest
+		node.Status.Allocatable[gpu.ResourceNvidiaGPU] = gpuRequest
 	}
 	if node.Annotations != nil {
 		ssdSizeProvider := localssdsize.NewSimpleLocalSSDProvider()

@@ -54,8 +54,8 @@ func TestScaleDownWithPDBBasic(t *testing.T) {
 	labels["app"] = "foo"
 	s := SetUpDefaultSuite(&SdTestParameters{maxScaleDownParallelism: 1, maxDrainParallelism: 1}, scaleDownUnneededTime, scaleDownUtilThreshold, DefaultMaxPodsTerminationSec, "")
 	s.AddAndFillUpNodePool("default-pool", "n1-standard-1", 2, 10, 10, 10, "StatefulSet", 2*time.Second, labels)
-	maxUnavail := intstr.FromInt(1)
-	minAvail := intstr.FromInt(20)
+	maxUnavail := intstr.FromInt32(1)
+	minAvail := intstr.FromInt32(20)
 	pdb := &policyv1.PodDisruptionBudget{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: "default",

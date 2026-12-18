@@ -135,7 +135,7 @@ func TestGetBalloonPodLogs(t *testing.T) {
 	bpFailed.Status.Phase = v1.PodFailed
 
 	bpUnknown := makeBalloonPod("bp1", halfCpu, halfMem)
-	bpUnknown.Status.Phase = v1.PodUnknown
+	bpUnknown.Status.Phase = v1.PodPhase("Unknown")
 
 	bpStaleStatus := makeBalloonPod("bp1", *resource.NewMilliQuantity(nodeMilliCpu/2, resource.DecimalSI), *resource.NewQuantity(nodeMem/2, resource.DecimalSI))
 	bpStaleStatus.Status.Resources = &v1.ResourceRequirements{

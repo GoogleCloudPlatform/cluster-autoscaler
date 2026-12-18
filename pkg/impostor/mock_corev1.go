@@ -22,6 +22,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	policyv1beta1 "k8s.io/api/policy/v1beta1"
 	kube_errors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -125,8 +126,17 @@ type pods struct {
 
 // Evict removes pod provided in eviction and tries to reschedule it to a different node.
 func (p *pods) Evict(_ context.Context, eviction *policyv1beta1.Eviction) error {
-	podID := fmt.Sprintf("%s/%s", eviction.Namespace, eviction.Name)
-	pE, err := p.startEviction(podID, eviction.Name)
+	return p.evict(eviction.Namespace, eviction.Name)
+}
+
+// EvictV1 removes pod provided in v1 eviction and tries to reschedule it to a different node.
+func (p *pods) EvictV1(_ context.Context, eviction *policyv1.Eviction) error {
+	return p.evict(eviction.Namespace, eviction.Name)
+}
+
+func (p *pods) evict(namespace, name string) error {
+	podID := fmt.Sprintf("%s/%s", namespace, name)
+	pE, err := p.startEviction(podID, name)
 	if err != nil {
 		return err
 	}
@@ -135,7 +145,7 @@ func (p *pods) Evict(_ context.Context, eviction *policyv1beta1.Eviction) error 
 	}
 	pod, ok := p.pods.Load(podID)
 	if !ok || pod == nil {
-		return kube_errors.NewNotFound(corev1.Resource("pod"), eviction.Name)
+		return kube_errors.NewNotFound(corev1.Resource("pod"), name)
 	}
 	go func() {
 		time.Sleep(pE.evictionTime)
