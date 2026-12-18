@@ -309,15 +309,16 @@ func (p *gkeCloudProviderImpl) NodeGroups(ctx context.Context) []cloudprovider.N
 	return toCloudProviderNodeGroups(migs)
 }
 
-// NodeGroupsBlockedByServerError returns a list of irretrievable migs blocked with IrretrievableMigReasonServerError (e.g. 5xx, unreachable, permanent 403, or missing tenant GCE client).
+// NodeGroupsBlockedByServerError returns a list of irretrievable migs blocked by server error (5xx),
+// unreachable, non-quota forbidden error (403), or missing tenant GCE client.
 func (p *gkeCloudProviderImpl) NodeGroupsBlockedByServerError() []cloudprovider.NodeGroup {
-	migs := p.gkeManager.GetGkeMigsBlockedByServerError()
+	migs := p.gkeManager.GetBlockedGkeMigs(IrretrievableMigReasonServerError, IrretrievableMigReasonForbidden)
 	return toCloudProviderNodeGroups(migs)
 }
 
 // NodeGroupsBlockedByNotFoundError returns a list of irretrievable migs blocked by not found error (404).
 func (p *gkeCloudProviderImpl) NodeGroupsBlockedByNotFoundError() []cloudprovider.NodeGroup {
-	migs := p.gkeManager.GetGkeMigsBlockedByNotFoundError()
+	migs := p.gkeManager.GetBlockedGkeMigs(IrretrievableMigReasonNotFound)
 	return toCloudProviderNodeGroups(migs)
 }
 

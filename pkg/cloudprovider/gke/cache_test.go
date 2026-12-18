@@ -516,6 +516,155 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 			err:         &googleapi.Error{Code: http.StatusBadRequest, Message: "Bad Request"},
 			wantBlocked: false,
 		},
+		"GoogleAPIForbiddenBare": {
+			err:         &googleapi.Error{Code: http.StatusForbidden, Message: "Forbidden"},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonForbidden,
+		},
+		"GoogleAPIForbiddenGenericReason": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Required 'compute.instanceGroupManagers.list' permission",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonForbidden,
+		},
+		"GoogleAPIForbiddenLocationPolicyViolated": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Location policy violated",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "LOCATION_POLICY_VIOLATED",
+					},
+				},
+			},
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonForbidden,
+		},
+		"GoogleAPIForbiddenWrapped": {
+			err: fmt.Errorf("fetch mig: %w", &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Forbidden",
+			}),
+			wantBlocked: true,
+			wantReason:  IrretrievableMigReasonForbidden,
+		},
+		"GoogleAPIForbiddenQuotaExceededErrorInfoDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Quota exceeded",
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "QUOTA_EXCEEDED",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenLimitExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "limitExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenLimitExceededErrorInfoDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Limit exceeded",
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "LIMIT_EXCEEDED",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenResourceOperationRateExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Resource operation rate exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "resourceOperationRateExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenServingLimitExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Serving limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "servingLimitExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenConcurrentLimitExceededDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Concurrent limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "concurrentLimitExceeded"}},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenResourceQuotaExceededErrorInfoDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Resource quota exceeded",
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "RESOURCE_QUOTA_EXCEEDED",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenConcurrentOperationsQuotaExceededErrorInfoDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Concurrent operations quota exceeded",
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "CONCURRENT_OPERATIONS_QUOTA_EXCEEDED",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenGenericReasonWithResourceQuotaErrorInfoDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Resource quota exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "RESOURCE_QUOTA_EXCEEDED",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
+		"GoogleAPIForbiddenGenericReasonWithRateLimitErrorInfoDoesNotBlock": {
+			err: &googleapi.Error{
+				Code:    http.StatusForbidden,
+				Message: "Rate limit exceeded",
+				Errors:  []googleapi.ErrorItem{{Reason: "forbidden"}},
+				Details: []any{
+					map[string]any{
+						"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+						"reason": "RATE_LIMIT_EXCEEDED",
+					},
+				},
+			},
+			wantBlocked: false,
+		},
 		"ContextDeadlineExceeded": {
 			err:         context.DeadlineExceeded,
 			wantBlocked: true,
@@ -619,7 +768,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				},
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GoogleAPIForbiddenAPIDisabled": {
 			err: &googleapi.Error{
@@ -628,7 +777,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				Errors:  []googleapi.ErrorItem{{Reason: "accessNotConfigured"}},
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GoogleAPIForbiddenServiceDisabledErrorInfo": {
 			err: &googleapi.Error{
@@ -642,7 +791,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				},
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GoogleAPIForbiddenBillingDisabled": {
 			err: &googleapi.Error{
@@ -651,7 +800,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				Errors:  []googleapi.ErrorItem{{Reason: "billingNotEnabled"}},
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GoogleAPIForbiddenBillingDisabledErrorInfo": {
 			err: &googleapi.Error{
@@ -665,7 +814,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				},
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GoogleAPIForbiddenAccountDisabled": {
 			err: &googleapi.Error{
@@ -674,7 +823,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				Errors:  []googleapi.ErrorItem{{Reason: "accountDisabled"}},
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GoogleAPIForbiddenProjectInvalidErrorInfo": {
 			err: &googleapi.Error{
@@ -688,7 +837,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				},
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GkeAuthForbiddenWrappedInURLError": {
 			err: &url.Error{
@@ -707,11 +856,7 @@ func TestGkeMigListerHandleMigIssue(t *testing.T) {
 				}),
 			},
 			wantBlocked: true,
-			wantReason:  IrretrievableMigReasonServerError,
-		},
-		"GoogleAPIForbiddenBareDoesNotBlock": {
-			err:         &googleapi.Error{Code: http.StatusForbidden, Message: "Forbidden"},
-			wantBlocked: false,
+			wantReason:  IrretrievableMigReasonForbidden,
 		},
 		"GoogleAPIForbiddenQuotaExceededDoesNotBlock": {
 			err: &googleapi.Error{
@@ -807,19 +952,31 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 	missingClientRef := gce.GceRef{Project: "project1", Zone: "zone", Name: "missing-client"}
 
 	tests := map[string]struct {
-		reason   IrretrievableMigBlockReason
+		reasons  []IrretrievableMigBlockReason
 		wantRefs []gce.GceRef
 	}{
 		"NotFound": {
-			reason:   IrretrievableMigReasonNotFound,
+			reasons:  []IrretrievableMigBlockReason{IrretrievableMigReasonNotFound},
 			wantRefs: []gce.GceRef{notFoundRef},
 		},
-		"ServerErrorIncludesUnreachableForbiddenAndMissingClient": {
-			reason:   IrretrievableMigReasonServerError,
+		"Forbidden": {
+			reasons:  []IrretrievableMigBlockReason{IrretrievableMigReasonForbidden},
+			wantRefs: []gce.GceRef{forbiddenRef},
+		},
+		"ServerErrorIncludesUnreachableAndMissingClient": {
+			reasons:  []IrretrievableMigBlockReason{IrretrievableMigReasonServerError},
+			wantRefs: []gce.GceRef{serverErrorRef, unreachableRef, missingClientRef},
+		},
+		"ServerErrorAndForbidden": {
+			reasons:  []IrretrievableMigBlockReason{IrretrievableMigReasonServerError, IrretrievableMigReasonForbidden},
 			wantRefs: []gce.GceRef{serverErrorRef, unreachableRef, forbiddenRef, missingClientRef},
 		},
 		"CloudProviderErrorIsEmpty": {
-			reason:   IrretrievableMigReasonCloudProviderError,
+			reasons:  []IrretrievableMigBlockReason{IrretrievableMigReasonCloudProviderError},
+			wantRefs: nil,
+		},
+		"EmptyReasonsIsEmpty": {
+			reasons:  nil,
 			wantRefs: nil,
 		},
 	}
@@ -841,7 +998,7 @@ func TestGetBlockedGkeMigsByReason(t *testing.T) {
 			migLister.HandleMigIssue(missingClientRef, fmt.Errorf("%w for projectID: tenant-1", gceclient.ErrMissingClient))
 
 			var gotRefs []gce.GceRef
-			for _, mig := range migLister.GetBlockedGkeMigs(tc.reason) {
+			for _, mig := range migLister.GetBlockedGkeMigs(tc.reasons...) {
 				gotRefs = append(gotRefs, mig.GceRef())
 			}
 			assert.ElementsMatch(t, tc.wantRefs, gotRefs)
