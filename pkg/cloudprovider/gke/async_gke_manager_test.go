@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/api/container/v1beta1"
 	"google.golang.org/genproto/googleapis/rpc/code"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
@@ -390,8 +391,11 @@ func TestAsyncMgr_ScaleUpOfProcessedUpcomingNodePoolShouldScaleUpCreatedNodeGrou
 		scaleUp func(mgr *asyncGkeManager, mig gce.Mig, delta int64) error
 	}{
 		{
-			name:    "CreateInstances",
-			scaleUp: (*asyncGkeManager).CreateInstances,
+			name: "CreateInstances",
+			scaleUp: func(mgr *asyncGkeManager, mig gce.Mig, delta int64) error {
+				_, err := (*asyncGkeManager).CreateInstances(mgr, mig, delta)
+				return err
+			},
 		},
 		{
 			name:    "CreateResizeRequest",
@@ -440,8 +444,11 @@ func TestAsyncMgr_ScaleUpDuringInitializationShouldTriggerReinitialization(t *te
 		scaleUp func(mgr *asyncGkeManager, mig gce.Mig, delta int64) error
 	}{
 		{
-			name:    "CreateInstances",
-			scaleUp: (*asyncGkeManager).CreateInstances,
+			name: "CreateInstances",
+			scaleUp: func(mgr *asyncGkeManager, mig gce.Mig, delta int64) error {
+				_, err := (*asyncGkeManager).CreateInstances(mgr, mig, delta)
+				return err
+			},
 		},
 		{
 			name:    "CreateResizeRequest",
@@ -512,7 +519,9 @@ func TestAsyncMgr_ScaleUpConcurrentWithCreationCompletion(t *testing.T) {
 			_ = initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
 		}
 
-		assert.NoError(t, asyncGkeManager.CreateInstances(upcomingMig, 5))
+		instances, err := asyncGkeManager.CreateInstances(upcomingMig, 5)
+		assert.NoError(t, err)
+		assert.Nil(t, instances)
 		ctx.awaitAsyncTasks()
 
 		observed := initializer.ObservedTargetSizes(upcomingMig.Id())
@@ -1018,8 +1027,9 @@ func TestAsyncMgr_CreateInstances(t *testing.T) {
 		mig, _ := testCtx.sampleMigWithNodePool()
 		result, _ := testCtx.createNodePoolAsyncOrFail(mig)
 		// when instances are created for upcoming node-group
-		err := asyncGkeManager.CreateInstances(result.MainCreatedMig, 10)
+		instances, err := asyncGkeManager.CreateInstances(result.MainCreatedMig, 10)
 		assert.NoError(t, err)
+		assert.Nil(t, instances)
 		// then its size is updated
 		size, err := asyncGkeManager.GetMigSize(result.MainCreatedMig)
 		assert.NoError(t, err)
@@ -1651,7 +1661,7 @@ func (c *testExtendedGkeManager) SetMigSize(mig gce.Mig, size int64) error {
 	return nil
 }
 
-func (c *testExtendedGkeManager) CreateInstances(mig gce.Mig, delta int64) error {
+func (c *testExtendedGkeManager) CreateInstances(mig gce.Mig, delta int64) ([]cloudprovider.Instance, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	if rec, ok := c.recommendations[mig.Id()]; ok {
@@ -1659,15 +1669,15 @@ func (c *testExtendedGkeManager) CreateInstances(mig gce.Mig, delta int64) error
 		c.recordedRecommendations[mig.Id()] = append(c.recordedRecommendations[mig.Id()], rec)
 	}
 	c.migInstances[mig.Id()] += delta
-	return nil
+	return generateFakeCreatedInstances(delta), nil
 }
 
-func (c *testExtendedGkeManager) CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) error {
+func (c *testExtendedGkeManager) CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) ([]cloudprovider.Instance, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.recordedRecommendations[mig.Id()] = append(c.recordedRecommendations[mig.Id()], rec)
 	c.migInstances[mig.Id()] += delta
-	return nil
+	return generateFakeCreatedInstances(delta), nil
 }
 
 func (c *testExtendedGkeManager) SetRecommendation(migId string, rec ScaleUpRecommendation) {
@@ -2018,7 +2028,9 @@ func TestAsyncMgr_AsyncNodePoolCreationPropagatesRecommendations(t *testing.T) {
 		// (CreateInstances) on upcomingMigs[0].
 		ctx.asyncGkeManager.SetRecommendation(upcomingMigs[0].Id(), committedRec)
 		ctx.asyncGkeManager.SetRecommendation(upcomingMigs[1].Id(), uncommittedRec)
-		assert.NoError(t, ctx.asyncGkeManager.CreateInstances(upcomingMigs[0], 4))
+		instances, err := ctx.asyncGkeManager.CreateInstances(upcomingMigs[0], 4)
+		assert.NoError(t, err)
+		assert.Nil(t, instances)
 
 		// Simulate top-of-loop CloudProvider.Refresh() clearing unpopped
 		// recommendations while GKE provisions the node pool.
@@ -2034,8 +2046,12 @@ func TestAsyncMgr_AsyncNodePoolCreationPropagatesRecommendations(t *testing.T) {
 		assert.NotEqual(t, upcomingMigs[0].Id(), createdMig0.Id())
 
 		// Simulate InitializeNodeGroup scaling up the newly created MIGs.
-		assert.NoError(t, ctx.asyncGkeManager.CreateInstances(createdMig0, 4))
-		assert.NoError(t, ctx.asyncGkeManager.CreateInstances(createdMig1, 1))
+		instances0, err := ctx.asyncGkeManager.CreateInstances(createdMig0, 4)
+		assert.NoError(t, err)
+		assert.Len(t, instances0, 4)
+		instances1, err := ctx.asyncGkeManager.CreateInstances(createdMig1, 1)
+		assert.NoError(t, err)
+		assert.Len(t, instances1, 1)
 
 		assert.Equal(t, []ScaleUpRecommendation{committedRec}, ctx.gkeManager.GetRecordedRecommendations(createdMig0.Id()))
 		assert.Empty(t, ctx.gkeManager.GetRecordedRecommendations(createdMig1.Id()))
@@ -2087,19 +2103,25 @@ func TestAsyncMgr_AsyncNodePoolCreationCoalescedRecommendations(t *testing.T) {
 
 				// First scale-up commits firstRec onto the upcoming MIG.
 				ctx.asyncGkeManager.SetRecommendation(upcomingMig.Id(), firstRec)
-				assert.NoError(t, ctx.asyncGkeManager.CreateInstances(upcomingMig, 2))
+				instances, err := ctx.asyncGkeManager.CreateInstances(upcomingMig, 2)
+				assert.NoError(t, err)
+				assert.Nil(t, instances)
 
 				// Second coalesced scale-up either replaces or clears firstRec.
 				if tc.secondRec != nil {
 					ctx.asyncGkeManager.SetRecommendation(upcomingMig.Id(), *tc.secondRec)
 				}
-				assert.NoError(t, ctx.asyncGkeManager.CreateInstances(upcomingMig, 1))
+				instances, err = ctx.asyncGkeManager.CreateInstances(upcomingMig, 1)
+				assert.NoError(t, err)
+				assert.Nil(t, instances)
 
 				ctx.gkeManager.finalizeNodePoolCreation(nodePool)
 				asyncResult := initializer.AwaitSuccessfulResultOrFail(mig, nodePool)
 				createdMig := asyncResult.CreationResult.AllCreatedNodeGroups()[0].(*GkeMig)
 
-				assert.NoError(t, ctx.asyncGkeManager.CreateInstances(createdMig, 3))
+				instances, err = ctx.asyncGkeManager.CreateInstances(createdMig, 3)
+				assert.NoError(t, err)
+				assert.Len(t, instances, 3)
 				assert.Equal(t, tc.wantRecordedRec, ctx.gkeManager.GetRecordedRecommendations(createdMig.Id()))
 				ctx.assertNoOngoingNodePoolOps()
 			})

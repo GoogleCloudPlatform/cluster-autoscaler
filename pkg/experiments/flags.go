@@ -463,3 +463,6 @@ const DeletedCccNodePoolCleanupFlag = "DeletedCccNodePoolCleanup::Enabled" // Di
 
 const ResizableVmUpsizeBeforeIpprPreemptionEnabledFlag = "ResizableVmUpsizeBeforeIpprPreemption::Enabled"
 const ResizableVmUpsizeBeforeIpprPreemptionMinCAVersionFlag = "ResizableVmUpsizeBeforeIpprPreemption::MinCAVersion"
+
+// IncreaseSizeWithInstances is a direct launch Giraffe switch which controls if instance names are also returned from scaleup.
+const IncreaseSizeWithInstances = "IncreaseSizeWithInstances::Enabled" // Direct launch.

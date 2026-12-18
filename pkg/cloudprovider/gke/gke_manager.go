@@ -285,7 +285,7 @@ type GkeManager interface {
 	// GetNewNodePoolDaemonSetConditions returns the flags for gke daemon sets
 	GetNewNodePoolDaemonSetConditions() *DaemonSetConditions
 	// CreateInstances creates delta new instances in a mig.
-	CreateInstances(mig gce.Mig, delta int64) error
+	CreateInstances(mig gce.Mig, delta int64) ([]cloudprovider.Instance, error)
 	// CreateFlexResizeRequests creates delta new single VM Resize Requests in a mig
 	// TODO(b/381046789): add async_gke_manager.go CreateFlexResizeRequests implementation for NAP support
 	// TODO(b/381046606): remove FSNQ CreateFlexResizeRequests after migration to CreateInstances API
@@ -1689,7 +1689,7 @@ func (m *gkeManagerImpl) IsMigStable(mig gce.Mig) (bool, error) {
 	return m.migInfoProvider.GetMigIsStable(context.TODO(), mig.GceRef())
 }
 
-func (m *gkeManagerImpl) CreateInstances(mig gce.Mig, delta int64) error {
+func (m *gkeManagerImpl) CreateInstances(mig gce.Mig, delta int64) ([]cloudprovider.Instance, error) {
 	var rec *ScaleUpRecommendation
 	if popped, ok := m.PopRecommendation(mig.Id()); ok {
 		rec = &popped
@@ -1697,15 +1697,15 @@ func (m *gkeManagerImpl) CreateInstances(mig gce.Mig, delta int64) error {
 	return m.createInstances(mig, delta, rec)
 }
 
-func (m *gkeManagerImpl) CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) error {
+func (m *gkeManagerImpl) CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) ([]cloudprovider.Instance, error) {
 	return m.createInstances(mig, delta, &rec)
 }
 
-func (m *gkeManagerImpl) createInstances(mig gce.Mig, delta int64, rec *ScaleUpRecommendation) error {
+func (m *gkeManagerImpl) createInstances(mig gce.Mig, delta int64, rec *ScaleUpRecommendation) ([]cloudprovider.Instance, error) {
 	klog.V(0).Infof("Adding %d new instances to mig %v.", delta, mig.Id())
 	instances, err := m.GetMigNodes(mig)
 	if err != nil {
-		return fmt.Errorf("could not get mig instances: %v", err)
+		return nil, fmt.Errorf("could not get mig instances: %v", err)
 	}
 	existingIds := make([]string, 0, len(instances))
 	for _, ins := range instances {
@@ -1713,7 +1713,7 @@ func (m *gkeManagerImpl) createInstances(mig gce.Mig, delta int64, rec *ScaleUpR
 	}
 	basename, err := m.migInfoProvider.GetMigBasename(context.TODO(), mig.GceRef())
 	if err != nil {
-		return fmt.Errorf("can't create instances in %s: failed to fetch basename: %v", mig.GceRef(), err)
+		return nil, fmt.Errorf("can't create instances in %s: failed to fetch basename: %v", mig.GceRef(), err)
 	}
 	m.cache.InvalidateMigTargetSize(context.TODO(), mig.GceRef())
 	totalReqs := int((delta + createInstancesRequestLimit - 1) / createInstancesRequestLimit)
@@ -1730,7 +1730,8 @@ func (m *gkeManagerImpl) createInstances(mig gce.Mig, delta int64, rec *ScaleUpR
 
 	defer m.cache.InvalidateMigInstances(context.TODO(), mig.GceRef())
 
-	for i := 0; i < totalReqs; i++ {
+	var createdInstances []cloudprovider.Instance
+	for i := range totalReqs {
 		increment := min(remaining, createInstancesRequestLimit)
 		if totalReqs > 1 {
 			klog.Infof("Sending chunked GCE createInstances request. Request: %d/%d RequestSize: %v/%v MIG: %v", i+1, totalReqs, increment, delta, mig.Id())
@@ -1745,12 +1746,20 @@ func (m *gkeManagerImpl) createInstances(mig gce.Mig, delta int64, rec *ScaleUpR
 			newIds, err = m.gceService.CreateInstances(context.TODO(), mig.GceRef(), basename, increment, existingIds)
 		}
 		if err != nil {
-			return err
+			return nil, err
+		}
+		for _, id := range newIds {
+			createdInstances = append(createdInstances, cloudprovider.Instance{
+				Id: id,
+				Status: &cloudprovider.InstanceStatus{
+					State: cloudprovider.InstanceCreating,
+				},
+			})
 		}
 		remaining -= increment
 		existingIds = append(existingIds, newIds...)
 	}
-	return nil
+	return createdInstances, nil
 }
 
 // CreateFlexResizeRequests handles DWS Flex scale up by creating Resize Requests requesting single VMs

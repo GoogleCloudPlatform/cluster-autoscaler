@@ -956,10 +956,12 @@ func TestAsyncMgr_InitializerSerializationCoalescingAndReinitCap(t *testing.T) {
 		// Two concurrent CreateInstances calls while run #1 is blocked coalesce
 		// into a single re-initialization and never run InitializeNodeGroup
 		// concurrently. Refresh must not drop the pool while dirty.
-		if err := h.mgr.CreateInstances(upcomingMig, 2); err != nil {
+		_, err := h.mgr.CreateInstances(upcomingMig, 2)
+		if err != nil {
 			t.Fatalf("CreateInstances(%q, 2) unexpected error: %v", upcomingMig.Id(), err)
 		}
-		if err := h.mgr.CreateInstances(upcomingMig, 3); err != nil {
+		_, err = h.mgr.CreateInstances(upcomingMig, 3)
+		if err != nil {
 			t.Fatalf("CreateInstances(%q, 3) unexpected error: %v", upcomingMig.Id(), err)
 		}
 		if err := h.mgr.Refresh(); err != nil {
@@ -993,7 +995,8 @@ func TestAsyncMgr_InitializerSerializationCoalescingAndReinitCap(t *testing.T) {
 		// Trigger re-initializations #2 and #3 (runs #3 and #4), hitting
 		// maxReinitializationCount (3).
 		for _, wantRun := range []int{3, 4} {
-			if err := h.mgr.CreateInstances(upcomingMig, 1); err != nil {
+			_, err = h.mgr.CreateInstances(upcomingMig, 1)
+			if err != nil {
 				t.Fatalf("CreateInstances(%q, 1) before run %d unexpected error: %v", upcomingMig.Id(), wantRun, err)
 			}
 			init.releaseOne()
@@ -1005,7 +1008,8 @@ func TestAsyncMgr_InitializerSerializationCoalescingAndReinitCap(t *testing.T) {
 
 		// A further CreateInstances during run #4 (after 3 re-initializations) must
 		// NOT trigger run #5; initialization returns to idle so Refresh can drop it.
-		if err := h.mgr.CreateInstances(upcomingMig, 1); err != nil {
+		_, err = h.mgr.CreateInstances(upcomingMig, 1)
+		if err != nil {
 			t.Fatalf("CreateInstances(%q, 1) during final capped run unexpected error: %v", upcomingMig.Id(), err)
 		}
 		init.setBlocking(false)

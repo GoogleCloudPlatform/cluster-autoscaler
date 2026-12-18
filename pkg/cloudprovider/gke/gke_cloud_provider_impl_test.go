@@ -897,6 +897,18 @@ func TestIncreaseSize(t *testing.T) {
 			wantCall: "CreateResizeRequest",
 		},
 		{
+			name: "multi_host_TPU_provision_only_CreateInstances",
+			spec: gkeclient.NodePoolSpec{
+				TpuType:      "tpu_type",
+				TpuMultiHost: true,
+				PlacementGroup: placement.Spec{
+					Policy:         "wp-4x4x4",
+					ResourcePolicy: newResourcePolicy("wp-4x4x4", gceclient.AcceleratorTopologyModeProvisionOnly),
+				},
+			},
+			wantCall: "CreateInstances",
+		},
+		{
 			name: "flex_multi_host_TPU_mig_CreateResizeRequest",
 			spec: gkeclient.NodePoolSpec{
 				FlexStart:    true,
@@ -950,6 +962,74 @@ func TestIncreaseSize(t *testing.T) {
 			mock.AssertExpectationsForObjects(t, gkeManagerMock)
 		})
 	}
+}
+
+func TestIncreaseSizeWithInstances_Declines(t *testing.T) {
+	delta := 10
+
+	tests := map[string]struct {
+		spec       gkeclient.NodePoolSpec
+		boolFlags  map[string]bool
+		isUpcoming bool
+	}{
+		"experiment_disabled": {
+			spec:      gkeclient.NodePoolSpec{},
+			boolFlags: map[string]bool{experiments.IncreaseSizeWithInstances: false},
+		},
+		"upcoming_nap_mig": {
+			spec:       gkeclient.NodePoolSpec{},
+			isUpcoming: true,
+		},
+		"multi_host_TPU_mig": {
+			spec: gkeclient.NodePoolSpec{
+				TpuType:      "tpu_type",
+				TpuMultiHost: true,
+			},
+		},
+		"flex_no_TPU_mig_trickle_mode_disabled": {
+			spec: gkeclient.NodePoolSpec{
+				FlexStart: true,
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run("declines_"+name, func(t *testing.T) {
+			fakeGkeManager := NewFakeGkeManagerBuilder().
+				WithIsUpcoming(tc.isUpcoming).
+				WithExperimentsManager(experiments.NewMockManagerWithOptions(version.Version{}, tc.boolFlags, nil)).
+				Build()
+			mig := &GkeMig{
+				gceRef:     gce.GceRef{Name: name},
+				gkeManager: fakeGkeManager,
+				spec:       &tc.spec,
+				minSize:    0,
+				maxSize:    1000,
+			}
+
+			instances, err := mig.IncreaseSizeWithInstances(t.Context(), delta)
+			assert.ErrorIs(t, err, cloudprovider.ErrNotImplemented)
+			assert.Nil(t, instances)
+		})
+	}
+}
+
+func TestIncreaseSizeWithInstances_Success(t *testing.T) {
+	delta := 10
+
+	fakeGkeManager := NewFakeGkeManagerBuilder().
+		WithExperimentsManager(experiments.NewMockManager()).
+		Build()
+	mig := &GkeMig{
+		gceRef:     gce.GceRef{Name: "mig"},
+		gkeManager: fakeGkeManager,
+		spec:       &gkeclient.NodePoolSpec{},
+		maxSize:    1000,
+	}
+
+	instances, err := mig.IncreaseSizeWithInstances(t.Context(), delta)
+	assert.NoError(t, err)
+	assert.Len(t, instances, delta)
 }
 
 func TestMigTargetSize(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -117,7 +118,7 @@ type extendedGkeManager interface {
 	CreateNodePoolNoRefresh(nodePoolName string, nodePoolSpec *gkeclient.NodePoolSpec) error
 	DeleteNodePoolNoRefresh(mig *GkeMig) error
 	RefreshForce() error
-	CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) error
+	CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) ([]cloudprovider.Instance, error)
 }
 
 type processedNodePoolListener = func(nodePoolName string)
@@ -938,7 +939,7 @@ func (m *asyncGkeManager) getUpcomingMigForInstanceLocked(instance gce.GceRef) g
 	return nil
 }
 
-func (m *asyncGkeManager) CreateInstances(mig gce.Mig, delta int64) error {
+func (m *asyncGkeManager) CreateInstances(mig gce.Mig, delta int64) ([]cloudprovider.Instance, error) {
 	if upcoming := m.getUpcomingNodePoolByMigIdLocked(mig.Id()); upcoming != nil {
 		klog.Infof("Scheduling addition of %d new instances to upcoming mig %v", delta, mig.Id())
 		// Updating recommendations and ChangeTargetSize use separate locks,
@@ -958,7 +959,7 @@ func (m *asyncGkeManager) CreateInstances(mig gce.Mig, delta int64) error {
 			upcoming.markInProgressDirty()
 			m.runNodePoolInitializer(upcoming)
 		}
-		return nil
+		return nil, nil
 	}
 	if rec, ok := m.popUpcomingRecommendationLocked(mig); ok {
 		return m.extendedGkeManager.CreateInstancesWithRecommendation(mig, delta, rec)
