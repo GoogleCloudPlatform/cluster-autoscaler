@@ -2,7 +2,7 @@ module k8s.io/gke-autoscaling/cluster-autoscaler
 
 go 1.27.0
 
-godebug default=go1.25
+godebug default=go1.27
 
 godebug winsymlink=0
 
