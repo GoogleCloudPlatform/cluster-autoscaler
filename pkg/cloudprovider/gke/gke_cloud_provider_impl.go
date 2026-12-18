@@ -1638,10 +1638,13 @@ func (mig *GkeMig) TargetSize(ctx context.Context) (int, error) {
 	return int(size), err
 }
 
-// increaseViaCreateInstances creates CreateInstances and handle errors
-func increaseViaCreateInstances(mig *GkeMig, delta int64) error {
-	err := mig.gkeManager.CreateInstances(mig, int64(delta))
-	return convertMigResizeError(err)
+// increaseViaCreateInstances creates CreateInstances and handle errors. Returns provider IDs for the new instances.
+func increaseViaCreateInstances(mig *GkeMig, delta int64) ([]cloudprovider.Instance, error) {
+	newInstances, err := mig.gkeManager.CreateInstances(mig, delta)
+	if err != nil {
+		return nil, convertMigResizeError(err)
+	}
+	return newInstances, nil
 }
 
 // increaseViaResizeRequest creates ResizeRequest and handle errors
@@ -1664,34 +1667,64 @@ func increaseViaFlexResizeRequests(mig *GkeMig, delta int64) error {
 	return nil
 }
 
+func (mig *GkeMig) usesCreateInstance() bool {
+	// MultiHost tpus use ResizeRequest if mig does not belong to a PROVISION_ONLY dynamic slicing workload policy
+	if mig.IsMultiHostTpuMig() {
+		return mig.IsProvisionOnly()
+	}
+	// Flex and non-flex BulkMIGs use CreateInstances
+	if mig.UsesBulkProvisioning() {
+		return true
+	}
+	if mig.FlexStart() {
+		// Single host flex TPU migs use CreateInstances
+		if mig.IsSingleHostTpuMig() {
+			return true
+		}
+		em := mig.gkeManager.ExperimentsManager()
+		if em == nil {
+			return false
+		}
+		// If trickle-mode flags are on, other flex configurations use CreateInstances; otherwise FlexResizeRequest.
+		return em.EvaluateMinimumVersionFlagOrFailsafe(experiments.FlexStartNonQueuedTrickleModeMinCAVersionFlag, false) &&
+			em.EvaluateBoolFlagOrFailsafe(experiments.FlexStartNonQueuedTrickleModeEnabledFlag, true)
+	}
+	// Single host non-flex TPUs and other unspecified configurations use CreateInstances
+	return true
+}
+
+// IncreaseSizeWithInstances increases Mig size and returns the instances that it requested with their IDs and InstanceCreating InstanceStatus.
+// The function returns with ErrNotImplemented if the experiment is off, the node pool is still being created
+// or the Mig is scaled up through (Flex)ResizeRequest.
+func (mig *GkeMig) IncreaseSizeWithInstances(ctx context.Context, delta int) ([]cloudprovider.Instance, error) {
+	if !experiments.IsIncreaseSizeWithInstancesEnabled(mig.gkeManager.ExperimentsManager()) {
+		return nil, cloudprovider.ErrNotImplemented
+	}
+	if !mig.usesCreateInstance() {
+		return nil, cloudprovider.ErrNotImplemented
+	}
+	if mig.IsUpcoming() {
+		return nil, cloudprovider.ErrNotImplemented
+	}
+	if err := mig.validateSizeIncrease(delta); err != nil {
+		return nil, err
+	}
+	return increaseViaCreateInstances(mig, int64(delta))
+}
+
 // IncreaseSize increases Mig size
 func (mig *GkeMig) IncreaseSize(ctx context.Context, delta int) error {
 	if err := mig.validateSizeIncrease(delta); err != nil {
 		return err
 	}
+	if mig.usesCreateInstance() {
+		_, err := increaseViaCreateInstances(mig, int64(delta))
+		return err
+	}
 	if mig.IsMultiHostTpuMig() {
-		if mig.IsProvisionOnly() {
-			return increaseViaCreateInstances(mig, int64(delta))
-		}
-		// MultiHost tpus always use ResizeRequest, no matter the flex
 		return increaseViaResizeRequest(mig, int64(delta))
 	}
-	if mig.UsesBulkProvisioning() {
-		// flex and non-flex BulkMIGs use CreateInstances
-		return increaseViaCreateInstances(mig, int64(delta))
-	} else if mig.FlexStart() && mig.IsSingleHostTpuMig() {
-		// Single host flex TPU migs use CreateInstances
-		return increaseViaCreateInstances(mig, int64(delta))
-	} else if mig.FlexStart() {
-		if mig.gkeManager.ExperimentsManager().EvaluateMinimumVersionFlagOrFailsafe(experiments.FlexStartNonQueuedTrickleModeMinCAVersionFlag, false) && mig.gkeManager.ExperimentsManager().EvaluateBoolFlagOrFailsafe(experiments.FlexStartNonQueuedTrickleModeEnabledFlag, true) {
-			return increaseViaCreateInstances(mig, int64(delta))
-		}
-		// Other flex configurations use FlexResizeRequest
-		return increaseViaFlexResizeRequests(mig, int64(delta))
-	} else {
-		// Single host non-flex TPUs and other unspecified configurations use CreateInstances
-		return increaseViaCreateInstances(mig, int64(delta))
-	}
+	return increaseViaFlexResizeRequests(mig, int64(delta))
 }
 
 // CreateQueuedInstances queues creation of VMs

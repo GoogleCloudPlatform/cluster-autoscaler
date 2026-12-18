@@ -1686,6 +1686,7 @@ type FakeGkeManager struct {
 	suspensionStatuses    map[suspensionKey]SuspensionStatus
 	machineConfigProvider *machinetypes.MachineConfigProvider
 	managedInstances      map[gce.GceRef][]*gceclient.ManagedInstance
+	experimentsManager    experiments.Manager
 }
 
 func NewFakeGkeManager(zones []string) *FakeGkeManager {
@@ -1963,8 +1964,24 @@ func (fake *FakeGkeManager) GetNewNodePoolDaemonSetConditions() *DaemonSetCondit
 	panic("not implemented")
 }
 
-func (fake *FakeGkeManager) CreateInstances(mig gce.Mig, delta int64) error {
-	panic("not implemented")
+func generateFakeCreatedInstances(delta int64) []cloudprovider.Instance {
+	if delta == 0 {
+		return nil
+	}
+	var instances []cloudprovider.Instance
+	for i := range delta {
+		instances = append(instances, cloudprovider.Instance{
+			Id: fmt.Sprintf("instance-%d", i),
+			Status: &cloudprovider.InstanceStatus{
+				State: cloudprovider.InstanceCreating,
+			},
+		})
+	}
+	return instances
+}
+
+func (fake *FakeGkeManager) CreateInstances(mig gce.Mig, delta int64) ([]cloudprovider.Instance, error) {
+	return generateFakeCreatedInstances(delta), nil
 }
 
 func (fake *FakeGkeManager) CreateFlexResizeRequests(mig gce.Mig, delta int64) error {
@@ -2252,6 +2269,9 @@ func (fake *FakeGkeManager) MachineConfigProvider() *machinetypes.MachineConfigP
 }
 
 func (fake *FakeGkeManager) ExperimentsManager() experiments.Manager {
+	if fake.experimentsManager != nil {
+		return fake.experimentsManager
+	}
 	return experiments.NewMockManager()
 }
 
@@ -2275,6 +2295,7 @@ type FakeGkeManagerBuilder struct {
 	machineConfigProvider             *machinetypes.MachineConfigProvider
 	resizableVmInAutopilotEnabled     map[string]bool
 	resizableVmWithinPodFamilyEnabled map[string]bool
+	experimentsManager                experiments.Manager
 }
 
 // NewFakeGkeManagerBuilder returns a new FakeGkeManagerBuilder.
@@ -2284,6 +2305,7 @@ func NewFakeGkeManagerBuilder() *FakeGkeManagerBuilder {
 		machineConfigProvider:             machinetypes.NewMachineConfigProvider(nil),
 		resizableVmInAutopilotEnabled:     make(map[string]bool),
 		resizableVmWithinPodFamilyEnabled: make(map[string]bool),
+		experimentsManager:                experiments.NewMockManager(),
 	}
 }
 
@@ -2339,6 +2361,12 @@ func (b *FakeGkeManagerBuilder) WithResizableVmWithinPodFamilyEnabled(machineFam
 	return b
 }
 
+// WithExperimentsManager sets the experiments manager for the FakeGkeManager.
+func (b *FakeGkeManagerBuilder) WithExperimentsManager(experimentsManager experiments.Manager) *FakeGkeManagerBuilder {
+	b.experimentsManager = experimentsManager
+	return b
+}
+
 // Build creates a new FakeGkeManager.
 func (b *FakeGkeManagerBuilder) Build() *FakeGkeManager {
 	return &FakeGkeManager{
@@ -2351,6 +2379,7 @@ func (b *FakeGkeManagerBuilder) Build() *FakeGkeManager {
 		machineConfigProvider:             b.machineConfigProvider,
 		resizableVmInAutopilotEnabled:     b.resizableVmInAutopilotEnabled,
 		resizableVmWithinPodFamilyEnabled: b.resizableVmWithinPodFamilyEnabled,
+		experimentsManager:                b.experimentsManager,
 	}
 }
 
@@ -3063,9 +3092,12 @@ func (m *GkeManagerMock) IsResizeRequestErrorHandlingEnabled() bool {
 }
 
 // CreateInstances is a mocked method.
-func (m *GkeManagerMock) CreateInstances(mig gce.Mig, delta int64) error {
+func (m *GkeManagerMock) CreateInstances(mig gce.Mig, delta int64) ([]cloudprovider.Instance, error) {
 	args := m.Called(mig, delta)
-	return args.Error(0)
+	if err := args.Error(0); err != nil {
+		return nil, err
+	}
+	return generateFakeCreatedInstances(delta), nil
 }
 
 // ResizeVm is a mocked method.
@@ -3477,9 +3509,12 @@ func (m *GkeManagerMock) ClearRecommendations() {
 	m.Called()
 }
 
-func (m *GkeManagerMock) CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) error {
+func (m *GkeManagerMock) CreateInstancesWithRecommendation(mig gce.Mig, delta int64, rec ScaleUpRecommendation) ([]cloudprovider.Instance, error) {
 	args := m.Called(mig, delta, rec)
-	return args.Error(0)
+	if err := args.Error(0); err != nil {
+		return nil, err
+	}
+	return generateFakeCreatedInstances(delta), nil
 }
 
 func (cp *TestAutoprovisioningCloudProvider) IsAutopilotNapDefaultFallbackEnabled() bool {

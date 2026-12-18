@@ -2981,14 +2981,16 @@ func TestCreateInstances(t *testing.T) {
 	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool").Return(getInstanceGroupManager(zoneB)).Once()
 	server.On("handle", fmt.Sprintf("/projects/project1/zones/us-central1-b/instanceGroupManagers/%v/createInstances", mig.gceRef.Name)).Return(createInstancesResponse).Once()
 	server.On("handle", "/projects/project1/zones/us-central1-b/operations/operation-1624366531120-5c55a4e128c15-fc5daa90-e1ef6c32/wait").Return(createInstancesOperationResponse).Once()
-	err := g.CreateInstances(mig, 1)
+	instances1, err := g.CreateInstances(mig, 1)
 	assert.NoError(t, err)
+	assert.Len(t, instances1, 1)
 
 	// Cache should be updated during CreateInstances so we do not expect a MIG fetch, but we do expect an instance fetch
 	server.On("handle", fmt.Sprintf("/projects/project1/zones/us-central1-b/instanceGroupManagers/%v/createInstances", mig.gceRef.Name)).Return(createInstancesResponse).Once()
 	server.On("handle", "/projects/project1/zones/us-central1-b/operations/operation-1624366531120-5c55a4e128c15-fc5daa90-e1ef6c32/wait").Return(createInstancesOperationResponse).Once()
-	err = g.CreateInstances(mig, 1)
+	instances2, err := g.CreateInstances(mig, 1)
 	assert.NoError(t, err)
+	assert.Len(t, instances2, 1)
 }
 
 func TestCreateInstances_WithRecommendation(t *testing.T) {
@@ -3014,9 +3016,10 @@ func TestCreateInstances_WithRecommendation(t *testing.T) {
 	rec := ScaleUpRecommendation{RecommendationId: "rec1", SpecKey: "spec1", Source: internalmetrics.FA}
 	g.SetRecommendation(mig.Id(), rec)
 
-	err := g.CreateInstances(mig, 1)
+	instances, err := g.CreateInstances(mig, 1)
 
 	assert.NoError(t, err)
+	assert.Len(t, instances, 1)
 	assert.Equal(t, []string{"1/rec1//spec1"}, mockGceClient.GetRecordedRecommendations(mig.gceRef))
 	finalMetric, _ := internalmetrics.GetDemandFungibilityInjectedCountForTest(internalmetrics.FA)
 	assert.Equal(t, initialMetric+1, finalMetric)
@@ -3048,9 +3051,10 @@ func TestCreateInstancesWithRecommendation_SurvivesConcurrentClear(t *testing.T)
 	g.gceService = mockGceClient
 	rec := ScaleUpRecommendation{RecommendationId: "rec-async", SpecKey: "spec-async", Source: internalmetrics.FA}
 
-	err := g.CreateInstancesWithRecommendation(mig, 1, rec)
+	instances, err := g.CreateInstancesWithRecommendation(mig, 1, rec)
 
 	assert.NoError(t, err)
+	assert.Len(t, instances, 1)
 	assert.Equal(t, []string{"1/rec-async//spec-async"}, mockGceClient.GetRecordedRecommendations(mig.gceRef))
 	finalMetric, _ := internalmetrics.GetDemandFungibilityInjectedCountForTest(internalmetrics.FA)
 	assert.Equal(t, initialMetric+1, finalMetric)
@@ -3079,9 +3083,10 @@ func TestCreateInstances_WithRecommendation_EmptyFallback(t *testing.T) {
 	mockGceClient.AutoscalingGceClient = g.gceService
 	g.gceService = mockGceClient
 
-	err := g.CreateInstances(mig, 1)
+	instances, err := g.CreateInstances(mig, 1)
 
 	assert.NoError(t, err)
+	assert.Len(t, instances, 1)
 	assert.Empty(t, mockGceClient.GetRecordedRecommendations(mig.gceRef))
 }
 
@@ -3109,9 +3114,10 @@ func TestCreateInstances_WithRecommendation_ZeroValueStruct(t *testing.T) {
 	g.gceService = mockGceClient
 	g.SetRecommendation(mig.Id(), ScaleUpRecommendation{})
 
-	err := g.CreateInstances(mig, 1)
+	instances, err := g.CreateInstances(mig, 1)
 
 	assert.NoError(t, err)
+	assert.Len(t, instances, 1)
 	assert.Empty(t, mockGceClient.GetRecordedRecommendations(mig.gceRef))
 }
 
@@ -3146,10 +3152,53 @@ func TestCreateInstancesWithMultipleRequests(t *testing.T) {
 		t.Run(fmt.Sprintf("delta=%v", tt.delta), func(t *testing.T) {
 			server.On("handle", fmt.Sprintf("/projects/project1/zones/us-central1-b/instanceGroupManagers/%v/createInstances", mig.gceRef.Name)).Return(createInstancesResponse).Times(tt.wantRequests)
 			server.On("handle", "/projects/project1/zones/us-central1-b/operations/operation-1624366531120-5c55a4e128c15-fc5daa90-e1ef6c32/wait").Return(createInstancesOperationResponse).Times(tt.wantRequests)
-			err := g.CreateInstances(mig, int64(tt.delta))
+			instances, err := g.CreateInstances(mig, int64(tt.delta))
 			assert.NoError(t, err)
+			assert.Len(t, instances, tt.delta)
 		})
 	}
+}
+
+type recordingGceClient struct {
+	gceclient.AutoscalingInternalGceClient
+	createdInReq [][]string
+}
+
+func (c *recordingGceClient) CreateInstances(ctx context.Context, migRef gce.GceRef, baseName string, delta int64, existingIds []string) ([]string, error) {
+	ids, err := c.AutoscalingInternalGceClient.CreateInstances(ctx, migRef, baseName, delta, existingIds)
+	if err == nil {
+		c.createdInReq = append(c.createdInReq, ids)
+	}
+	return ids, err
+}
+
+func TestCreateInstancesAllOrNone(t *testing.T) {
+	server := NewHttpServerMock(MockFieldStatusCode, MockFieldResponse)
+	defer server.Close()
+	g := newTestGkeManager(t, server.URL, napDisabled, false, false, nil, false, nil)
+	mig := testZonalNodePool().withCachedBaseName().configure(g).migs[0]
+	server.On("handle", "/projects/project1/zones/us-central1-b/instanceGroupManagers/gke-cluster-1-default-pool/listManagedInstances").Return(200, buildListInstanceGroupManagersResponse(
+		buildListInstanceGroupManagersResponsePart(defaultPoolMigName, zoneB, 3),
+	)).Once()
+
+	createPath := fmt.Sprintf("/projects/project1/zones/us-central1-b/instanceGroupManagers/%v/createInstances", mig.gceRef.Name)
+	waitPath := "/projects/project1/zones/us-central1-b/operations/operation-1624366531120-5c55a4e128c15-fc5daa90-e1ef6c32/wait"
+	server.On("handle", createPath).Return(200, createInstancesResponse).Once()
+	server.On("handle", waitPath).Return(200, createInstancesOperationResponse).Once()
+	server.On("handle", createPath).Return(500, "{}").Once()
+
+	spy := &recordingGceClient{AutoscalingInternalGceClient: g.gceService}
+	g.gceService = spy
+
+	instances, err := g.CreateInstances(mig, createInstancesRequestLimit+1)
+
+	// Check that first round of requests successfully passed creating createInstancesRequestLimit instances
+	assert.Len(t, spy.createdInReq, 1)
+	assert.Len(t, spy.createdInReq[0], createInstancesRequestLimit)
+	// Second round failed with 500 so no instances are returned in alignment with all-or-none
+	assert.Error(t, err)
+	assert.Nil(t, instances)
+	server.AssertExpectations(t)
 }
 
 func TestCreateFlexResizeRequests(t *testing.T) {
