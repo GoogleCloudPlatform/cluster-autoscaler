@@ -15,14 +15,17 @@
 package selfservice
 
 import (
+	"fmt"
+	"slices"
+
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
 	gke_api_beta "google.golang.org/api/container/v1beta1"
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/podrequirements"
 )
 
-// imageStreaming is a self-service feature which lets users enable container image streaming in CCC definitions.
-// NAP-created node pools will have image streaming enabled via GcfsConfig field.
+// imageStreaming is a self-service feature which lets users enable or disable container image streaming in CCC definitions.
+// NAP-created node pools will have image streaming configured via GcfsConfig field.
 // https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/GcfsConfig
 type imageStreaming struct {
 	internalFeatureDefaultImplementation
@@ -32,37 +35,46 @@ func newImageStreaming() feature {
 	return &imageStreaming{}
 }
 
-// FromNodepool returns metadata with image streaming label, if image streaming is enabled in the node pool. Otherwise,
-// it returns nil.
+// FromNodepool returns metadata with image streaming state if GcfsConfig is set on the node pool.
 func (w *imageStreaming) FromNodepool(pool *gke_api_beta.NodePool) Metadata {
-	if pool == nil || pool.Config == nil || pool.Config.GcfsConfig == nil || !pool.Config.GcfsConfig.Enabled {
+	if pool == nil || pool.Config == nil || pool.Config.GcfsConfig == nil {
 		return nil
 	}
-	return Metadata{gkelabels.ImageStreamingLabelKey: "true"}
+	return Metadata{gkelabels.ImageStreamingLabelKey: fmt.Sprintf("%v", pool.Config.GcfsConfig.Enabled)}
 }
 
-// FromCccSpec returns medatada with image streaming label, if it is enabled in the CCC definition. Otherwise, it
-// returns empty metadata.
+// FromCccSpec returns metadata with image streaming state if it is set in the CCC definition.
 func (w *imageStreaming) FromCccSpec(spec v1.ComputeClassSpec) Metadata {
-	if spec.NodePoolConfig == nil || spec.NodePoolConfig.ImageStreaming == nil || !spec.NodePoolConfig.ImageStreaming.Enabled {
+	if spec.NodePoolConfig == nil || spec.NodePoolConfig.ImageStreaming == nil {
 		return nil
 	}
-	return Metadata{gkelabels.ImageStreamingLabelKey: "true"}
+	return Metadata{gkelabels.ImageStreamingLabelKey: fmt.Sprintf("%v", spec.NodePoolConfig.ImageStreaming.Enabled)}
 }
 
-// ToNodepool enables image streaming in the node-pool, if metadata contains image-streaming label.
+// ToNodepool enables or disables image streaming in the node pool if metadata contains the image-streaming label.
 func (w *imageStreaming) ToNodepool(pool *gke_api_beta.NodePool, metadata Metadata) {
-	if metadata[gkelabels.ImageStreamingLabelKey] != "true" {
+	val, found := metadata[gkelabels.ImageStreamingLabelKey]
+	if !found || (val != "true" && val != "false") {
 		return
 	}
-	// Image streaming label is present, so we enable it in the nodepool.
 	if pool.Config == nil {
 		pool.Config = &gke_api_beta.NodeConfig{}
 	}
 	if pool.Config.GcfsConfig == nil {
 		pool.Config.GcfsConfig = &gke_api_beta.GcfsConfig{}
 	}
-	pool.Config.GcfsConfig.Enabled = true
+	pool.Config.GcfsConfig.Enabled = val == "true"
+	if !slices.Contains(pool.Config.GcfsConfig.ForceSendFields, "Enabled") {
+		pool.Config.GcfsConfig.ForceSendFields = append(pool.Config.GcfsConfig.ForceSendFields, "Enabled")
+	}
+	if len(pool.Config.GcfsConfig.NullFields) > 0 {
+		pool.Config.GcfsConfig.NullFields = slices.DeleteFunc(pool.Config.GcfsConfig.NullFields, func(f string) bool {
+			return f == "Enabled"
+		})
+		if len(pool.Config.GcfsConfig.NullFields) == 0 {
+			pool.Config.GcfsConfig.NullFields = nil
+		}
+	}
 }
 
 // FromPriority Not implemented, because ImageStreaming is set at the level of NodePoolConfig, not at the level of priorities.
