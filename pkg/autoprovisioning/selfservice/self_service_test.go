@@ -15,6 +15,7 @@
 package selfservice
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -114,7 +115,9 @@ func TestNodepoolMetadata(t *testing.T) {
 					GcfsConfig: &container.GcfsConfig{Enabled: false},
 				},
 			},
-			wantMetadata: Metadata{},
+			wantMetadata: Metadata{
+				gkelabels.ImageStreamingLabelKey: "false",
+			},
 		},
 		{
 			name: "Nodepool with gvnic enabled is processed correctly",
@@ -954,7 +957,9 @@ func TestComputeClassSpecMetadata(t *testing.T) {
 					ImageStreaming: &v1.ImageStreaming{Enabled: false},
 				},
 			},
-			wantMetadata: Metadata{},
+			wantMetadata: Metadata{
+				gkelabels.ImageStreamingLabelKey: "false",
+			},
 		},
 		{
 			name: "Gvnic is set to true",
@@ -1685,7 +1690,24 @@ func TestUpdateNodepool(t *testing.T) {
 			},
 			wantNodepool: &container.NodePool{
 				Config: &container.NodeConfig{
-					GcfsConfig: &container.GcfsConfig{Enabled: true},
+					GcfsConfig: &container.GcfsConfig{
+						Enabled:         true,
+						ForceSendFields: []string{"Enabled"},
+					},
+				},
+			},
+		},
+		{
+			name: "ImageStreaming disabled label is processed correctly",
+			metadata: Metadata{
+				gkelabels.ImageStreamingLabelKey: "false",
+			},
+			wantNodepool: &container.NodePool{
+				Config: &container.NodeConfig{
+					GcfsConfig: &container.GcfsConfig{
+						Enabled:         false,
+						ForceSendFields: []string{"Enabled"},
+					},
 				},
 			},
 		},
@@ -2358,4 +2380,58 @@ func TestArrayFeaturesMatchingUnordered(t *testing.T) {
 		npMetadata := NodepoolMetadata(targetNp)
 		assert.Equal(t, specMetadata[additionalNetworksKey], npMetadata[additionalNetworksKey])
 	})
+}
+
+func TestImageStreamingToNodepoolMarshalJSON(t *testing.T) {
+	testCases := []struct {
+		name     string
+		initial  *container.NodePool
+		metadata Metadata
+		wantJSON string
+	}{
+		{
+			name:     "explicitly disabled marshals enabled false",
+			initial:  &container.NodePool{},
+			metadata: Metadata{gkelabels.ImageStreamingLabelKey: "false"},
+			wantJSON: `{"enabled":false}`,
+		},
+		{
+			name: "disabled override clears NullFields",
+			initial: &container.NodePool{
+				Config: &container.NodeConfig{
+					GcfsConfig: &container.GcfsConfig{
+						Enabled:    true,
+						NullFields: []string{"Enabled"},
+					},
+				},
+			},
+			metadata: Metadata{gkelabels.ImageStreamingLabelKey: "false"},
+			wantJSON: `{"enabled":false}`,
+		},
+		{
+			name: "enabled override clears NullFields",
+			initial: &container.NodePool{
+				Config: &container.NodeConfig{
+					GcfsConfig: &container.GcfsConfig{
+						NullFields: []string{"Enabled"},
+					},
+				},
+			},
+			metadata: Metadata{gkelabels.ImageStreamingLabelKey: "true"},
+			wantJSON: `{"enabled":true}`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			UpdateNodepool(tc.initial, tc.metadata)
+			if !assert.NotNil(t, tc.initial.Config) || !assert.NotNil(t, tc.initial.Config.GcfsConfig) {
+				return
+			}
+			assert.Empty(t, tc.initial.Config.GcfsConfig.NullFields)
+			raw, err := json.Marshal(tc.initial.Config.GcfsConfig)
+			assert.NoError(t, err)
+			assert.JSONEq(t, tc.wantJSON, string(raw))
+		})
+	}
 }

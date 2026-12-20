@@ -1655,7 +1655,10 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						MaxNodeCount:    napMaxNodes,
 					},
 					Config: &gke_api_beta.NodeConfig{
-						GcfsConfig: &gke_api_beta.GcfsConfig{Enabled: true},
+						GcfsConfig: &gke_api_beta.GcfsConfig{
+							Enabled:         true,
+							ForceSendFields: []string{"Enabled"},
+						},
 					},
 					Name:          nodePoolName,
 					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
@@ -1717,7 +1720,12 @@ func TestCreateNodePoolRequest(t *testing.T) {
 						Enabled:         true,
 						MaxNodeCount:    napMaxNodes,
 					},
-					Config:        &gke_api_beta.NodeConfig{},
+					Config: &gke_api_beta.NodeConfig{
+						GcfsConfig: &gke_api_beta.GcfsConfig{
+							Enabled:         false,
+							ForceSendFields: []string{"Enabled"},
+						},
+					},
 					Name:          nodePoolName,
 					NetworkConfig: &gke_api_beta.NodeNetworkConfig{},
 					PlacementPolicy: &gke_api_beta.PlacementPolicy{
@@ -6165,7 +6173,8 @@ func TestSelfServiceFromNodepool(t *testing.T) {
 				]
 			  }`,
 			wantSelfServiceMetadata: map[string]string{
-				labels.GvnicLabelKey: "true",
+				labels.ImageStreamingLabelKey: "false",
+				labels.GvnicLabelKey:          "true",
 			},
 		},
 		{
@@ -6190,7 +6199,8 @@ func TestSelfServiceFromNodepool(t *testing.T) {
 				]
 			  }`,
 			wantSelfServiceMetadata: map[string]string{
-				labels.GvnicLabelKey: "true",
+				labels.ImageStreamingLabelKey: "false",
+				labels.GvnicLabelKey:          "true",
 			},
 		},
 		{
