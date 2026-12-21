@@ -114,13 +114,18 @@ func (c *DecayController) Multiplier(machineFamily, workloadID string, laStrateg
 }
 
 // Reconcile prunes tracked decay state for any (machineFamily, workloadID) not present in
-// activeRequests (e.g. workloads that scaled down or belong to a machine family with lookahead
-// disabled) and emits per-stage workload separation gauges.
-func (c *DecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList) {
+// activeRequests or belonging to a family without activity-aware lookahead enabled, and emits
+// per-stage workload separation gauges.
+func (c *DecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
 	if c == nil {
 		return
 	}
 	for key := range c.states {
+		laStrategy := enabledStrategies[key.machineFamily]
+		if !laStrategy.HasActivityAwareConfig() {
+			delete(c.states, key)
+			continue
+		}
 		if _, active := activeRequests[key.machineFamily][key.workloadID]; !active {
 			delete(c.states, key)
 		}

@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -1249,21 +1250,28 @@ func TestProcess(t *testing.T) {
 						},
 					},
 					wantPodMultipliers: map[string]float64{"": 0.67},
-					wantReconcileCalls: []map[string]map[string]apiv1.ResourceList{
+					wantReconcileCalls: []decayReconcileCall{
 						{
-							family: {
-								"": {
-									apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
-									apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+							activeRequests: map[string]map[string]apiv1.ResourceList{
+								family: {
+									"": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+									},
+									"NoSchedule:workload-separation:yes": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+									},
+									"NoSchedule:cloud.google.com/compute-class:autopilot": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+									},
 								},
-								"NoSchedule:workload-separation:yes": {
-									apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
-									apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
-								},
-								"NoSchedule:cloud.google.com/compute-class:autopilot": {
-									apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
-									apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
-								},
+							},
+							enabledStrategies: map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{
+								machinetypes.EK.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+								machinetypes.E4A.Name(): {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+								machinetypes.E4.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
 							},
 						},
 					},
@@ -1328,8 +1336,32 @@ func TestProcess(t *testing.T) {
 						"": 1.0,
 						"NoSchedule:cloud.google.com/compute-class:autopilot": 1.0,
 					},
-					// ActivityAwareConfig is nil (V2 strategy), so Reconcile receives nil to prune any stale decay state.
-					wantReconcileCalls: []map[string]map[string]apiv1.ResourceList{nil},
+					// ActivityAwareConfig is nil (V2 strategy); Reconcile receives enabledStrategies so it prunes any stale decay state.
+					wantReconcileCalls: []decayReconcileCall{
+						{
+							activeRequests: map[string]map[string]apiv1.ResourceList{
+								family: {
+									"": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+									},
+									"NoSchedule:workload-separation:yes": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+									},
+									"NoSchedule:cloud.google.com/compute-class:autopilot": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+									},
+								},
+							},
+							enabledStrategies: map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{
+								machinetypes.EK.Name():  {Status: lookaheadbuffer_strategy.Enabled},
+								machinetypes.E4A.Name(): {Status: lookaheadbuffer_strategy.Enabled},
+								machinetypes.E4.Name():  {Status: lookaheadbuffer_strategy.Enabled},
+							},
+						},
+					},
 				},
 				expectedPods: []*apiv1.Pod{
 					lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, family),
@@ -1436,7 +1468,7 @@ func TestProcess(t *testing.T) {
 				wantActivityCalls: []map[string]map[string]apiv1.ResourceList{{}},
 				wantDecay: &decayExpectation{
 					multiplier:         0.67,
-					wantReconcileCalls: []map[string]map[string]apiv1.ResourceList{nil},
+					wantReconcileCalls: []decayReconcileCall{{}},
 				},
 				expectedPods: []*apiv1.Pod{
 					test.BuildTestPod("pod-1", 100, 100),
@@ -1676,7 +1708,7 @@ func TestProcess(t *testing.T) {
 				assert.ElementsMatch(t, tc.wantDecay.wantMultiplierCalls, decayCtrl.multiplierCalls)
 				diff := cmp.Diff(tc.wantDecay.wantPodMultipliers, laPodProvider.multipliers, cmpopts.EquateEmpty())
 				assert.Emptyf(t, diff, "p.Process(%q) PodProvider multipliers diff (-want +got):\n%s", tc.desc, diff)
-				diff = cmp.Diff(tc.wantDecay.wantReconcileCalls, decayCtrl.reconcileCalls)
+				diff = cmp.Diff(tc.wantDecay.wantReconcileCalls, decayCtrl.reconcileCalls, cmp.AllowUnexported(decayReconcileCall{}))
 				assert.Emptyf(t, diff, "p.Process(%q) Reconcile calls diff (-want +got):\n%s", tc.desc, diff)
 			} else {
 				for workloadID, mult := range laPodProvider.multipliers {
@@ -2198,7 +2230,7 @@ type decayExpectation struct {
 	multiplier          float64
 	wantMultiplierCalls []decayMultiplierCall
 	wantPodMultipliers  map[string]float64
-	wantReconcileCalls  []map[string]map[string]apiv1.ResourceList
+	wantReconcileCalls  []decayReconcileCall
 }
 
 type decayMultiplierCall struct {
@@ -2207,10 +2239,15 @@ type decayMultiplierCall struct {
 	strategy      lookaheadbuffer_strategy.LookaheadPodStrategy
 }
 
+type decayReconcileCall struct {
+	activeRequests    map[string]map[string]apiv1.ResourceList
+	enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy
+}
+
 type fakeDecayController struct {
 	multiplier      float64
 	multiplierCalls []decayMultiplierCall
-	reconcileCalls  []map[string]map[string]apiv1.ResourceList
+	reconcileCalls  []decayReconcileCall
 }
 
 func (f *fakeDecayController) Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64 {
@@ -2222,17 +2259,19 @@ func (f *fakeDecayController) Multiplier(machineFamily, workloadID string, laStr
 	return f.multiplier
 }
 
-func (f *fakeDecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList) {
-	if activeRequests == nil {
-		f.reconcileCalls = append(f.reconcileCalls, nil)
-		return
-	}
-	copied := make(map[string]map[string]apiv1.ResourceList, len(activeRequests))
-	for family, byWorkload := range activeRequests {
-		copied[family] = make(map[string]apiv1.ResourceList, len(byWorkload))
-		for workloadID, res := range byWorkload {
-			copied[family][workloadID] = res.DeepCopy()
+func (f *fakeDecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) {
+	var copiedRequests map[string]map[string]apiv1.ResourceList
+	if activeRequests != nil {
+		copiedRequests = make(map[string]map[string]apiv1.ResourceList, len(activeRequests))
+		for family, byWorkload := range activeRequests {
+			copiedRequests[family] = make(map[string]apiv1.ResourceList, len(byWorkload))
+			for workloadID, res := range byWorkload {
+				copiedRequests[family][workloadID] = res.DeepCopy()
+			}
 		}
 	}
-	f.reconcileCalls = append(f.reconcileCalls, copied)
+	f.reconcileCalls = append(f.reconcileCalls, decayReconcileCall{
+		activeRequests:    copiedRequests,
+		enabledStrategies: maps.Clone(enabledStrategies),
+	})
 }
