@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
@@ -328,7 +329,7 @@ func TestDecayControllerLoad(t *testing.T) {
 				return false, nil, nil
 			})
 
-			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			fakeClock := fakeclock.NewFakeClock(t0)
 			tracker := NewTracker(nil, nil, nil, nil, taints.TaintConfig{}, fakeClock)
 			store := NewConfigMapStore(client, metav1.NamespaceSystem, DefaultStateConfigMapName)
 			metricsMock := &fakeDecayMetrics{}
@@ -436,7 +437,7 @@ func TestDecayControllerLoadBehavior(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			fakeClock := fakeclock.NewFakeClock(t0)
 			tracker := NewTracker(&fakeStrategyProvider{strategies: strategies}, testMCPGetter, nil, nil, taints.TaintConfig{}, fakeClock)
 			store := NewConfigMapStore(fake.NewSimpleClientset(persistedCM.DeepCopy()), metav1.NamespaceSystem, DefaultStateConfigMapName)
 			ctrl := NewDecayController(tracker, nil, nil, store, fakeClock)
@@ -770,7 +771,7 @@ func TestDecayControllerMultiplier(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			fakeClock := fakeclock.NewFakeClock(t0)
 			tracker := &Tracker{
 				latestEvents: map[workloadKey]WorkloadState{},
 			}
@@ -813,7 +814,7 @@ func TestDecayControllerMultiplierNilController(t *testing.T) {
 func TestDecayControllerMultiplierNilTracker(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	laStrategy := enabledActivityStrategy()
-	fakeClock := fakeclock.NewFakePassiveClock(t0)
+	fakeClock := fakeclock.NewFakeClock(t0)
 	ctrl := NewDecayController(nil, nil, nil, nil, fakeClock)
 
 	if got := ctrl.Multiplier(ekFamily, "", laStrategy); got != 1.0 {
@@ -871,7 +872,7 @@ func TestDecayControllerReconcile(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			ctrl := NewDecayController(&Tracker{}, nil, nil, nil, fakeclock.NewFakePassiveClock(t0))
+			ctrl := NewDecayController(&Tracker{}, nil, nil, nil, fakeclock.NewFakeClock(t0))
 			ctrl.Multiplier(ekFamily, "", laStrategy)
 			ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
 			ctrl.Multiplier(e4aFamily, "", laStrategy)
@@ -891,7 +892,7 @@ func TestDecayControllerReconcile(t *testing.T) {
 
 func TestDecayControllerReconcileResetsFirstSeenWhenWorkloadReappears(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	fakeClock := fakeclock.NewFakePassiveClock(t0)
+	fakeClock := fakeclock.NewFakeClock(t0)
 	ctrl := NewDecayController(&Tracker{}, nil, nil, nil, fakeClock)
 	laStrategy := enabledActivityStrategy()
 
@@ -1132,7 +1133,7 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			fakeClock := fakeclock.NewFakeClock(t0)
 			tracker := &Tracker{
 				latestEvents: map[workloadKey]WorkloadState{},
 			}
@@ -1436,7 +1437,7 @@ func TestDecayControllerPersistsState(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			fakeClock := fakeclock.NewFakeClock(t0)
 			store := NewConfigMapStore(fake.NewSimpleClientset(), metav1.NamespaceSystem, DefaultStateConfigMapName)
 			tracker := &Tracker{}
 			ctrl := NewDecayController(tracker, nil, nil, store, fakeClock)
@@ -1552,7 +1553,7 @@ func TestDecayControllerPersistLimitedRequests(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			fakeClock := fakeclock.NewFakeClock(t0)
 			store := NewConfigMapStore(fake.NewSimpleClientset(), metav1.NamespaceSystem, DefaultStateConfigMapName)
 			ctrl := NewDecayController(&Tracker{}, nil, nil, store, fakeClock)
 
@@ -1599,67 +1600,131 @@ func TestDecayControllerPersistEdgeCases(t *testing.T) {
 	activeRequests := map[string]map[string]apiv1.ResourceList{ekFamily: {"": {}}}
 
 	for _, tc := range []struct {
-		desc             string
-		laStrategy       strategy.LookaheadPodStrategy
-		failFirstNCreate int
-		loops            int
-		wantCreateCalls  int
-		wantPersisted    bool
-		wantSyncErrors   map[string]int
+		desc               string
+		laStrategy         strategy.LookaheadPodStrategy
+		failAtCalls        sets.Set[int]
+		loopOffsets        []time.Duration
+		wantWriteCalls     int
+		wantLastHeartbeats []time.Time
+		wantSyncErrors     map[string]int
 	}{
 		{
-			desc:       "V2 strategy makes zero ConfigMap writes",
-			laStrategy: strategy.LookaheadPodStrategy{Status: strategy.Enabled},
-			loops:      2,
+			desc:        "V2 strategy makes zero ConfigMap writes",
+			laStrategy:  strategy.LookaheadPodStrategy{Status: strategy.Enabled},
+			loopOffsets: []time.Duration{0, 10 * time.Second},
 		},
 		{
-			desc:             "transient write error fails open and succeeds on next loop",
-			laStrategy:       v3Strategy,
-			failFirstNCreate: 1,
-			loops:            2,
-			wantCreateCalls:  2,
-			wantPersisted:    true,
-			wantSyncErrors:   map[string]int{stateSyncOpWrite: 1},
+			desc:               "transient write error backs off then succeeds after initial backoff",
+			laStrategy:         v3Strategy,
+			failAtCalls:        sets.New(1),
+			loopOffsets:        []time.Duration{0, 30 * time.Second, time.Minute},
+			wantWriteCalls:     2,
+			wantLastHeartbeats: []time.Time{t0.Add(time.Minute)},
+			wantSyncErrors:     map[string]int{stateSyncOpWrite: 1},
 		},
 		{
-			desc:             "persistent write error fails open and retries each loop",
-			laStrategy:       v3Strategy,
-			failFirstNCreate: 2,
-			loops:            2,
-			wantCreateCalls:  2,
-			wantSyncErrors:   map[string]int{stateSyncOpWrite: 2},
+			desc:        "persistent write error backs off exponentially",
+			laStrategy:  v3Strategy,
+			failAtCalls: sets.New(1, 2, 3),
+			// t=0 fails (backoff 1m); t=30s skipped; t=1m fails (backoff 2m); t=2m skipped; t=3m fails (backoff 4m).
+			loopOffsets:    []time.Duration{0, 30 * time.Second, time.Minute, 2 * time.Minute, 3 * time.Minute},
+			wantWriteCalls: 3,
+			wantSyncErrors: map[string]int{stateSyncOpWrite: 3},
+		},
+		{
+			desc:        "persistent write error caps backoff at maxWriteBackoff",
+			laStrategy:  v3Strategy,
+			failAtCalls: sets.New(1, 2, 3, 4, 5, 6),
+			// Backoff doubles 1m -> 2m -> 4m -> 8m -> 16m -> 30m (capped, not 32m); t=60m skipped, t=61m succeeds.
+			loopOffsets: []time.Duration{
+				0,
+				time.Minute,
+				3 * time.Minute,
+				7 * time.Minute,
+				15 * time.Minute,
+				31 * time.Minute,
+				60 * time.Minute, // skipped, as backoff is still active.
+				61 * time.Minute, // retry succeeds after 30, not 32 min.
+			},
+			wantWriteCalls:     7,
+			wantLastHeartbeats: []time.Time{t0.Add(61 * time.Minute)},
+			wantSyncErrors:     map[string]int{stateSyncOpWrite: 6},
+		},
+		{
+			desc:        "backoff resets to initial interval after successful write",
+			laStrategy:  v3Strategy,
+			failAtCalls: sets.New(1, 2, 4),
+			// t=0 fails (1m); t=1m fails (2m); t=3m succeeds (resets backoff); t=63m heartbeat fails (restarts at 1m); t=63m30s skipped; t=64m succeeds.
+			loopOffsets: []time.Duration{
+				0,
+				time.Minute,
+				3 * time.Minute,
+				63 * time.Minute,
+				63*time.Minute + 30*time.Second,
+				64 * time.Minute,
+			},
+			wantWriteCalls: 5,
+			wantLastHeartbeats: []time.Time{
+				t0.Add(3 * time.Minute),
+				t0.Add(3 * time.Minute),
+				t0.Add(3 * time.Minute),
+				t0.Add(64 * time.Minute),
+			},
+			wantSyncErrors: map[string]int{stateSyncOpWrite: 3},
+		},
+		{
+			desc:        "backoff does not expire after idle period without successful write",
+			laStrategy:  v3Strategy,
+			failAtCalls: sets.New(1, 2, 3),
+			// t=0 fails (1m); t=1m fails (2m); after >60m without success, t=62m fails and doubles to 4m (not reset to 1m), so t=64m is skipped and t=66m succeeds.
+			loopOffsets: []time.Duration{
+				0,
+				time.Minute,
+				62 * time.Minute,
+				64 * time.Minute,
+				66 * time.Minute,
+			},
+			wantWriteCalls:     4,
+			wantLastHeartbeats: []time.Time{t0.Add(66 * time.Minute)},
+			wantSyncErrors:     map[string]int{stateSyncOpWrite: 3},
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			client := fake.NewSimpleClientset()
-			createCalls := 0
-			client.PrependReactor("create", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
-				createCalls++
-				if createCalls <= tc.failFirstNCreate {
+			writeCalls := 0
+			onWrite := func(k8stesting.Action) (bool, runtime.Object, error) {
+				writeCalls++
+				if tc.failAtCalls.Has(writeCalls) {
 					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, DefaultStateConfigMapName, nil)
 				}
 				return false, nil, nil
-			})
-			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			}
+			client.PrependReactor("create", "configmaps", onWrite)
+			client.PrependReactor("update", "configmaps", onWrite)
+			fakeClock := fakeclock.NewFakeClock(t0)
 			store := NewConfigMapStore(client, metav1.NamespaceSystem, DefaultStateConfigMapName)
 			metricsMock := &fakeDecayMetrics{}
 			ctrl := NewDecayController(&Tracker{}, nil, metricsMock, store, fakeClock)
 
-			for i := range tc.loops {
-				fakeClock.SetTime(t0.Add(time.Duration(i) * 10 * time.Second))
+			var gotLastHeartbeats []time.Time
+			for _, offset := range tc.loopOffsets {
+				fakeClock.SetTime(t0.Add(offset))
 				ctrl.Multiplier(ekFamily, "", tc.laStrategy)
 				ctrl.Reconcile(t.Context(), activeRequests, activeRequests, map[string]strategy.LookaheadPodStrategy{ekFamily: tc.laStrategy})
+				got, err := store.load(t.Context())
+				if err != nil {
+					t.Fatalf("store.load() [%s] at +%v failed: %v", tc.desc, offset, err)
+				}
+				if got != nil {
+					gotLastHeartbeats = append(gotLastHeartbeats, got.LastHeartbeatTime)
+				}
 			}
 
-			if createCalls != tc.wantCreateCalls {
-				t.Errorf("DecayController.Reconcile() [%s] create calls = %d, want %d", tc.desc, createCalls, tc.wantCreateCalls)
+			if writeCalls != tc.wantWriteCalls {
+				t.Errorf("DecayController.Reconcile() [%s] write calls = %d, want %d", tc.desc, writeCalls, tc.wantWriteCalls)
 			}
-			got, err := store.load(t.Context())
-			if err != nil {
-				t.Fatalf("store.load() [%s] failed: %v", tc.desc, err)
-			}
-			if (got != nil) != tc.wantPersisted {
-				t.Errorf("store.load() [%s] persisted = %v, want %v", tc.desc, got != nil, tc.wantPersisted)
+			if diff := cmp.Diff(tc.wantLastHeartbeats, gotLastHeartbeats, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("store.load() [%s] LastHeartbeatTimes diff (-want +got):\n%s", tc.desc, diff)
 			}
 			if diff := cmp.Diff(tc.wantSyncErrors, metricsMock.syncErrors, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("DecayController.Reconcile() [%s] syncErrors diff (-want +got):\n%s", tc.desc, diff)

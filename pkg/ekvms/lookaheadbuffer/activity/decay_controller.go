@@ -21,6 +21,7 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/util/flowcontrol"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
@@ -35,6 +36,10 @@ const (
 
 	stateSyncOpRead  = "read"
 	stateSyncOpWrite = "write"
+
+	initialWriteBackoff  = time.Minute
+	maxWriteBackoff      = 30 * time.Minute
+	stateWriteBackoffKey = "state-write"
 )
 
 // DecayController evaluates the activity-aware lookahead decay stage and capacity multiplier per
@@ -45,17 +50,18 @@ type DecayController struct {
 	clusterInfoProvider clusterInfoProvider
 	metrics             decayMetrics
 	store               *ConfigMapStore
-	clock               clock.PassiveClock
+	clock               clock.Clock
 
 	states         map[workloadKey]*workloadDecayState
 	reportedStages sets.Set[decayStageKey]
 	loaded         bool
 	lastPersisted  *PersistedState
+	writeBackoff   *flowcontrol.Backoff
 }
 
 // NewDecayController returns a new initialized DecayController.
 // store is optional; when nil, decay state is kept in memory only.
-func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metrics decayMetrics, store *ConfigMapStore, c clock.PassiveClock) *DecayController {
+func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metrics decayMetrics, store *ConfigMapStore, c clock.Clock) *DecayController {
 	if c == nil {
 		c = clock.RealClock{}
 	}
@@ -67,6 +73,7 @@ func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metri
 		clock:               c,
 		states:              make(map[workloadKey]*workloadDecayState),
 		reportedStages:      sets.New[decayStageKey](),
+		writeBackoff:        newWriteBackoff(c),
 	}
 }
 
@@ -269,7 +276,7 @@ func (c *DecayController) restoreStates(workloads map[string]map[string]Persiste
 }
 
 func (c *DecayController) persistState(ctx context.Context, now time.Time, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
-	if c.store == nil {
+	if c.store == nil || c.writeBackoff.IsInBackOffSinceUpdate(stateWriteBackoffKey, now) {
 		return
 	}
 	snapshot := c.buildSnapshot(now, limitedRequests)
@@ -288,11 +295,13 @@ func (c *DecayController) persistState(ctx context.Context, now time.Time, limit
 		if c.metrics != nil {
 			c.metrics.RegisterLookaheadStateSyncError(stateSyncOpWrite)
 		}
-		klog.Warningf("%s Failed to persist lookahead activity state to ConfigMap %s/%s: %v",
-			decayLogPrefix, c.store.namespace, c.store.name, err)
+		c.writeBackoff.Next(stateWriteBackoffKey, now)
+		klog.Warningf("%s Failed to persist lookahead activity state to ConfigMap %s/%s (retrying after %v): %v",
+			decayLogPrefix, c.store.namespace, c.store.name, c.writeBackoff.Get(stateWriteBackoffKey), err)
 		return
 	}
 	c.lastPersisted = &snapshot
+	c.writeBackoff.Reset(stateWriteBackoffKey)
 }
 
 func (c *DecayController) buildSnapshot(now time.Time, limitedRequests map[string]map[string]apiv1.ResourceList) PersistedState {
@@ -318,6 +327,16 @@ func (c *DecayController) buildSnapshot(now time.Time, limitedRequests map[strin
 		LastHeartbeatTime: now,
 		Workloads:         workloads,
 	}
+}
+
+func newWriteBackoff(c clock.Clock) *flowcontrol.Backoff {
+	backoff := flowcontrol.NewBackOff(initialWriteBackoff, maxWriteBackoff)
+	backoff.Clock = c
+	// Disable idle expiry so backoff resets only after a successful write.
+	backoff.HasExpiredFunc = func(_, _ time.Time, _ time.Duration) bool {
+		return false
+	}
+	return backoff
 }
 
 func minHeartbeatInterval(workloads map[string]map[string]PersistedEntry, enabledStrategies map[string]strategy.LookaheadPodStrategy) time.Duration {
