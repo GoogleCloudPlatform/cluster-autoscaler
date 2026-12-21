@@ -38,16 +38,18 @@ const (
 	// DefaultCPUBaselineSmoothingMinutes is the default smoothing window length for lowering the
 	// Signal 2 CPU baseline after a scale-down.
 	DefaultCPUBaselineSmoothingMinutes = 15
+	// DefaultHeartbeatIntervalMinutes is the default interval between periodic ConfigMap state
+	// writes used to persist lookahead activity state across CA restarts.
+	DefaultHeartbeatIntervalMinutes = 60
 )
 
 // ActivityAwareConfig configures activity-aware decay of the lookahead buffer.
 // See go/gke-ek-lookahead-activity-awareness.
-// TODO(b/595956512): Add HeartbeatIntervalMinutes and decay stage spacing validation once
-// ConfigMap state persistence is implemented.
 type ActivityAwareConfig struct {
 	Enabled                     bool `json:"enabled"`
 	ActivityThresholdMilliCPU   int  `json:"activityThresholdMilliCpu,omitempty"`
 	CPUBaselineSmoothingMinutes int  `json:"cpuBaselineSmoothingMinutes,omitempty"`
+	HeartbeatIntervalMinutes    int  `json:"heartbeatIntervalMinutes,omitempty"`
 	// DecayStages defines the inactivity decay progression (Stage 1..N; Stage 0 is implicitly 100%).
 	// InactivityHours must be strictly increasing, and multipliers must be strictly decreasing in [0.0, 1.0).
 	DecayStages []DecayStage `json:"decayStages,omitempty"`
@@ -125,6 +127,9 @@ func (c *ActivityAwareConfig) applyDefaults() {
 	if c.CPUBaselineSmoothingMinutes == 0 {
 		c.CPUBaselineSmoothingMinutes = DefaultCPUBaselineSmoothingMinutes
 	}
+	if c.HeartbeatIntervalMinutes == 0 {
+		c.HeartbeatIntervalMinutes = DefaultHeartbeatIntervalMinutes
+	}
 }
 
 func (lps *LookaheadPodStrategy) validate() error {
@@ -161,9 +166,13 @@ func (c *ActivityAwareConfig) validate() error {
 	if c.CPUBaselineSmoothingMinutes <= 0 {
 		return errors.New("cpuBaselineSmoothingMinutes must be positive")
 	}
+	if c.HeartbeatIntervalMinutes <= 0 {
+		return errors.New("heartbeatIntervalMinutes must be positive")
+	}
 	if len(c.DecayStages) == 0 {
 		return errors.New("decayStages must not be empty when activityAwareConfig is enabled")
 	}
+	heartbeatInterval := time.Duration(c.HeartbeatIntervalMinutes) * time.Minute
 	for i, stage := range c.DecayStages {
 		if stage.InactivityHours <= 0 {
 			return fmt.Errorf("decayStages[%d].inactivityHours must be positive, got %d", i, stage.InactivityHours)
@@ -171,14 +180,21 @@ func (c *ActivityAwareConfig) validate() error {
 		if math.IsNaN(stage.Multiplier) || stage.Multiplier < 0.0 || stage.Multiplier >= 1.0 {
 			return fmt.Errorf("decayStages[%d].multiplier must be in [0.0, 1.0), got %v", i, stage.Multiplier)
 		}
-		if i > 0 {
-			prev := c.DecayStages[i-1]
-			if stage.InactivityHours <= prev.InactivityHours {
-				return fmt.Errorf("decayStages[%d].inactivityHours (%d) must be strictly greater than previous stage (%d)", i, stage.InactivityHours, prev.InactivityHours)
+		if i == 0 {
+			if time.Duration(stage.InactivityHours)*time.Hour < heartbeatInterval {
+				return fmt.Errorf("decayStages[0].inactivityHours (%dh) must be at least heartbeatIntervalMinutes (%dm)", stage.InactivityHours, c.HeartbeatIntervalMinutes)
 			}
-			if stage.Multiplier >= prev.Multiplier {
-				return fmt.Errorf("decayStages[%d].multiplier (%v) must be strictly less than previous stage (%v)", i, stage.Multiplier, prev.Multiplier)
-			}
+			continue
+		}
+		prev := c.DecayStages[i-1]
+		if stage.InactivityHours <= prev.InactivityHours {
+			return fmt.Errorf("decayStages[%d].inactivityHours (%d) must be strictly greater than previous stage (%d)", i, stage.InactivityHours, prev.InactivityHours)
+		}
+		if time.Duration(stage.InactivityHours-prev.InactivityHours)*time.Hour < heartbeatInterval {
+			return fmt.Errorf("decayStages[%d].inactivityHours gap (%dh) must be at least heartbeatIntervalMinutes (%dm)", i, stage.InactivityHours-prev.InactivityHours, c.HeartbeatIntervalMinutes)
+		}
+		if stage.Multiplier >= prev.Multiplier {
+			return fmt.Errorf("decayStages[%d].multiplier (%v) must be strictly less than previous stage (%v)", i, stage.Multiplier, prev.Multiplier)
 		}
 	}
 	return nil
