@@ -46,6 +46,7 @@ type DecayController struct {
 
 	states         map[workloadKey]*workloadDecayState
 	reportedStages sets.Set[decayStageKey]
+	loaded         bool
 	lastPersisted  *PersistedState
 }
 
@@ -64,6 +65,36 @@ func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metri
 		states:              make(map[workloadKey]*workloadDecayState),
 		reportedStages:      sets.New[decayStageKey](),
 	}
+}
+
+// Load recovers decay and activity state once from the ConfigMap store when at least one family
+// in enabledStrategies has activity-aware lookahead enabled. It is a no-op after the first load
+// attempt or when store is nil, and fails open on read errors.
+func (c *DecayController) Load(ctx context.Context, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
+	if c == nil || c.store == nil || c.loaded || !hasActivityAwareStrategy(enabledStrategies) {
+		return
+	}
+
+	c.loaded = true
+	state, err := c.store.load(ctx)
+	if err != nil {
+		klog.Warningf("%s Failed to load persisted lookahead activity state, starting fresh: %v", decayLogPrefix, err)
+		return
+	}
+	if state == nil {
+		return
+	}
+
+	c.restoreStates(state.Workloads, enabledStrategies)
+	c.tracker.restoreSnapshot(state.Workloads, enabledStrategies)
+
+	if now := c.clock.Now(); state.LastHeartbeatTime.After(now) {
+		state.LastHeartbeatTime = now
+	}
+	c.lastPersisted = state
+
+	klog.Infof("%s Recovered %d workload separations from ConfigMap %s/%s (lastHeartbeat=%v)",
+		decayLogPrefix, len(c.states), c.store.namespace, c.store.name, state.LastHeartbeatTime)
 }
 
 // Multiplier evaluates the current decay stage for (machineFamily, workloadID) and returns its
@@ -211,6 +242,25 @@ func (c *DecayController) updateStage(key workloadKey, state *workloadDecayState
 		decayLogPrefix, key.workloadID, key.machineFamily, prevStage, targetStage, multiplier, trigger)
 }
 
+func (c *DecayController) restoreStates(workloads map[string]map[string]PersistedEntry, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
+	for family, byWorkload := range workloads {
+		laStrategy := enabledStrategies[family]
+		if !laStrategy.HasActivityAwareConfig() {
+			continue
+		}
+		for workloadID, entry := range byWorkload {
+			if entry.FirstSeen.IsZero() {
+				continue
+			}
+			key := workloadKey{machineFamily: family, workloadID: workloadID}
+			c.states[key] = &workloadDecayState{
+				stage:     max(entry.Stage, fullCapacityStage),
+				firstSeen: entry.FirstSeen,
+			}
+		}
+	}
+}
+
 func (c *DecayController) persistState(ctx context.Context, now time.Time, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
 	if c.store == nil {
 		return
@@ -276,6 +326,15 @@ func minHeartbeatInterval(workloads map[string]map[string]PersistedEntry, enable
 		}
 	}
 	return minInterval
+}
+
+func hasActivityAwareStrategy(enabledStrategies map[string]strategy.LookaheadPodStrategy) bool {
+	for _, laStrategy := range enabledStrategies {
+		if laStrategy.HasActivityAwareConfig() {
+			return true
+		}
+	}
+	return false
 }
 
 func workloadsEqual(a, b map[string]map[string]PersistedEntry) bool {

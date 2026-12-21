@@ -1240,6 +1240,13 @@ func TestProcess(t *testing.T) {
 				},
 				wantDecay: &decayExpectation{
 					multiplier: 0.67,
+					wantLoadCalls: []map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{
+						{
+							machinetypes.EK.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+							machinetypes.E4A.Name(): {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+							machinetypes.E4.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+						},
+					},
 					wantMultiplierCalls: []decayMultiplierCall{
 						{
 							machineFamily: family,
@@ -1332,6 +1339,13 @@ func TestProcess(t *testing.T) {
 				unschedulablePods:     []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 				wantDecay: &decayExpectation{
 					multiplier: 0.67,
+					wantLoadCalls: []map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{
+						{
+							machinetypes.EK.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+							machinetypes.E4A.Name(): {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+							machinetypes.E4.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+						},
+					},
 					wantReconcileCalls: []decayReconcileCall{
 						{
 							activeRequests: map[string]map[string]apiv1.ResourceList{
@@ -1406,6 +1420,13 @@ func TestProcess(t *testing.T) {
 				unschedulablePods:     []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
 				wantDecay: &decayExpectation{
 					multiplier: 1.0,
+					wantLoadCalls: []map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{
+						{
+							machinetypes.EK.Name():  {Status: lookaheadbuffer_strategy.Enabled},
+							machinetypes.E4A.Name(): {Status: lookaheadbuffer_strategy.Enabled},
+							machinetypes.E4.Name():  {Status: lookaheadbuffer_strategy.Enabled},
+						},
+					},
 					wantMultiplierCalls: []decayMultiplierCall{
 						{
 							machineFamily: family,
@@ -1802,8 +1823,10 @@ func TestProcess(t *testing.T) {
 				assert.Emptyf(t, diff, "p.Process(%q) RecordRequestedCPU calls diff (-want +got):\n%s", tc.desc, diff)
 			}
 			if decayCtrl != nil {
+				diff := cmp.Diff(tc.wantDecay.wantLoadCalls, decayCtrl.loadCalls, cmpopts.EquateEmpty())
+				assert.Emptyf(t, diff, "p.Process(%q) Load calls diff (-want +got):\n%s", tc.desc, diff)
 				assert.ElementsMatch(t, tc.wantDecay.wantMultiplierCalls, decayCtrl.multiplierCalls)
-				diff := cmp.Diff(tc.wantDecay.wantPodMultipliers, laPodProvider.multipliers, cmpopts.EquateEmpty())
+				diff = cmp.Diff(tc.wantDecay.wantPodMultipliers, laPodProvider.multipliers, cmpopts.EquateEmpty())
 				assert.Emptyf(t, diff, "p.Process(%q) PodProvider multipliers diff (-want +got):\n%s", tc.desc, diff)
 				diff = cmp.Diff(tc.wantDecay.wantReconcileCalls, decayCtrl.reconcileCalls, cmp.AllowUnexported(decayReconcileCall{}))
 				assert.Emptyf(t, diff, "p.Process(%q) Reconcile calls diff (-want +got):\n%s", tc.desc, diff)
@@ -2330,6 +2353,7 @@ func (f *fakeActivityTracker) RecordRequestedCPU(requestsByFamily map[string]map
 
 type decayExpectation struct {
 	multiplier          float64
+	wantLoadCalls       []map[string]lookaheadbuffer_strategy.LookaheadPodStrategy
 	wantMultiplierCalls []decayMultiplierCall
 	wantPodMultipliers  map[string]float64
 	wantReconcileCalls  []decayReconcileCall
@@ -2349,8 +2373,13 @@ type decayReconcileCall struct {
 
 type fakeDecayController struct {
 	multiplier      float64
+	loadCalls       []map[string]lookaheadbuffer_strategy.LookaheadPodStrategy
 	multiplierCalls []decayMultiplierCall
 	reconcileCalls  []decayReconcileCall
+}
+
+func (f *fakeDecayController) Load(_ context.Context, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) {
+	f.loadCalls = append(f.loadCalls, maps.Clone(enabledStrategies))
 }
 
 func (f *fakeDecayController) Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64 {

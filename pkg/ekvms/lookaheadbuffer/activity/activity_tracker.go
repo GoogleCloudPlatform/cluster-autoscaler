@@ -202,11 +202,7 @@ func (t *Tracker) RecordRequestedCPU(requestsByFamily map[string]map[string]apiv
 		if thresholdMilliCPU <= 0 {
 			thresholdMilliCPU = strategy.DefaultActivityThresholdMilliCPU
 		}
-		smoothingMinutes := cfg.CPUBaselineSmoothingMinutes
-		if smoothingMinutes <= 0 {
-			smoothingMinutes = strategy.DefaultCPUBaselineSmoothingMinutes
-		}
-		smoothingTTL := time.Duration(smoothingMinutes) * time.Minute
+		smoothingTTL := cpuBaselineSmoothingTTL(cfg)
 
 		for workloadID, resources := range requestsByFamily[family] {
 			t.recordWorkloadCPU(cpuObservation{
@@ -366,6 +362,40 @@ func (t *Tracker) populateSnapshot(workloads map[string]map[string]PersistedEntr
 			byWorkload[workloadID] = entry
 		}
 	}
+}
+
+func (t *Tracker) restoreSnapshot(workloads map[string]map[string]PersistedEntry, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
+	if t == nil || len(workloads) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for family, byWorkload := range workloads {
+		laStrategy := enabledStrategies[family]
+		if !laStrategy.HasActivityAwareConfig() {
+			continue
+		}
+		smoothingTTL := cpuBaselineSmoothingTTL(laStrategy.ActivityAwareConfig)
+		for workloadID, entry := range byWorkload {
+			key := workloadKey{machineFamily: family, workloadID: workloadID}
+			if !entry.LastActivityTime.IsZero() {
+				t.latestEvents[key] = WorkloadState{
+					LastActivityTime: entry.LastActivityTime,
+					LastTrigger:      entry.LastTrigger,
+				}
+			}
+			if entry.LastRecordedCPUMilli > 0 {
+				t.userPodsCPUBaselines[key] = newCPUBaseline(t.clock, smoothingTTL, entry.LastRecordedCPUMilli)
+			}
+		}
+	}
+}
+
+func cpuBaselineSmoothingTTL(cfg *strategy.ActivityAwareConfig) time.Duration {
+	if cfg != nil && cfg.CPUBaselineSmoothingMinutes > 0 {
+		return time.Duration(cfg.CPUBaselineSmoothingMinutes) * time.Minute
+	}
+	return time.Duration(strategy.DefaultCPUBaselineSmoothingMinutes) * time.Minute
 }
 
 // cpuBaseline tracks Signal 2's private CPU baseline and smoothing window for a workload separation.

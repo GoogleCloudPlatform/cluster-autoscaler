@@ -101,6 +101,7 @@ type activityTracker interface {
 // decayController evaluates per-workload lookahead decay multipliers and prunes stale decay
 // state once per autoscaling loop.
 type decayController interface {
+	Load(ctx context.Context, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy)
 	Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64
 	Reconcile(ctx context.Context, activeRequests, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy)
 }
@@ -236,6 +237,9 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 			// Autopilot ("") stays exempt and Standard default-ComputeClass clusters obey the workload-separation limit.
 			requests[machinetypes.EK.Name()] = map[string]apiv1.ResourceList{workloadID: {}}
 		}
+	}
+	if p.decayController != nil {
+		p.decayController.Load(ctx, enabledStrategies)
 	}
 	if p.activityTracker != nil {
 		p.activityTracker.RecordRequestedCPU(requests)
