@@ -22,11 +22,11 @@ import (
 
 	// Blank imports to retain Karpenter dependencies in go.mod and vendor/
 	// before the full integration is wired up.
-	// TODO(b/598494125): Re-add pkg/cloudprovider, pkg/controllers/provisioning,
-	// and pkg/controllers/state once sigs.k8s.io/karpenter supports Kubernetes 1.38
-	// (DeviceCounterConsumption.Counters changed from Counter to CounterRequirement).
 	_ "sigs.k8s.io/karpenter/pkg/apis/autoscaling/v1beta1"
 	_ "sigs.k8s.io/karpenter/pkg/apis/v1"
+	_ "sigs.k8s.io/karpenter/pkg/cloudprovider"
+	_ "sigs.k8s.io/karpenter/pkg/controllers/provisioning"
+	_ "sigs.k8s.io/karpenter/pkg/controllers/state"
 	_ "sigs.k8s.io/karpenter/pkg/operator/options"
 )
 

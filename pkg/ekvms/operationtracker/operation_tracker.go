@@ -31,7 +31,6 @@ import (
 	"k8s.io/client-go/informers"
 	clientset "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/util/consistency"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
@@ -43,6 +42,7 @@ import (
 	ekvms_utils "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/utils"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
 	"k8s.io/klog/v2"
+	consistencyutil "k8s.io/kubernetes/pkg/controller/util/consistency"
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
 )
@@ -226,7 +226,7 @@ type operationTracker struct {
 	nodeStateManager                 nodeStateManager
 	nodesBeingProcessed              nodetracker.Interface
 	vmStateCache                     *vmStateCache
-	consistencyStore                 consistency.ConsistencyStore
+	consistencyStore                 consistencyutil.ConsistencyStore
 	reconcileNodeStateRequeueBackoff time.Duration
 	cacheStaleRequeueBackoff         time.Duration
 	cacheStaleTimeout                time.Duration
@@ -245,7 +245,7 @@ func New(clientSet clientset.Interface, informerFactory informers.SharedInformer
 
 // newOperationTracker builds and returns a new operationTracker instance.
 func newOperationTracker(clientSet clientset.Interface, informerFactory informers.SharedInformerFactory, provider cloudProvider, nodeStateManager nodeStateManager, metrics resizeMetrics, sizeCalculator calculator.Calculator, workers int, fixerEnabled bool, fixerInterval time.Duration, clock clock.PassiveClock, optionsTracker *tracking.OptionsTracker) *operationTracker {
-	store := consistency.NewConsistencyStore(map[schema.GroupResource]consistency.LastSyncRVGetter{
+	store := consistencyutil.NewConsistencyStore(map[schema.GroupResource]consistencyutil.LastSyncRVGetter{
 		{Resource: "nodes"}: informerFactory.Core().V1().Nodes().Informer().GetStore(),
 	})
 

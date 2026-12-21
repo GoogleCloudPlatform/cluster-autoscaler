@@ -37,7 +37,6 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	client_testing "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/util/consistency"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
@@ -50,6 +49,7 @@ import (
 	ekvmtypes "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/types"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/metrics"
+	consistencyutil "k8s.io/kubernetes/pkg/controller/util/consistency"
 	"k8s.io/kubernetes/pkg/util/taints"
 	clock "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
@@ -2973,7 +2973,7 @@ type cacheStaleTestFixture struct {
 	node             *v1.Node
 	fakeClient       *fake.Clientset
 	rvGetter         *fakeRVGetter
-	consistencyStore consistency.ConsistencyStore
+	consistencyStore consistencyutil.ConsistencyStore
 	testClock        *clock.FakeClock
 	nodeStateManager nodeStateManager
 	ot               *operationTracker
@@ -2988,7 +2988,7 @@ func setupCacheStaleTest(initialAPIServerNodes ...runtime.Object) *cacheStaleTes
 	fakeClient := fake.NewSimpleClientset(initialAPIServerNodes...)
 
 	rvGetter := &fakeRVGetter{rv: "1"}
-	consistencyStore := consistency.NewConsistencyStore(map[schema.GroupResource]consistency.LastSyncRVGetter{
+	consistencyStore := consistencyutil.NewConsistencyStore(map[schema.GroupResource]consistencyutil.LastSyncRVGetter{
 		{Resource: "nodes"}: rvGetter,
 	})
 	consistencyStore.WroteAt(types.NamespacedName{Name: node.Name}, node.UID, schema.GroupResource{Resource: "nodes"}, "2")
