@@ -155,6 +155,21 @@ def commit_exists(commit: str) -> bool:
     return True
 
 
+def workflow_files(ref: str) -> dict[str, str]:
+    """Returns {path: sha} of .github/workflows at ref."""
+    try:
+        return {entry["path"]: entry["sha"] for entry in gh_api(f"repos/{REPO}/contents/.github/workflows?ref={ref}")}
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        return {}
+
+
+def workflows_differing_from_main(commit: str) -> list[str]:
+    main = workflow_files("main")
+    return sorted(path for path, sha in workflow_files(commit).items() if main.get(path) != sha)
+
+
 @dataclasses.dataclass(frozen=True)
 class Plan:
     """The delta between GitHub and the manifest"""
@@ -209,6 +224,15 @@ def make_plan(releases: list[Release], existing_tags: dict[str, str]) -> Plan:
         if release.tag not in existing_tags:
             if not commit_exists(release.github_commit):
                 raise versions.ErrorOccurred(f"{release.tag}: commit {release.github_commit} does not exist in {REPO}")
+            # GitHub rejects such tags from GITHUB_TOKEN with HTTP 403, fail before changing anything.
+            differing = workflows_differing_from_main(release.github_commit)
+            if differing:
+                raise versions.ErrorOccurred(
+                    f"{release.tag}: workflows differ from main ({', '.join(differing)}), so GITHUB_TOKEN cannot "
+                    "create the tag. Create it with a token that has the workflows permission, then rerun:\n"
+                    f"  gh api -X POST repos/{REPO}/git/refs -f ref=refs/tags/{release.tag} "
+                    f"-f sha={release.github_commit}"
+                )
             missing_tags.append(release)
 
         if release.github_state is release.state:
