@@ -32,6 +32,9 @@ const (
 	fullCapacityStage = 0
 	// fullCapacityMultiplier is the Stage 0 multiplier (100% of tier lookahead capacity).
 	fullCapacityMultiplier = 1.0
+
+	stateSyncOpRead  = "read"
+	stateSyncOpWrite = "write"
 )
 
 // DecayController evaluates the activity-aware lookahead decay stage and capacity multiplier per
@@ -78,6 +81,9 @@ func (c *DecayController) Load(ctx context.Context, enabledStrategies map[string
 	c.loaded = true
 	state, err := c.store.load(ctx)
 	if err != nil {
+		if c.metrics != nil {
+			c.metrics.RegisterLookaheadStateSyncError(stateSyncOpRead)
+		}
 		klog.Warningf("%s Failed to load persisted lookahead activity state, starting fresh: %v", decayLogPrefix, err)
 		return
 	}
@@ -201,6 +207,7 @@ type clusterInfoProvider interface {
 type decayMetrics interface {
 	UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int)
 	RegisterLookaheadDecayStageTransition(machineFamily string, fromStage, toStage int, trigger string)
+	RegisterLookaheadStateSyncError(operation string)
 }
 
 type decayStageKey struct {
@@ -278,6 +285,9 @@ func (c *DecayController) persistState(ctx context.Context, now time.Time, limit
 		}
 	}
 	if err := c.store.save(ctx, snapshot); err != nil {
+		if c.metrics != nil {
+			c.metrics.RegisterLookaheadStateSyncError(stateSyncOpWrite)
+		}
 		klog.Warningf("%s Failed to persist lookahead activity state to ConfigMap %s/%s: %v",
 			decayLogPrefix, c.store.namespace, c.store.name, err)
 		return

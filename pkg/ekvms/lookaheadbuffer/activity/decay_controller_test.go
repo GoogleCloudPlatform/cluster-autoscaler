@@ -224,6 +224,7 @@ func TestDecayControllerLoad(t *testing.T) {
 		wantStates        map[workloadKey]*workloadDecayState
 		wantEvents        map[workloadKey]WorkloadState
 		wantCPUBaselines  map[workloadKey]int64
+		wantSyncErrors    map[string]int
 	}{
 		{
 			desc:              "loaded false and empty state recovers valid ConfigMap",
@@ -264,11 +265,12 @@ func TestDecayControllerLoad(t *testing.T) {
 			wantLoaded:    true,
 		},
 		{
-			desc:         "loaded false and empty state with invalid JSON sets loaded and keeps state empty",
-			configMap:    invalidCM,
-			strategies:   v3Strategies,
-			wantLoaded:   true,
-			wantGetCalls: 1,
+			desc:           "loaded false and empty state with invalid JSON sets loaded, increments read error, and keeps state empty",
+			configMap:      invalidCM,
+			strategies:     v3Strategies,
+			wantLoaded:     true,
+			wantGetCalls:   1,
+			wantSyncErrors: map[string]int{stateSyncOpRead: 1},
 		},
 		{
 			desc:          "loaded true and non-empty state with invalid JSON returns early without modifying state",
@@ -284,11 +286,12 @@ func TestDecayControllerLoad(t *testing.T) {
 			},
 		},
 		{
-			desc:         "loaded false with API Get error fails open and sets loaded",
-			getErr:       apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, DefaultStateConfigMapName, nil),
-			strategies:   v3Strategies,
-			wantLoaded:   true,
-			wantGetCalls: 1,
+			desc:           "loaded false with API Get error fails open and sets loaded",
+			getErr:         apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, DefaultStateConfigMapName, nil),
+			strategies:     v3Strategies,
+			wantLoaded:     true,
+			wantGetCalls:   1,
+			wantSyncErrors: map[string]int{stateSyncOpRead: 1},
 		},
 		{
 			desc:              "loaded false with empty workloads and old lastHeartbeatTime preserves heartbeat and empty state",
@@ -328,7 +331,8 @@ func TestDecayControllerLoad(t *testing.T) {
 			fakeClock := fakeclock.NewFakePassiveClock(t0)
 			tracker := NewTracker(nil, nil, nil, nil, taints.TaintConfig{}, fakeClock)
 			store := NewConfigMapStore(client, metav1.NamespaceSystem, DefaultStateConfigMapName)
-			ctrl := NewDecayController(tracker, nil, nil, store, fakeClock)
+			metricsMock := &fakeDecayMetrics{}
+			ctrl := NewDecayController(tracker, nil, metricsMock, store, fakeClock)
 			ctrl.loaded = tc.initialLoaded
 			for k, st := range tc.initialStates {
 				copied := *st
@@ -362,6 +366,9 @@ func TestDecayControllerLoad(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.wantCPUBaselines, gotBaselines, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("DecayController.Load() [%s] cpuBaselines diff (-want +got):\n%s", tc.desc, diff)
+			}
+			if diff := cmp.Diff(tc.wantSyncErrors, metricsMock.syncErrors, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("DecayController.Load() [%s] syncErrors diff (-want +got):\n%s", tc.desc, diff)
 			}
 		})
 	}
@@ -1598,6 +1605,7 @@ func TestDecayControllerPersistEdgeCases(t *testing.T) {
 		loops            int
 		wantCreateCalls  int
 		wantPersisted    bool
+		wantSyncErrors   map[string]int
 	}{
 		{
 			desc:       "V2 strategy makes zero ConfigMap writes",
@@ -1611,6 +1619,7 @@ func TestDecayControllerPersistEdgeCases(t *testing.T) {
 			loops:            2,
 			wantCreateCalls:  2,
 			wantPersisted:    true,
+			wantSyncErrors:   map[string]int{stateSyncOpWrite: 1},
 		},
 		{
 			desc:             "persistent write error fails open and retries each loop",
@@ -1618,6 +1627,7 @@ func TestDecayControllerPersistEdgeCases(t *testing.T) {
 			failFirstNCreate: 2,
 			loops:            2,
 			wantCreateCalls:  2,
+			wantSyncErrors:   map[string]int{stateSyncOpWrite: 2},
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
@@ -1632,7 +1642,8 @@ func TestDecayControllerPersistEdgeCases(t *testing.T) {
 			})
 			fakeClock := fakeclock.NewFakePassiveClock(t0)
 			store := NewConfigMapStore(client, metav1.NamespaceSystem, DefaultStateConfigMapName)
-			ctrl := NewDecayController(&Tracker{}, nil, nil, store, fakeClock)
+			metricsMock := &fakeDecayMetrics{}
+			ctrl := NewDecayController(&Tracker{}, nil, metricsMock, store, fakeClock)
 
 			for i := range tc.loops {
 				fakeClock.SetTime(t0.Add(time.Duration(i) * 10 * time.Second))
@@ -1649,6 +1660,9 @@ func TestDecayControllerPersistEdgeCases(t *testing.T) {
 			}
 			if (got != nil) != tc.wantPersisted {
 				t.Errorf("store.load() [%s] persisted = %v, want %v", tc.desc, got != nil, tc.wantPersisted)
+			}
+			if diff := cmp.Diff(tc.wantSyncErrors, metricsMock.syncErrors, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("DecayController.Reconcile() [%s] syncErrors diff (-want +got):\n%s", tc.desc, diff)
 			}
 		})
 	}
@@ -1672,6 +1686,7 @@ type transitionMetricKey struct {
 type fakeDecayMetrics struct {
 	stages      map[decayStageKey]int
 	transitions map[transitionMetricKey]int
+	syncErrors  map[string]int
 }
 
 func (f *fakeDecayMetrics) UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int) {
@@ -1691,4 +1706,11 @@ func (f *fakeDecayMetrics) RegisterLookaheadDecayStageTransition(machineFamily s
 		toStage:       toStage,
 		trigger:       trigger,
 	}]++
+}
+
+func (f *fakeDecayMetrics) RegisterLookaheadStateSyncError(operation string) {
+	if f.syncErrors == nil {
+		f.syncErrors = make(map[string]int)
+	}
+	f.syncErrors[operation]++
 }
