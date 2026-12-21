@@ -102,7 +102,7 @@ type activityTracker interface {
 // state once per autoscaling loop.
 type decayController interface {
 	Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64
-	Reconcile(activeRequests map[string]map[string]apiv1.ResourceList)
+	Reconcile(activeRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy)
 }
 
 // LookaheadPodInjectionProcessor injects lookahead pods to unschedulable pods.
@@ -215,7 +215,7 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 			p.activityTracker.RecordRequestedCPU(nil)
 		}
 		if p.decayController != nil {
-			p.decayController.Reconcile(nil)
+			p.decayController.Reconcile(nil, nil)
 		}
 		p.emitLookaheadPodsCountMetric(nil)
 		return unschedulablePods, nil
@@ -245,11 +245,11 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 	// and they are not backfilled by smaller requests.
 	topRequests = p.filterBackedOffWorkloads(topRequests)
 	lookaheadPods := p.createLookaheadPods(autoscalingCtx, topRequests, enabledStrategies)
-	// Reconcile against full requests for activity-aware families (not topRequests) so temporarily
-	// limited or churn-backed-off workload separations keep their decay state (firstSeen and stage)
-	// until they leave the cluster, while families without activityAwareConfig are pruned immediately.
+	// Reconcile against full requests (not topRequests) so temporarily limited or
+	// churn-backed-off workload separations keep their decay state (firstSeen and stage) until
+	// they leave the cluster, while families without activityAwareConfig are pruned immediately.
 	if p.decayController != nil {
-		p.decayController.Reconcile(filterOutNonActivityAware(requests, enabledStrategies))
+		p.decayController.Reconcile(requests, enabledStrategies)
 	}
 
 	p.emitLookaheadPodsCountMetric(lookaheadPods)
@@ -279,21 +279,6 @@ func (p *LookaheadPodInjectionProcessor) filterBackedOffWorkloads(requestsPerMac
 		}
 	}
 	return requestsPerMachineFamilyPerWorkloadID
-}
-
-func filterOutNonActivityAware(requests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) map[string]map[string]apiv1.ResourceList {
-	var filtered map[string]map[string]apiv1.ResourceList
-	for family, byWorkload := range requests {
-		laStrategy := enabledStrategies[family]
-		if !laStrategy.HasActivityAwareConfig() {
-			continue
-		}
-		if filtered == nil {
-			filtered = make(map[string]map[string]apiv1.ResourceList)
-		}
-		filtered[family] = byWorkload
-	}
-	return filtered
 }
 
 func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) map[string]map[string]apiv1.ResourceList {

@@ -489,21 +489,40 @@ func TestDecayControllerReconcile(t *testing.T) {
 	laStrategy := enabledActivityStrategy()
 
 	for _, tc := range []struct {
-		desc           string
-		activeRequests map[string]map[string]apiv1.ResourceList
-		wantKeys       map[workloadKey]bool
+		desc              string
+		activeRequests    map[string]map[string]apiv1.ResourceList
+		enabledStrategies map[string]strategy.LookaheadPodStrategy
+		wantKeys          map[workloadKey]bool
 	}{
 		{
 			desc: "prunes disappeared workload and disabled family while keeping active workload",
 			activeRequests: map[string]map[string]apiv1.ResourceList{
 				ekFamily: {"": {}},
 			},
+			enabledStrategies: map[string]strategy.LookaheadPodStrategy{
+				ekFamily: laStrategy,
+			},
 			wantKeys: map[workloadKey]bool{ekDefaultKey: true},
 		},
 		{
-			desc:           "nil activeRequests prunes all tracked states",
-			activeRequests: nil,
-			wantKeys:       map[workloadKey]bool{},
+			desc: "prunes family switched from V3 to V2 even when requests remain active",
+			activeRequests: map[string]map[string]apiv1.ResourceList{
+				ekFamily:  {"": {}},
+				e4aFamily: {"": {}},
+			},
+			enabledStrategies: map[string]strategy.LookaheadPodStrategy{
+				ekFamily:  laStrategy,
+				e4aFamily: {Status: strategy.Enabled},
+			},
+			wantKeys: map[workloadKey]bool{ekDefaultKey: true},
+		},
+		{
+			desc: "nil activeRequests prunes all tracked states",
+			enabledStrategies: map[string]strategy.LookaheadPodStrategy{
+				ekFamily:  laStrategy,
+				e4aFamily: laStrategy,
+			},
+			wantKeys: map[workloadKey]bool{},
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
@@ -512,7 +531,7 @@ func TestDecayControllerReconcile(t *testing.T) {
 			ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
 			ctrl.Multiplier(e4aFamily, "", laStrategy)
 
-			ctrl.Reconcile(tc.activeRequests)
+			ctrl.Reconcile(tc.activeRequests, tc.enabledStrategies)
 
 			gotKeys := make(map[workloadKey]bool, len(ctrl.states))
 			for k := range ctrl.states {
@@ -532,7 +551,7 @@ func TestDecayControllerReconcileResetsFirstSeenWhenWorkloadReappears(t *testing
 	laStrategy := enabledActivityStrategy()
 
 	ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
-	ctrl.Reconcile(nil)
+	ctrl.Reconcile(nil, nil)
 
 	fakeClock.SetTime(t0.Add(30 * time.Hour))
 	if got := ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy); got != 1.0 {
@@ -542,7 +561,7 @@ func TestDecayControllerReconcileResetsFirstSeenWhenWorkloadReappears(t *testing
 
 func TestDecayControllerReconcileNilController(t *testing.T) {
 	var ctrl *DecayController
-	ctrl.Reconcile(nil)
+	ctrl.Reconcile(nil, nil)
 }
 
 func TestDecayControllerDecayStageMetrics(t *testing.T) {
@@ -781,17 +800,20 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 					tracker.latestEvents[k] = act
 				}
 				var activeRequests map[string]map[string]apiv1.ResourceList
+				var enabledStrategies map[string]strategy.LookaheadPodStrategy
 				if len(loop.evals) > 0 {
 					activeRequests = make(map[string]map[string]apiv1.ResourceList)
+					enabledStrategies = make(map[string]strategy.LookaheadPodStrategy)
 					for _, e := range loop.evals {
 						ctrl.Multiplier(e.family, e.workloadID, e.laStrategy)
 						if activeRequests[e.family] == nil {
 							activeRequests[e.family] = make(map[string]apiv1.ResourceList)
 						}
 						activeRequests[e.family][e.workloadID] = apiv1.ResourceList{}
+						enabledStrategies[e.family] = e.laStrategy
 					}
 				}
-				ctrl.Reconcile(activeRequests)
+				ctrl.Reconcile(activeRequests, enabledStrategies)
 
 				if diff := cmp.Diff(loop.wantMetrics, metricsMock.stages, cmpopts.EquateEmpty()); diff != "" {
 					t.Errorf("loop %d: DecayController.Reconcile() for %q stage metrics diff (-want +got):\n%s", i, tc.desc, diff)
