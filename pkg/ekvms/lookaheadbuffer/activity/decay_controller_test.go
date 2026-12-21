@@ -22,6 +22,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	apiv1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -29,6 +30,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	fakeclock "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
 )
 
 func TestEvaluateDecayStage(t *testing.T) {
@@ -114,6 +116,336 @@ func TestEvaluateDecayStage(t *testing.T) {
 			if gotStage != tc.wantStage || gotMult != tc.wantMultiplier {
 				t.Errorf("evaluateDecayStage(%v) = (stage=%d, mult=%v), want (stage=%d, mult=%v)",
 					tc.idleDuration, gotStage, gotMult, tc.wantStage, tc.wantMultiplier)
+			}
+		})
+	}
+}
+
+func TestDecayControllerLoad(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	v3Strategies := map[string]strategy.LookaheadPodStrategy{
+		ekFamily: {
+			Status: strategy.Enabled,
+			ActivityAwareConfig: &strategy.ActivityAwareConfig{
+				Enabled:                     true,
+				CPUBaselineSmoothingMinutes: 15,
+				HeartbeatIntervalMinutes:    60,
+				DecayStages: []strategy.DecayStage{
+					{InactivityHours: 24, Multiplier: 0.67},
+				},
+			},
+		},
+	}
+	v2Strategies := map[string]strategy.LookaheadPodStrategy{
+		ekFamily: {Status: strategy.Enabled},
+	}
+
+	const limitedWorkloadID = "NoSchedule:group:limited"
+	defaultKey := workloadKey{machineFamily: ekFamily}
+	sepKey := workloadKey{machineFamily: ekFamily, workloadID: testWorkloadID}
+	limitedKey := workloadKey{machineFamily: ekFamily, workloadID: limitedWorkloadID}
+
+	validCM := &apiv1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceSystem, Name: DefaultStateConfigMapName},
+		Data: map[string]string{
+			stateDataKey: `{
+  "version": 1,
+  "lastHeartbeatTime": "2026-10-01T11:50:00Z",
+  "workloads": {
+    "ek": {
+      "": {
+        "lastActivityTime": "2026-10-01T10:00:00Z",
+        "lastTrigger": "cpu_spike",
+        "lastRecordedCpuMilli": 8000,
+        "firstSeen": "2026-09-30T11:00:00Z",
+        "stage": 1
+      },
+      "NoSchedule:group:one": {
+        "firstSeen": "2026-09-28T04:00:00Z",
+        "stage": 2
+      },
+      "NoSchedule:group:limited": {
+        "lastActivityTime": "2026-10-01T11:00:00Z",
+        "lastTrigger": "pod_scheduled",
+        "lastRecordedCpuMilli": 6000
+      }
+    },
+    "e4a": {
+      "": {
+        "lastActivityTime": "2026-10-01T11:00:00Z",
+        "lastTrigger": "pod_scheduled",
+        "lastRecordedCpuMilli": 4000,
+        "firstSeen": "2026-09-30T11:00:00Z",
+        "stage": 1
+      }
+    }
+  }
+}`,
+		},
+	}
+	skewedCM := &apiv1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceSystem, Name: DefaultStateConfigMapName},
+		Data: map[string]string{
+			stateDataKey: `{
+  "version": 1,
+  "lastHeartbeatTime": "2026-10-01T13:00:00Z",
+  "workloads": {
+    "ek": {
+      "": {
+        "firstSeen": "2026-09-30T11:00:00Z",
+        "stage": -2
+      }
+    }
+  }
+}`,
+		},
+	}
+	emptyOldCM := &apiv1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceSystem, Name: DefaultStateConfigMapName},
+		Data: map[string]string{
+			stateDataKey: `{"version":1,"lastHeartbeatTime":"2026-09-24T12:00:00Z"}`,
+		},
+	}
+	invalidCM := &apiv1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceSystem, Name: DefaultStateConfigMapName},
+		Data:       map[string]string{stateDataKey: "{not-valid-json"},
+	}
+
+	for _, tc := range []struct {
+		desc              string
+		initialLoaded     bool
+		initialStates     map[workloadKey]*workloadDecayState
+		configMap         *apiv1.ConfigMap
+		getErr            error
+		strategies        map[string]strategy.LookaheadPodStrategy
+		wantLoaded        bool
+		wantGetCalls      int
+		wantLastHeartbeat time.Time
+		wantStates        map[workloadKey]*workloadDecayState
+		wantEvents        map[workloadKey]WorkloadState
+		wantCPUBaselines  map[workloadKey]int64
+	}{
+		{
+			desc:              "loaded false and empty state recovers valid ConfigMap",
+			configMap:         validCM,
+			strategies:        v3Strategies,
+			wantLoaded:        true,
+			wantGetCalls:      1,
+			wantLastHeartbeat: t0.Add(-10 * time.Minute),
+			wantStates: map[workloadKey]*workloadDecayState{
+				defaultKey: {stage: 1, firstSeen: t0.Add(-25 * time.Hour)},
+				sepKey:     {stage: 2, firstSeen: t0.Add(-80 * time.Hour)},
+			},
+			wantEvents: map[workloadKey]WorkloadState{
+				defaultKey: {LastActivityTime: t0.Add(-2 * time.Hour), LastTrigger: TriggerCPUSpike},
+				limitedKey: {LastActivityTime: t0.Add(-time.Hour), LastTrigger: TriggerPodScheduled},
+			},
+			wantCPUBaselines: map[workloadKey]int64{
+				defaultKey: 8000,
+				limitedKey: 6000,
+			},
+		},
+		{
+			desc:              "loaded false clamps future lastHeartbeatTime and negative stage",
+			configMap:         skewedCM,
+			strategies:        v3Strategies,
+			wantLoaded:        true,
+			wantGetCalls:      1,
+			wantLastHeartbeat: t0,
+			wantStates: map[workloadKey]*workloadDecayState{
+				defaultKey: {stage: fullCapacityStage, firstSeen: t0.Add(-25 * time.Hour)},
+			},
+		},
+		{
+			desc:          "loaded true and empty state skips ConfigMap read",
+			initialLoaded: true,
+			configMap:     validCM,
+			strategies:    v3Strategies,
+			wantLoaded:    true,
+		},
+		{
+			desc:         "loaded false and empty state with invalid JSON sets loaded and keeps state empty",
+			configMap:    invalidCM,
+			strategies:   v3Strategies,
+			wantLoaded:   true,
+			wantGetCalls: 1,
+		},
+		{
+			desc:          "loaded true and non-empty state with invalid JSON returns early without modifying state",
+			initialLoaded: true,
+			initialStates: map[workloadKey]*workloadDecayState{
+				defaultKey: {stage: 2, firstSeen: t0.Add(-80 * time.Hour)},
+			},
+			configMap:  invalidCM,
+			strategies: v3Strategies,
+			wantLoaded: true,
+			wantStates: map[workloadKey]*workloadDecayState{
+				defaultKey: {stage: 2, firstSeen: t0.Add(-80 * time.Hour)},
+			},
+		},
+		{
+			desc:         "loaded false with API Get error fails open and sets loaded",
+			getErr:       apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, DefaultStateConfigMapName, nil),
+			strategies:   v3Strategies,
+			wantLoaded:   true,
+			wantGetCalls: 1,
+		},
+		{
+			desc:              "loaded false with empty workloads and old lastHeartbeatTime preserves heartbeat and empty state",
+			configMap:         emptyOldCM,
+			strategies:        v3Strategies,
+			wantLoaded:        true,
+			wantGetCalls:      1,
+			wantLastHeartbeat: t0.Add(-7 * 24 * time.Hour),
+		},
+		{
+			desc:         "loaded false with missing ConfigMap sets loaded and keeps state empty",
+			strategies:   v3Strategies,
+			wantLoaded:   true,
+			wantGetCalls: 1,
+		},
+		{
+			desc:       "V2-only strategy skips ConfigMap read and leaves loaded false",
+			configMap:  validCM,
+			strategies: v2Strategies,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			var objs []runtime.Object
+			if tc.configMap != nil {
+				objs = append(objs, tc.configMap.DeepCopy())
+			}
+			client := fake.NewSimpleClientset(objs...)
+			getCalls := 0
+			client.PrependReactor("get", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+				getCalls++
+				if tc.getErr != nil {
+					return true, nil, tc.getErr
+				}
+				return false, nil, nil
+			})
+
+			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			tracker := NewTracker(nil, nil, nil, nil, taints.TaintConfig{}, fakeClock)
+			store := NewConfigMapStore(client, metav1.NamespaceSystem, DefaultStateConfigMapName)
+			ctrl := NewDecayController(tracker, nil, nil, store, fakeClock)
+			ctrl.loaded = tc.initialLoaded
+			for k, st := range tc.initialStates {
+				copied := *st
+				ctrl.states[k] = &copied
+			}
+
+			ctrl.Load(t.Context(), tc.strategies)
+
+			if ctrl.loaded != tc.wantLoaded {
+				t.Errorf("DecayController.Load() [%s] loaded = %v, want %v", tc.desc, ctrl.loaded, tc.wantLoaded)
+			}
+			if getCalls != tc.wantGetCalls {
+				t.Errorf("DecayController.Load() [%s] Get calls = %d, want %d", tc.desc, getCalls, tc.wantGetCalls)
+			}
+			var gotLastHeartbeat time.Time
+			if ctrl.lastPersisted != nil {
+				gotLastHeartbeat = ctrl.lastPersisted.LastHeartbeatTime
+			}
+			if !gotLastHeartbeat.Equal(tc.wantLastHeartbeat) {
+				t.Errorf("DecayController.Load() [%s] lastPersisted.LastHeartbeatTime = %v, want %v", tc.desc, gotLastHeartbeat, tc.wantLastHeartbeat)
+			}
+			if diff := cmp.Diff(tc.wantStates, ctrl.states, cmp.AllowUnexported(workloadDecayState{}), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("DecayController.Load() [%s] states diff (-want +got):\n%s", tc.desc, diff)
+			}
+			if diff := cmp.Diff(tc.wantEvents, tracker.latestEvents, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("DecayController.Load() [%s] latestEvents diff (-want +got):\n%s", tc.desc, diff)
+			}
+			gotBaselines := make(map[workloadKey]int64, len(tracker.userPodsCPUBaselines))
+			for k, b := range tracker.userPodsCPUBaselines {
+				gotBaselines[k] = b.milliCPU
+			}
+			if diff := cmp.Diff(tc.wantCPUBaselines, gotBaselines, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("DecayController.Load() [%s] cpuBaselines diff (-want +got):\n%s", tc.desc, diff)
+			}
+		})
+	}
+}
+
+func TestDecayControllerLoadBehavior(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	ekStrategy := strategy.LookaheadPodStrategy{
+		Status: strategy.Enabled,
+		ActivityAwareConfig: &strategy.ActivityAwareConfig{
+			Enabled:                     true,
+			ActivityThresholdMilliCPU:   2000,
+			CPUBaselineSmoothingMinutes: 15,
+			HeartbeatIntervalMinutes:    60,
+			DecayStages: []strategy.DecayStage{
+				{InactivityHours: 24, Multiplier: 0.5},
+			},
+		},
+	}
+	strategies := map[string]strategy.LookaheadPodStrategy{ekFamily: ekStrategy}
+
+	// Persisted Stage 1 workload (FirstSeen 30h ago) with an 8000m CPU baseline.
+	persistedCM := &apiv1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceSystem, Name: DefaultStateConfigMapName},
+		Data: map[string]string{
+			stateDataKey: `{"version":1,"lastHeartbeatTime":"2026-10-01T11:55:00Z","workloads":{"ek":{"":{"lastRecordedCpuMilli":8000,"firstSeen":"2026-09-30T06:00:00Z","stage":1}}}}`,
+		},
+	}
+
+	type behaviorStep struct {
+		offset         time.Duration
+		cpuMilli       int64
+		wantMultiplier float64
+	}
+
+	for _, tc := range []struct {
+		desc  string
+		steps []behaviorStep
+	}{
+		{
+			desc: "steady CPU after restart preserves recovered decay stage without false spike",
+			steps: []behaviorStep{
+				{offset: 0, cpuMilli: 8000, wantMultiplier: 0.5},
+			},
+		},
+		{
+			desc: "CPU spike above restored baseline wakes recovered stage to full capacity",
+			steps: []behaviorStep{
+				{offset: 0, cpuMilli: 10000, wantMultiplier: 1.0},
+			},
+		},
+		{
+			desc: "restored smoothingTTL suppresses false spike on transient dip within window",
+			steps: []behaviorStep{
+				{offset: 5 * time.Minute, cpuMilli: 4000, wantMultiplier: 0.5},
+				{offset: 10 * time.Minute, cpuMilli: 8000, wantMultiplier: 0.5},
+			},
+		},
+		{
+			desc: "restored smoothingTTL decays baseline after smoothing window expires",
+			steps: []behaviorStep{
+				{offset: 16 * time.Minute, cpuMilli: 4000, wantMultiplier: 0.5},
+				{offset: 17 * time.Minute, cpuMilli: 6000, wantMultiplier: 1.0},
+			},
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			tracker := NewTracker(&fakeStrategyProvider{strategies: strategies}, testMCPGetter, nil, nil, taints.TaintConfig{}, fakeClock)
+			store := NewConfigMapStore(fake.NewSimpleClientset(persistedCM.DeepCopy()), metav1.NamespaceSystem, DefaultStateConfigMapName)
+			ctrl := NewDecayController(tracker, nil, nil, store, fakeClock)
+
+			ctrl.Load(t.Context(), strategies)
+
+			for i, step := range tc.steps {
+				fakeClock.SetTime(t0.Add(step.offset))
+				tracker.RecordRequestedCPU(map[string]map[string]apiv1.ResourceList{
+					ekFamily: {
+						"": {apiv1.ResourceCPU: *resource.NewMilliQuantity(step.cpuMilli, resource.DecimalSI)},
+					},
+				})
+				if got := ctrl.Multiplier(ekFamily, "", ekStrategy); got != step.wantMultiplier {
+					t.Errorf("step %d: ctrl.Multiplier() [%s] = %v, want %v", i, tc.desc, got, step.wantMultiplier)
+				}
 			}
 		})
 	}
