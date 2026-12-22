@@ -42,7 +42,7 @@ type TotalMinSizeProcessor struct {
 
 type nodepoolMetadata struct {
 	totalSizeLimitEnabled      bool
-	sizeAfterCanditatesRemoval int
+	sizeAfterCandidatesRemoval int
 	totalMinSize               int
 }
 
@@ -78,21 +78,21 @@ func (p *TotalMinSizeProcessor) FilterUnremovableNodes(ctx context.Context, auto
 				klog.Errorf("Couldn't get size of the nodepool (%s), received error: %v, overwriting nodePoolSize to totalMinSize (%d)", getNodePoolKey(mig), err, totalMinSize)
 				nodePoolSize = totalMinSize
 			}
-			numberOfNodesBeingDeleted := getNodesBeingDeletedInNodeGroup(autoscalingCtx, scaleDownCtx, c.Node)
-
-			actualNodePoolSize := nodePoolSize - numberOfNodesBeingDeleted
+			// The target may already reflect some in-flight deletions. Subtracting
+			// them again can delay scale-down, but won't let it go below the minimum.
+			deletions := getNodesBeingDeletedInNodePool(scaleDownCtx, mig)
 
 			nm = nodepoolMetadata{
 				totalSizeLimitEnabled:      mig.TotalSizeLimitEnabled(),
-				sizeAfterCanditatesRemoval: actualNodePoolSize,
+				sizeAfterCandidatesRemoval: nodePoolSize - deletions,
 				totalMinSize:               totalMinSize,
 			}
 		}
 
 		if !nm.totalSizeLimitEnabled {
 			nodesToBeRemoved = append(nodesToBeRemoved, c)
-		} else if nm.sizeAfterCanditatesRemoval > nm.totalMinSize {
-			nm.sizeAfterCanditatesRemoval--
+		} else if nm.sizeAfterCandidatesRemoval > nm.totalMinSize {
+			nm.sizeAfterCandidatesRemoval--
 			nodesToBeRemoved = append(nodesToBeRemoved, c)
 		} else {
 			klog.V(2).Infof("Not removing node %s, which is from nodepool with a total min, as after removal current size would drop below the total min size: %d", c.Node.Name, nm.totalMinSize)
@@ -107,22 +107,15 @@ func (p *TotalMinSizeProcessor) FilterUnremovableNodes(ctx context.Context, auto
 // CleanUp is called at CA termination
 func (p *TotalMinSizeProcessor) CleanUp() {}
 
-func getNodesBeingDeletedInNodeGroup(ctx *ca_context.AutoscalingContext, scaleDownCtx *nodes.ScaleDownContext, node *apiv1.Node) int {
-	numberOfNodesBeingDeletedDefaultValue := 0
-	nodeGroup, err := ctx.CloudProvider.NodeGroupForNode(context.TODO(), node)
-
-	if err != nil {
-		return numberOfNodesBeingDeletedDefaultValue
-	}
-	if nodeGroup == nil {
-		klog.Errorf("Node group for node %s not found", node.Name)
-		return numberOfNodesBeingDeletedDefaultValue
-	}
+func getNodesBeingDeletedInNodePool(scaleDownCtx *nodes.ScaleDownContext, targetMig *gke.GkeMig) int {
 	if scaleDownCtx.ActuationStatus == nil {
-		return numberOfNodesBeingDeletedDefaultValue
+		return 0
 	}
-
-	return scaleDownCtx.ActuationStatus.DeletionsCount(nodeGroup.Id())
+	count := 0
+	for _, m := range targetMig.NodePoolMigs() {
+		count += scaleDownCtx.ActuationStatus.DeletionsCount(m.Id())
+	}
+	return count
 }
 
 func getNodePoolKey(mig *gke.GkeMig) string {

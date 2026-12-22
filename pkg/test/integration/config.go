@@ -1454,6 +1454,14 @@ func WithDefragCandidateNodeLimit(limit int) Option[*config.AutoscalingOptions] 
 	}
 }
 
+// WithMaxGracefulTerminationSec sets how long scale-down waits for pods to terminate.
+func WithMaxGracefulTerminationSec(seconds int) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.MaxGracefulTerminationSec = seconds
+		return o
+	}
+}
+
 // WithMaxDrainParallelism sets the MaxDrainParallelism option.
 func WithMaxDrainParallelism(limit int) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
