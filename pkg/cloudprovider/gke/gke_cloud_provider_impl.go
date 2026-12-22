@@ -1554,10 +1554,7 @@ func (mig *GkeMig) MinSize(ctx context.Context) int {
 		// Return max size to avoid scaling down.
 		return mig.maxSize
 	}
-	// TotalMinSize counts the surge VMs of all MIGs, so the surge VMs of the
-	// other MIGs don't lower the minimum of this one.
-	surgeNodes := mig.gkeManager.GetNumberOfSurgeNodesInMig(mig)
-	return max(surgeNodes, mig.TotalMinSize()-otherMigsSize)
+	return max(0, mig.totalMinSize-otherMigsSize) + mig.gkeManager.GetNumberOfSurgeNodesInMig(mig)
 }
 
 // TotalSizeLimitEnabled returns true if the size of the node group is limited
@@ -1571,8 +1568,7 @@ func (mig *GkeMig) TotalMaxSize() int {
 	return mig.totalMaxSize
 }
 
-// TotalMinSize returns total minimum size of the node pool, plus its surge
-// upgrade VMs, which never count towards the minimum.
+// TotalMinSize returns total minimum size of the node pool.
 func (mig *GkeMig) TotalMinSize() int {
 	bgInfo := mig.BlueGreenInfo()
 	if bgInfo != nil && bgInfo.IsAutoScaled && bgInfo.Color == BlueMig && bgInfo.Phase == gkeclient.PhaseWaitingToDrainBluePool {
@@ -1580,15 +1576,7 @@ func (mig *GkeMig) TotalMinSize() int {
 		// WAITING_TO_DRAIN_BLUE_POOL phase of Autoscaled blue-green upgrade.
 		return 0
 	}
-	if !mig.TotalSizeLimitEnabled() {
-		// Per-zone limits have no pool minimum. MinSize accounts for surge per MIG.
-		return 0
-	}
-	size := mig.totalMinSize
-	for _, m := range mig.NodePoolMigs() {
-		size += mig.gkeManager.GetNumberOfSurgeNodesInMig(m)
-	}
-	return size
+	return mig.totalMinSize
 }
 
 // LocationPolicy returns location policy used in a node group.
@@ -1876,23 +1864,8 @@ func (mig *GkeMig) NodePoolTargetSize() (int, error) {
 		return 0, nil
 	}
 	var migGceRefs []gce.GceRef
-	for _, m := range mig.NodePoolMigs() {
-		migGceRefs = append(migGceRefs, m.GceRef())
-	}
-
-	migsTargetSize, err := mig.gkeManager.GetMigsTargetSize(migGceRefs)
-	if err != nil {
-		return 0, err
-	}
-	return int(migsTargetSize), nil
-}
-
-// NodePoolMigs returns the MIGs counted by NodePoolTargetSize.
-func (mig *GkeMig) NodePoolMigs() []*GkeMig {
-	if !mig.exist {
-		return nil
-	}
 	var candidateMigs []*GkeMig
+
 	if mig.nodePool != nil {
 		candidateMigs = mig.nodePool.Migs()
 	} else {
@@ -1904,18 +1877,19 @@ func (mig *GkeMig) NodePoolMigs() []*GkeMig {
 		}
 	}
 
-	var migs []*GkeMig
 	for _, m := range candidateMigs {
-		if !m.exist {
-			continue
-		}
 		if mig.BlueGreenInfo() != nil && m.BlueGreenInfo() != nil &&
 			mig.BlueGreenInfo().Color != m.BlueGreenInfo().Color {
 			continue
 		}
-		migs = append(migs, m)
+		migGceRefs = append(migGceRefs, m.GceRef())
 	}
-	return migs
+
+	migsTargetSize, err := mig.gkeManager.GetMigsTargetSize(migGceRefs)
+	if err != nil {
+		return 0, err
+	}
+	return int(migsTargetSize), nil
 }
 
 // TODO(b/517096955): Implement AtomicIncreaseSize

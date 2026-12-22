@@ -353,117 +353,53 @@ func getSortedmigIDs(m map[int][]simulator.NodeToBeRemoved) []int {
 	return migIDs
 }
 
-func TestGetNodesBeingDeletedInNodePool(t *testing.T) {
-	a := gke.NewTestGkeMigBuilder().SetId("a").SetExist(true).Build()
-	b := gke.NewTestGkeMigBuilder().SetId("b").SetExist(true).Build()
-	missing := gke.NewTestGkeMigBuilder().SetId("missing").SetExist(false).Build()
-	gke.AddMigsToNodePool("pool", a, b, missing)
-	tests := map[string]struct {
-		mig       *gke.GkeMig
-		deletions map[string]int
-		want      int
+func TestGetNodesBeingDeletedInNodeGroup(t *testing.T) {
+	node := test.BuildTestNode("node1", 1000, 1000)
+	tests := []struct {
+		name            string
+		nodeGroup       any
+		nodeGroupError  error
+		actuationStatus *fakeActuationStatus
+		want            int
 	}{
-		"NilActuationStatus": {mig: a},
-		"DeletionsAcrossMIGs": {
-			mig:       a,
-			deletions: map[string]int{"a": 1, "b": 2, "missing": 4},
-			want:      3,
+		{
+			name:            "Node group nil",
+			nodeGroup:       nil,
+			nodeGroupError:  nil,
+			actuationStatus: &fakeActuationStatus{},
+			want:            0,
 		},
-		"NonexistentMIG": {
-			mig:       missing,
-			deletions: map[string]int{"a": 1},
+		{
+			name:            "Node group error",
+			nodeGroup:       nil,
+			nodeGroupError:  errors.New("error"),
+			actuationStatus: &fakeActuationStatus{},
+			want:            0,
+		},
+		{
+			name:            "Actuation status nil",
+			nodeGroup:       &gke.GkeMig{},
+			nodeGroupError:  nil,
+			actuationStatus: nil,
+			want:            0,
 		},
 	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			scaleDownCtx := &nodes.ScaleDownContext{}
-			if tc.deletions != nil {
-				scaleDownCtx.ActuationStatus = &fakeActuationStatus{deletionsCountsByGroup: tc.deletions}
-			}
-			if got := getNodesBeingDeletedInNodePool(scaleDownCtx, tc.mig); got != tc.want {
-				t.Errorf("getNodesBeingDeletedInNodePool(%v, %s) = %d, want %d", tc.deletions, tc.mig.Id(), got, tc.want)
-			}
-		})
-	}
-}
 
-func TestTotalMinSizeProcessorCrossMigDeletions(t *testing.T) {
-	zones := []string{"us-test1-a", "us-test1-b"}
-	nodePoolName := "testNodePoolName"
-	sizes := migSizes{currentSize: 3, totalMinSize: 4, totalMaxSize: 10}
-	blue := withBlueGreenInfo(&gke.MigBlueGreenInfo{Color: gke.BlueMig, Phase: gkeclient.PhaseUnspecified})
-	green := withBlueGreenInfo(&gke.MigBlueGreenInfo{Color: gke.GreenMig, Phase: gkeclient.PhaseUnspecified})
-	tests := map[string]struct {
-		templates           []migTemplate
-		candidateMigIndex   int
-		deletionsByMigIndex map[int]int
-		wantRemovable       int
-	}{
-		"NoDeletionsInProgress": {
-			templates: []migTemplate{
-				newMigTemplate("test-proj", zones[0], "testMigName1", nodePoolName, sizes),
-				newMigTemplate("test-proj", zones[1], "testMigName1", nodePoolName, sizes),
-			},
-			candidateMigIndex: 1,
-			wantRemovable:     2,
-		},
-		"DeletionsInOtherMigOfSamePool": {
-			templates: []migTemplate{
-				newMigTemplate("test-proj", zones[0], "testMigName1", nodePoolName, sizes),
-				newMigTemplate("test-proj", zones[1], "testMigName1", nodePoolName, sizes),
-			},
-			candidateMigIndex:   1,
-			deletionsByMigIndex: map[int]int{0: 2},
-			wantRemovable:       0,
-		},
-		"DeletionsInCandidateMig": {
-			templates: []migTemplate{
-				newMigTemplate("test-proj", zones[0], "testMigName1", nodePoolName, sizes),
-				newMigTemplate("test-proj", zones[1], "testMigName1", nodePoolName, sizes),
-			},
-			candidateMigIndex:   1,
-			deletionsByMigIndex: map[int]int{1: 1},
-			wantRemovable:       1,
-		},
-		"DeletionsInOtherColorMig": {
-			templates: []migTemplate{
-				newMigTemplate("test-proj", zones[0], "testMigName1-blue", nodePoolName, sizes, blue),
-				newMigTemplate("test-proj", zones[1], "testMigName1-blue", nodePoolName, sizes, blue),
-				newMigTemplate("test-proj", zones[0], "testMigName1-green", nodePoolName, sizes, green),
-			},
-			candidateMigIndex:   1,
-			deletionsByMigIndex: map[int]int{2: 2},
-			wantRemovable:       2,
-		},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			gkeManager := &gke.GkeManagerMock{}
-			_, migs := fillMigTemplates(gkeManager, tc.templates, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			cloudProvider := &gke.GkeCloudProviderMock{}
-			var candidates []simulator.NodeToBeRemoved
-			for i := 0; i < 2; i++ {
-				node := test.BuildTestNode(fmt.Sprintf("node%d", i), 1000, 1000)
-				cloudProvider.On("GkeMigForNode", node).Return(migs[tc.candidateMigIndex], nil)
-				candidates = append(candidates, simulator.NodeToBeRemoved{Node: node})
-			}
-			deletions := map[string]int{}
-			for i, count := range tc.deletionsByMigIndex {
-				deletions[migs[i].Id()] = count
-			}
-			scaleDownCtx := &nodes.ScaleDownContext{
-				ActuationStatus: &fakeActuationStatus{deletionsCountsByGroup: deletions},
-			}
-			autoscalingCtx := &ca_context.AutoscalingContext{CloudProvider: cloudProvider}
+			cloudProvider.On("NodeGroupForNode", node).Return(tt.nodeGroup, tt.nodeGroupError)
 
-			got, blocked := NewMinSizeProcessor(cloudProvider).FilterUnremovableNodes(t.Context(), autoscalingCtx, scaleDownCtx, candidates)
-			assert.Len(t, got, tc.wantRemovable)
-			assert.Len(t, blocked, len(candidates)-tc.wantRemovable)
-			for _, node := range blocked {
-				if node.Reason != simulator.NodeGroupMinSizeReached {
-					t.Errorf("FilterUnremovableNodes blocked %s for %v, want NodeGroupMinSizeReached", node.Node.Name, node.Reason)
-				}
+			ctx := &ca_context.AutoscalingContext{
+				CloudProvider: cloudProvider,
 			}
+			scaleDownCtx := &nodes.ScaleDownContext{}
+			if tt.actuationStatus != nil {
+				scaleDownCtx.ActuationStatus = tt.actuationStatus
+			}
+
+			got := getNodesBeingDeletedInNodeGroup(ctx, scaleDownCtx, node)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

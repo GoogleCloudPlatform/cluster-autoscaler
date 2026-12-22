@@ -38,8 +38,8 @@ func TestAnyThenFailReservationsBackoff(t *testing.T) {
 		SetNodePoolName("any-then-fail-mig").
 		SetSpec(&gkeclient.NodePoolSpec{
 			MachineType: "n1-standard-1",
-			ReservationAffinity: &gke_api_beta.ReservationAffinity{
-				ConsumeReservationType: gkeclient.ReservationAffinityAnyThenFail,
+			Labels: map[string]string{
+				gkelabels.ReservationAffinityLabel: reservations.AnyThenFail,
 			},
 		}).
 		Build()
@@ -48,30 +48,14 @@ func TestAnyThenFailReservationsBackoff(t *testing.T) {
 		SetNodePoolName("other-affinity-mig").
 		SetSpec(&gkeclient.NodePoolSpec{
 			MachineType: "n1-standard-1",
-			ReservationAffinity: &gke_api_beta.ReservationAffinity{
-				ConsumeReservationType: gkeclient.ReservationAffinitySpecific,
-				Key:                    gkeclient.ReservationNameKey,
-				Values:                 []string{"res-1"},
-			},
-		}).
-		Build()
-
-	// The affinity is taken from the spec, the label alone must not trigger the backoff.
-	labelOnlyMig := gke.NewTestGkeMigBuilder().
-		SetNodePoolName("label-only-mig").
-		SetSpec(&gkeclient.NodePoolSpec{
-			MachineType: "n1-standard-1",
 			Labels: map[string]string{
-				gkelabels.ReservationAffinityLabel: reservations.AnyThenFail,
-			},
-			ReservationAffinity: &gke_api_beta.ReservationAffinity{
-				ConsumeReservationType: gkeclient.ReservationAffinityAny,
+				gkelabels.ReservationAffinityLabel: reservations.SpecificAffinity,
 			},
 		}).
 		Build()
 
-	noAffinityMig := gke.NewTestGkeMigBuilder().
-		SetNodePoolName("no-affinity-mig").
+	noLabelMig := gke.NewTestGkeMigBuilder().
+		SetNodePoolName("no-label-mig").
 		SetSpec(&gkeclient.NodePoolSpec{
 			MachineType: "n1-standard-1",
 		}).
@@ -111,14 +95,8 @@ func TestAnyThenFailReservationsBackoff(t *testing.T) {
 			expectedIsBackedOff: false,
 		},
 		{
-			name:                "mig with any_then_fail label but different affinity in spec",
-			nodeGroup:           labelOnlyMig,
-			errorInfo:           validErrorInfo,
-			expectedIsBackedOff: false,
-		},
-		{
-			name:                "mig with no affinity in spec",
-			nodeGroup:           noAffinityMig,
+			name:                "mig with no affinity label",
+			nodeGroup:           noLabelMig,
 			errorInfo:           validErrorInfo,
 			expectedIsBackedOff: false,
 		},
@@ -150,16 +128,16 @@ func TestAnyThenFailReservationsBackoff_SharedShape(t *testing.T) {
 
 	b := NewAnyThenFailReservationsBackoff(initialDuration, maxDuration, resetTime)
 
-	anyThenFailAffinity := &gke_api_beta.ReservationAffinity{
-		ConsumeReservationType: gkeclient.ReservationAffinityAnyThenFail,
+	baseLabels := map[string]string{
+		gkelabels.ReservationAffinityLabel: reservations.AnyThenFail,
 	}
 
 	migBase := gke.NewTestGkeMigBuilder().
 		SetNodePoolName("mig-base").
 		SetGceRefZone("us-central1-a").
 		SetSpec(&gkeclient.NodePoolSpec{
-			MachineType:         "n1-standard-1",
-			ReservationAffinity: anyThenFailAffinity,
+			MachineType: "n1-standard-1",
+			Labels:      baseLabels,
 		}).
 		Build()
 
@@ -181,8 +159,8 @@ func TestAnyThenFailReservationsBackoff_SharedShape(t *testing.T) {
 				SetNodePoolName("mig-same-shape").
 				SetGceRefZone("us-central1-a").
 				SetSpec(&gkeclient.NodePoolSpec{
-					MachineType:         "n1-standard-1",
-					ReservationAffinity: anyThenFailAffinity,
+					MachineType: "n1-standard-1",
+					Labels:      baseLabels,
 				}).
 				Build(),
 			expectBackoff: true,
@@ -193,8 +171,8 @@ func TestAnyThenFailReservationsBackoff_SharedShape(t *testing.T) {
 				SetNodePoolName("mig-diff-zone").
 				SetGceRefZone("us-central1-b").
 				SetSpec(&gkeclient.NodePoolSpec{
-					MachineType:         "n1-standard-1",
-					ReservationAffinity: anyThenFailAffinity,
+					MachineType: "n1-standard-1",
+					Labels:      baseLabels,
 				}).
 				Build(),
 			expectBackoff: false,
@@ -205,9 +183,9 @@ func TestAnyThenFailReservationsBackoff_SharedShape(t *testing.T) {
 				SetNodePoolName("mig-diff-cpu").
 				SetGceRefZone("us-central1-a").
 				SetSpec(&gkeclient.NodePoolSpec{
-					MachineType:         "n1-standard-1",
-					MinCpuPlatform:      "Intel Skylake",
-					ReservationAffinity: anyThenFailAffinity,
+					MachineType:    "n1-standard-1",
+					MinCpuPlatform: "Intel Skylake",
+					Labels:         baseLabels,
 				}).
 				Build(),
 			expectBackoff: false,
@@ -222,7 +200,7 @@ func TestAnyThenFailReservationsBackoff_SharedShape(t *testing.T) {
 					Accelerators: []*gke_api_beta.AcceleratorConfig{
 						{AcceleratorType: "nvidia-tesla-t4", AcceleratorCount: 1},
 					},
-					ReservationAffinity: anyThenFailAffinity,
+					Labels: baseLabels,
 				}).
 				Build(),
 			expectBackoff: false,
@@ -237,7 +215,7 @@ func TestAnyThenFailReservationsBackoff_SharedShape(t *testing.T) {
 					LocalSSDConfig: &gkeclient.LocalSSDConfig{
 						LocalSsdCount: 1,
 					},
-					ReservationAffinity: anyThenFailAffinity,
+					Labels: baseLabels,
 				}).
 				Build(),
 			expectBackoff: false,

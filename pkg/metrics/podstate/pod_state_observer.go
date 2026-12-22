@@ -126,7 +126,6 @@ func newPodStateObserver(informerFactory informers.SharedInformerFactory, reacti
 		newPodScaleUpDelay:           opts.NewPodScaleUpDelay,
 		unreportedPodStates:          make(map[types.UID]*podStateData),
 		reportedPodStates:            make(map[types.UID]*podStateData),
-		logLimiter:                   logging.NewLogRateLimiter(logLimit, logWindow),
 	}
 
 	podInformer := o.informerFactory.Core().V1().Pods()
@@ -146,6 +145,7 @@ func newPodStateObserver(informerFactory informers.SharedInformerFactory, reacti
 	if opts.EnablePendingPodsPerCccMetric {
 		RegisterPendingPodsPerCccCollectorFunc(o.calculatePendingPodsPerCcc)
 	}
+	o.logLimiter = logging.NewLogRateLimiter(logLimit, logWindow)
 
 	return o, nil
 }

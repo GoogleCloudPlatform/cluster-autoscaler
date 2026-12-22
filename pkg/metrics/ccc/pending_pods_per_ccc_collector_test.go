@@ -116,9 +116,3 @@ func TestPendingPodsPerCccCollector(t *testing.T) {
 		})
 	}
 }
-
-func TestRegisterPendingPodsPerCccCollectorIdempotent(t *testing.T) {
-	calc := func() []types.PendingPodsPerCccMetric { return nil }
-	RegisterPendingPodsPerCccCollector(calc)
-	RegisterPendingPodsPerCccCollector(calc)
-}

@@ -25,6 +25,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gceclient/reservation"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
+	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	optstracking "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options/tracking"
@@ -249,9 +250,9 @@ func newTestGkeMig(gkeManager gke.GkeManager, zone string, machineType string, n
 		SetMaxSize(maxSize).
 		SetSpec(&gkeclient.NodePoolSpec{
 			MachineType: machineType,
-			// The reservation affinity label is intentionally not set: it may be
-			// missing on manually created node pools, so the threshold has to rely
-			// on the affinity from the spec.
+			Labels: map[string]string{
+				gkelabels.ReservationAffinityLabel: affinity,
+			},
 			ReservationAffinity: &gke_api_beta.ReservationAffinity{
 				ConsumeReservationType: gkeAffinity,
 			},

@@ -30,7 +30,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
-	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/gkeclient"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/flexadvisor/fake"
@@ -281,7 +280,7 @@ func TestNoScaleUpVisibilityLogs_EmittedReasons(t *testing.T) {
 			ccc:  ccc.NewComputeClassBuilder("my-ccc").WithNodePoolsRules("pool-4").Build(),
 			nodePools: []*gke_api_beta.NodePool{
 				integration.EmptyNodePool("pool-4").WithMachineType("n1-standard-4").WithCCCLabel("my-ccc").
-					WithOptions(integration.WithReservationAffinity(gkeclient.ReservationAffinityAnyThenFail)).
+					WithLabel("cloud.google.com/reservation-affinity", "any-reservation-then-fail").
 					Build(),
 			},
 			guidances: []fake.CapacityGuidance{},
