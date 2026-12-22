@@ -689,7 +689,8 @@ func (b *Builder) setUpProcessors(
 		}
 		resizableMachineTypesProvider = ekvms_providers.NewAllResizableMachineTypesProvider(provider.MachineConfigProvider(), experimentsManager, machineTypeFlags, experimentFlags)
 
-		laDecayController := activity.NewDecayController(laActivityTracker, provider, internalmetrics.Metrics, nil, clock.RealClock{})
+		laStateStore := activity.NewConfigMapStore(kubeClient, options.ConfigNamespace, activity.DefaultStateConfigMapName)
+		laDecayController := activity.NewDecayController(laActivityTracker, provider, internalmetrics.Metrics, laStateStore, clock.RealClock{})
 		laPodProvider := lookaheadbuffer.NewPodProvider(provider, clock.RealClock{})
 		laWorkloadSeparationsConfigFlags := map[string]int{
 			machinetypes.EK.Name():  options.EkLookaheadMaxWorkloadSeparations,

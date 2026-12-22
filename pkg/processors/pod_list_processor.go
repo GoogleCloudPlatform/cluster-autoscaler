@@ -325,7 +325,7 @@ func (p *GkeInternalPodListProcessor) Process(ctx context.Context, autoscalingCt
 
 	if p.lookaheadPodsInjection != nil {
 		// podstate: only appends synthetic lookahead pods.
-		unschedulablePods, err = p.lookaheadPodsInjection.Process(context.TODO(), autoscalingCtx, unschedulablePods)
+		unschedulablePods, err = p.lookaheadPodsInjection.Process(ctx, autoscalingCtx, unschedulablePods)
 		if err != nil {
 			klog.Warningf("Failed to inject lookahead pods: %v", err)
 		}
