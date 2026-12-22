@@ -37,6 +37,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag/observability"
 	scaledown_processors "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/processors/scaledown"
@@ -842,6 +844,67 @@ func TestFilterNodesViolatingMinSize(t *testing.T) {
 			for idx, candidateInfo := range tc.candidateInfos {
 				resultNames := nodeFilter.filterNodesViolatingMinSize(ctx, candidateInfo.candidate.Nodes)
 				assert.Equal(t, tc.wantCandidateInfos[idx].candidate.Nodes, resultNames, "Result nodes for removal do not match expected list")
+			}
+		})
+	}
+}
+
+func TestFilterNodesViolatingTotalMinSize(t *testing.T) {
+	// Both MIGs have three nodes. Each can lose two on its own, but the
+	// pool can only lose two in total, including any in-flight deletions.
+	tests := map[string]struct {
+		sizes     map[string]int
+		deletions map[string]int
+		want      []string
+	}{
+		"AboveMinimum": {
+			sizes: map[string]int{"a": 3, "b": 3},
+			want:  []string{"node-a", "node-b"},
+		},
+		"PreviousRemovalInOtherMIG": {
+			sizes: map[string]int{"a": 2, "b": 3},
+			want:  []string{"node-a"},
+		},
+		"DeletionsInOtherMIG": {
+			sizes:     map[string]int{"a": 3, "b": 3},
+			deletions: map[string]int{"b": 2},
+		},
+		"UnknownSiblingSize": {
+			sizes: map[string]int{"a": 3},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			manager := &gke.GkeManagerMock{}
+			provider := &gke.GkeCloudProviderMock{}
+			actuator := &mockScaleDownActuator{}
+			actuator.On("CheckStatus").Return(&fakeActuationStatus{deletionsCountsByGroup: tc.deletions}).Once()
+			ctx := &ca_context.AutoscalingContext{
+				CloudProvider:     provider,
+				ClusterSnapshot:   testsnapshot.NewTestSnapshotOrDie(t),
+				ScaleDownActuator: actuator,
+			}
+			var migs []*gke.GkeMig
+			for _, id := range []string{"a", "b"} {
+				mig := gke.NewTestGkeMigBuilder().SetId(id).SetGceRefZone(id).
+					SetGkeManager(manager).SetExist(true).SetTotalMinSize(4).SetTotalMaxSize(10).Build()
+				migs = append(migs, mig)
+				manager.On("GetMigSize", mig).Return(int64(3), nil)
+				manager.On("GetNumberOfSurgeNodesInMig", mig).Return(0)
+				node := buildReadyNode("node-"+id, 1000, 1000)
+				if err := ctx.ClusterSnapshot.AddNodeInfo(framework.NewTestNodeInfo(node)); err != nil {
+					t.Fatalf("AddNodeInfo(%s) failed: %v", node.Name, err)
+				}
+				provider.On("NodeGroupForNode", node).Return(mig, nil)
+			}
+			gke.AddMigsToNodePool("pool", migs...)
+			manager.On("GetMigsTargetSize", []gce.GceRef{migs[0].GceRef(), migs[1].GceRef()}).Return(int64(6), nil)
+
+			filter := &defragNodeFilter{nodeGroupSize: tc.sizes, reasons: observability.NewRegistry()}
+			nodeNames := []string{"node-a", "node-b"}
+			got := filter.filterNodesViolatingMinSize(ctx, nodeNames)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("filterNodesViolatingMinSize(%v) = %v, want %v", nodeNames, got, tc.want)
 			}
 		})
 	}
