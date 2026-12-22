@@ -129,11 +129,8 @@ var (
 		regexp.MustCompile("Reservation (.*) is incorrect for the requested resources"),
 		regexp.MustCompile("Zone does not currently have sufficient capacity for the requested resources"),
 	}
-	automaticReservationsNoCapacityRegexp    = regexp.MustCompile("All automatic reservations in your project, or shared with your project, are fully consumed")
-	automaticReservationsNotAvailableRegexp  = regexp.MustCompile("There is no automatic reservation matching the instance in your project")
-	vmExternalIpAccessPolicyConstraintRegexp = regexp.MustCompile(`Constraint constraints/compute.vmExternalIpAccess violated for project`)
-	reservationNotFoundRegexp                = regexp.MustCompile("Specified reservations? (.*) do(es)? not exist")
-	reservationCapacityExceededRegexp        = regexp.MustCompile("Specified reservation (.*) does not have available resources for the request.")
+	automaticReservationsNoCapacityRegexp   = regexp.MustCompile("All automatic reservations in your project, or shared with your project, are fully consumed")
+	automaticReservationsNotAvailableRegexp = regexp.MustCompile("There is no automatic reservation matching the instance in your project")
 )
 
 // GceInstance extends cloudprovider.Instance with GCE specific numeric id.
@@ -842,7 +839,8 @@ func isPermissionsError(errorCode string) bool {
 }
 
 func isVmExternalIpAccessPolicyConstraintError(errorCode, errorMessage string) bool {
-	return strings.Contains(errorCode, "CONDITION_NOT_MET") && vmExternalIpAccessPolicyConstraintRegexp.MatchString(errorMessage)
+	regexProjectPolicyConstraint := regexp.MustCompile(`Constraint constraints/compute.vmExternalIpAccess violated for project`)
+	return strings.Contains(errorCode, "CONDITION_NOT_MET") && regexProjectPolicyConstraint.MatchString(errorMessage)
 }
 
 func isTpuConfigurationInvalidError(errorCode, errorMessage string) bool {
@@ -863,7 +861,8 @@ func isReservationNotReady(errorMessage string) bool {
 }
 
 func isReservationNotFound(errorMessage string) bool {
-	return reservationNotFoundRegexp.MatchString(errorMessage)
+	re := regexp.MustCompile("Specified reservations? (.*) do(es)? not exist")
+	return re.MatchString(errorMessage)
 }
 
 // isReservationCapacityExceeded reports whether an instance creation error indicates
@@ -872,7 +871,8 @@ func isReservationCapacityExceeded(errorMessage string, errorDetailReasons []str
 	if slices.Contains(errorDetailReasons, errorDetailReasonMachineUnavailableInReservation) {
 		return true
 	}
-	return reservationCapacityExceededRegexp.MatchString(errorMessage)
+	re := regexp.MustCompile("Specified reservation (.*) does not have available resources for the request.")
+	return re.MatchString(errorMessage)
 }
 
 func isReservationIncompatible(errorMessage string) bool {

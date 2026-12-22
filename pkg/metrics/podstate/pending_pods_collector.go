@@ -16,7 +16,6 @@ package podstate
 
 import (
 	"strconv"
-	"sync"
 
 	"github.com/blang/semver/v4"
 	"github.com/prometheus/client_golang/prometheus"
@@ -36,7 +35,6 @@ var (
 		[]string{"kind", "system_pod"},
 		nil,
 	)
-	registerPendingPodsCollectorOnce sync.Once
 )
 
 // PendingPodsCalculationFunc is a function that calculates and returns a slice of pending pod metrics.
@@ -83,11 +81,8 @@ func (c *pendingPodsCollector) FQName() string {
 }
 
 // RegisterPendingPodsCollector registers a collector for the pending_pods_stateless metric.
-// Only the first call registers; subsequent calls are no-ops to prevent duplicate MustRegister panics.
 func RegisterPendingPodsCollector(metricsCalculationFunc PendingPodsCalculationFunc) {
-	registerPendingPodsCollectorOnce.Do(func() {
-		legacyregistry.MustRegister(&pendingPodsCollector{
-			metricsCalculationFunc: metricsCalculationFunc,
-		})
+	legacyregistry.MustRegister(&pendingPodsCollector{
+		metricsCalculationFunc: metricsCalculationFunc,
 	})
 }

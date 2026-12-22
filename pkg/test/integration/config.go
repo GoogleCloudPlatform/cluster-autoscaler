@@ -722,22 +722,6 @@ func WithScaleDownDelayAfterAdd(delay time.Duration) Option[*config.AutoscalingO
 	}
 }
 
-// WithNodeDeletionBatcherInterval overrides the NodeDeletionBatcherInterval setting.
-func WithNodeDeletionBatcherInterval(d time.Duration) Option[*config.AutoscalingOptions] {
-	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.NodeDeletionBatcherInterval = d
-		return o
-	}
-}
-
-// WithEnforceNodeGroupMinSize overrides the EnforceNodeGroupMinSize setting.
-func WithEnforceNodeGroupMinSize(enabled bool) Option[*config.AutoscalingOptions] {
-	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.EnforceNodeGroupMinSize = enabled
-		return o
-	}
-}
-
 // WithScaleDownUnneededTime overrides the ScaleDownUnneededTime in NodeGroupDefaults.
 func WithScaleDownUnneededTime(d time.Duration) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
@@ -1454,14 +1438,6 @@ func WithDefragCandidateNodeLimit(limit int) Option[*config.AutoscalingOptions] 
 	}
 }
 
-// WithMaxGracefulTerminationSec sets how long scale-down waits for pods to terminate.
-func WithMaxGracefulTerminationSec(seconds int) Option[*config.AutoscalingOptions] {
-	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
-		o.MaxGracefulTerminationSec = seconds
-		return o
-	}
-}
-
 // WithMaxDrainParallelism sets the MaxDrainParallelism option.
 func WithMaxDrainParallelism(limit int) Option[*config.AutoscalingOptions] {
 	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
@@ -1519,17 +1495,6 @@ func WithNodePoolAccelerators(accelerators ...*gke_api_beta.AcceleratorConfig) O
 			np.Config = &gke_api_beta.NodeConfig{}
 		}
 		np.Config.Accelerators = append(np.Config.Accelerators, accelerators...)
-		return np
-	}
-}
-
-// WithReservationAffinity sets the node pool's reservation affinity consume type.
-func WithReservationAffinity(consumeReservationType string) Option[*gke_api_beta.NodePool] {
-	return func(np *gke_api_beta.NodePool) *gke_api_beta.NodePool {
-		if np.Config == nil {
-			np.Config = &gke_api_beta.NodeConfig{}
-		}
-		np.Config.ReservationAffinity = &gke_api_beta.ReservationAffinity{ConsumeReservationType: consumeReservationType}
 		return np
 	}
 }

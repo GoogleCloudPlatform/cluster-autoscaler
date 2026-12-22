@@ -3194,11 +3194,9 @@ func (m *gkeManagerImpl) fetchDefaultCheckCapacityWaitTime(mig *GkeMig) (time.Du
 
 func (m *gkeManagerImpl) customCapacityCheckWaitTimeSecondsEnabled(mig *GkeMig) bool {
 	switch {
-	case mig.FlexStartNonQueued():
+	case mig.FlexStartNonQueued() && !mig.IsSingleHostTpuMig():
 		return m.optsTracker.ExperimentsManager().EvaluateMinimumVersionFlagOrFailsafe(experiments.CapacityCheckWaitTimeSecondsFlexStartEnabledFlag, false)
-	// Non-Flex-Start single-host TPUs share the legacy multi-host TPU flag;
-	// the preceding case handles Flex Start TPUs.
-	case mig.IsTpuMig():
+	case mig.IsMultiHostTpuMig():
 		return m.optsTracker.ExperimentsManager().EvaluateMinimumVersionFlagOrFailsafe(experiments.CapacityCheckWaitTimeSecondsMultiHostTpuEnabledFlag, false)
 	default:
 		return false
