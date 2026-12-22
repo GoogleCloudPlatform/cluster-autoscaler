@@ -102,7 +102,7 @@ type activityTracker interface {
 // state once per autoscaling loop.
 type decayController interface {
 	Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64
-	Reconcile(activeRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy)
+	Reconcile(ctx context.Context, activeRequests, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy)
 }
 
 // LookaheadPodInjectionProcessor injects lookahead pods to unschedulable pods.
@@ -215,7 +215,7 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 			p.activityTracker.RecordRequestedCPU(nil)
 		}
 		if p.decayController != nil {
-			p.decayController.Reconcile(nil, nil)
+			p.decayController.Reconcile(ctx, nil, nil, nil)
 		}
 		p.emitLookaheadPodsCountMetric(nil)
 		return unschedulablePods, nil
@@ -240,16 +240,17 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 	if p.activityTracker != nil {
 		p.activityTracker.RecordRequestedCPU(requests)
 	}
-	topRequests := p.limiter.Limit(requests)
+	limitedRequests := p.limiter.Limit(requests)
 	// Backed off workload separations are filtered out after the limit on purpose: to be sure that we have less LA pods in the churny situations
 	// and they are not backfilled by smaller requests.
-	topRequests = p.filterBackedOffWorkloads(topRequests)
+	topRequests := p.filterBackedOffWorkloads(limitedRequests)
 	lookaheadPods := p.createLookaheadPods(autoscalingCtx, topRequests, enabledStrategies)
-	// Reconcile against full requests (not topRequests) so temporarily limited or
-	// churn-backed-off workload separations keep their decay state (firstSeen and stage) until
-	// they leave the cluster, while families without activityAwareConfig are pruned immediately.
+	// Reconcile in-memory decay state against full requests so temporarily limited or
+	// churn-backed-off workload separations keep their decay state while CA is running,
+	// while bounding ConfigMap persistence to limitedRequests (top-N, including backed-off
+	// entries).
 	if p.decayController != nil {
-		p.decayController.Reconcile(requests, enabledStrategies)
+		p.decayController.Reconcile(ctx, requests, limitedRequests, enabledStrategies)
 	}
 
 	p.emitLookaheadPodsCountMetric(lookaheadPods)

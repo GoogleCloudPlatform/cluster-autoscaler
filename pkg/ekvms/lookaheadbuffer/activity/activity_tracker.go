@@ -344,6 +344,30 @@ func (t *Tracker) record(machineFamily, workloadID string, now time.Time, trigge
 	klog.V(4).Infof("%s Recorded %s activity for workload ID %q and machine family %q", logPrefix, trigger, workloadID, machineFamily)
 }
 
+// populateSnapshot enriches each existing workload entry in workloads with its latest activity
+// event and CPU baseline from Tracker. Keys not already present in workloads are ignored so
+// persisted state stays bounded to active decay-tracked workload separations.
+func (t *Tracker) populateSnapshot(workloads map[string]map[string]PersistedEntry) {
+	if t == nil {
+		return
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	for family, byWorkload := range workloads {
+		for workloadID, entry := range byWorkload {
+			key := workloadKey{machineFamily: family, workloadID: workloadID}
+			if event, ok := t.latestEvents[key]; ok && !event.LastActivityTime.IsZero() {
+				entry.LastActivityTime = event.LastActivityTime
+				entry.LastTrigger = event.LastTrigger
+			}
+			if b := t.userPodsCPUBaselines[key]; b != nil && b.milliCPU > 0 {
+				entry.LastRecordedCPUMilli = b.milliCPU
+			}
+			byWorkload[workloadID] = entry
+		}
+	}
+}
+
 // cpuBaseline tracks Signal 2's private CPU baseline and smoothing window for a workload separation.
 type cpuBaseline struct {
 	milliCPU   int64

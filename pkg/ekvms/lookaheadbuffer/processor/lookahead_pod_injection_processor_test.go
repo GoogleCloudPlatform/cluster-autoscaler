@@ -1268,6 +1268,18 @@ func TestProcess(t *testing.T) {
 									},
 								},
 							},
+							limitedRequests: map[string]map[string]apiv1.ResourceList{
+								family: {
+									"": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+									},
+									"NoSchedule:cloud.google.com/compute-class:autopilot": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+									},
+								},
+							},
 							enabledStrategies: map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{
 								machinetypes.EK.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
 								machinetypes.E4A.Name(): {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
@@ -1278,6 +1290,79 @@ func TestProcess(t *testing.T) {
 				},
 				expectedPods: []*apiv1.Pod{
 					lookaheadbuffer.BuildTestLookaheadPod("", 1000, 1000, family),
+					test.BuildTestPod("pod-1", 100, 100),
+				},
+			},
+			{
+				desc:                   fmt.Sprintf("%ss in two non-default workload IDs - limited to 1 and top is backed off - no lookahead pods injected while Reconcile gets active and limited requests", family),
+				launchStatus:           lookaheadbuffer_strategy.Enabled,
+				maxWorkloadSeparations: 1,
+				crds: []crd.CRD{
+					crd.NewTestCrd(
+						crd.WithName("autopilot"),
+						crd.WithLabel(gkelabels.ComputeClassLabel),
+						crd.WithAutopilotManaged(),
+						crd.WithRules([]rules.Rule{
+							rules.NewRule(rules.WithPodFamilyRule(ptr.To("general-purpose"))),
+						})),
+				},
+				// Two non-default workload separations: "workload-separation" (32 CPU, dropped by limiter)
+				// and compute-class:autopilot (64 CPU, kept by limiter then filtered out by churn backoff).
+				nodeInfos: []*framework.NodeInfo{
+					framework.NewTestNodeInfo(
+						node32WithWorkloadSeparation(family, "node-1", 1000, 1000),
+						test.BuildTestPod("pod-1", 32000, 100)),
+					framework.NewTestNodeInfo(
+						ekvms_test.NewNodeBuilderFromNode(node32(family, "node-2", 32000, 128*giBToKiB*size.KiB)).WithTaint(apiv1.Taint{
+							Key:    gkelabels.ComputeClassLabel,
+							Value:  "autopilot",
+							Effect: apiv1.TaintEffectNoSchedule,
+						}).WithLabel(gkelabels.ComputeClassLabel, "autopilot").Build(),
+						test.BuildTestPod("pod-1", 32000, 100)),
+					framework.NewTestNodeInfo(
+						ekvms_test.NewNodeBuilderFromNode(node32(family, "node-3", 32000, 128*giBToKiB*size.KiB)).WithTaint(apiv1.Taint{
+							Key:    gkelabels.ComputeClassLabel,
+							Value:  "autopilot",
+							Effect: apiv1.TaintEffectNoSchedule,
+						}).WithLabel(gkelabels.ComputeClassLabel, "autopilot").Build(),
+						test.BuildTestPod("pod-1", 32000, 100)),
+				},
+				lookaheadChurnTracker: &fakeLookaheadChurnTracker{backedOff: map[string]map[string]bool{family: {"NoSchedule:cloud.google.com/compute-class:autopilot": true}}},
+				activityAwareConfig:   &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true},
+				unschedulablePods:     []*apiv1.Pod{test.BuildTestPod("pod-1", 100, 100)},
+				wantDecay: &decayExpectation{
+					multiplier: 0.67,
+					wantReconcileCalls: []decayReconcileCall{
+						{
+							activeRequests: map[string]map[string]apiv1.ResourceList{
+								family: {
+									"NoSchedule:workload-separation:yes": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+									},
+									"NoSchedule:cloud.google.com/compute-class:autopilot": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+									},
+								},
+							},
+							limitedRequests: map[string]map[string]apiv1.ResourceList{
+								family: {
+									"NoSchedule:cloud.google.com/compute-class:autopilot": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+									},
+								},
+							},
+							enabledStrategies: map[string]lookaheadbuffer_strategy.LookaheadPodStrategy{
+								machinetypes.EK.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+								machinetypes.E4A.Name(): {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+								machinetypes.E4.Name():  {Status: lookaheadbuffer_strategy.Enabled, ActivityAwareConfig: &lookaheadbuffer_strategy.ActivityAwareConfig{Enabled: true}},
+							},
+						},
+					},
+				},
+				expectedPods: []*apiv1.Pod{
 					test.BuildTestPod("pod-1", 100, 100),
 				},
 			},
@@ -1346,6 +1431,18 @@ func TestProcess(t *testing.T) {
 										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
 									},
 									"NoSchedule:workload-separation:yes": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
+									},
+									"NoSchedule:cloud.google.com/compute-class:autopilot": {
+										apiv1.ResourceCPU:    *resource.NewMilliQuantity(64000, resource.DecimalSI),
+										apiv1.ResourceMemory: *resource.NewQuantity(200, resource.DecimalSI),
+									},
+								},
+							},
+							limitedRequests: map[string]map[string]apiv1.ResourceList{
+								family: {
+									"": {
 										apiv1.ResourceCPU:    *resource.NewMilliQuantity(32000, resource.DecimalSI),
 										apiv1.ResourceMemory: *resource.NewQuantity(100, resource.DecimalSI),
 									},
@@ -2246,6 +2343,7 @@ type decayMultiplierCall struct {
 
 type decayReconcileCall struct {
 	activeRequests    map[string]map[string]apiv1.ResourceList
+	limitedRequests   map[string]map[string]apiv1.ResourceList
 	enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy
 }
 
@@ -2264,19 +2362,24 @@ func (f *fakeDecayController) Multiplier(machineFamily, workloadID string, laStr
 	return f.multiplier
 }
 
-func (f *fakeDecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) {
-	var copiedRequests map[string]map[string]apiv1.ResourceList
-	if activeRequests != nil {
-		copiedRequests = make(map[string]map[string]apiv1.ResourceList, len(activeRequests))
-		for family, byWorkload := range activeRequests {
-			copiedRequests[family] = make(map[string]apiv1.ResourceList, len(byWorkload))
-			for workloadID, res := range byWorkload {
-				copiedRequests[family][workloadID] = res.DeepCopy()
-			}
-		}
-	}
+func (f *fakeDecayController) Reconcile(_ context.Context, activeRequests, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) {
 	f.reconcileCalls = append(f.reconcileCalls, decayReconcileCall{
-		activeRequests:    copiedRequests,
+		activeRequests:    cloneRequestsByFamily(activeRequests),
+		limitedRequests:   cloneRequestsByFamily(limitedRequests),
 		enabledStrategies: maps.Clone(enabledStrategies),
 	})
+}
+
+func cloneRequestsByFamily(in map[string]map[string]apiv1.ResourceList) map[string]map[string]apiv1.ResourceList {
+	if in == nil {
+		return nil
+	}
+	copied := make(map[string]map[string]apiv1.ResourceList, len(in))
+	for family, byWorkload := range in {
+		copied[family] = make(map[string]apiv1.ResourceList, len(byWorkload))
+		for workloadID, res := range byWorkload {
+			copied[family][workloadID] = res.DeepCopy()
+		}
+	}
+	return copied
 }
