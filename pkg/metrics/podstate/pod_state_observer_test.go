@@ -2278,3 +2278,40 @@ func TestPodStateObserverStopsReportingPodsOwnedByAnotherInstance(t *testing.T) 
 		})
 	}
 }
+
+func TestNewPodStateObserverAlreadyStartedInformer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pendingPod := &v1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "pending-pod",
+				Namespace: "default",
+				UID:       "pending-pod-uid",
+			},
+			Status: v1.PodStatus{
+				Phase: v1.PodPending,
+			},
+		}
+		client := fake.NewSimpleClientset(pendingPod)
+		informerFactory := informers.NewSharedInformerFactory(client, 0)
+		// Force pod informer registration before starting the factory so it is
+		// already running and synced when newPodStateObserver attaches its handler.
+		_ = informerFactory.Core().V1().Pods().Informer()
+
+		stopCh := make(chan struct{})
+		defer close(stopCh)
+		informerFactory.Start(stopCh)
+		informerFactory.WaitForCacheSync(stopCh)
+
+		fakeClock := clock.NewFakeClock(time.Now())
+		podsClassifier := systempods.NewClassifier([]string{metav1.NamespaceSystem})
+		ccLister := npc_lister.NewMockCrdListerWithLabel(nil, gkelabels.ComputeClassLabel)
+		observer, err := newPodStateObserver(informerFactory, &testReactionTimeMetrics{}, podsClassifier, ccLister, time.Minute, fakeClock, Options{})
+		assert.NoError(t, err)
+		synctest.Wait()
+
+		observer.mux.Lock()
+		_, tracked := observer.unreportedPodStates[pendingPod.UID]
+		observer.mux.Unlock()
+		assert.True(t, tracked)
+	})
+}
