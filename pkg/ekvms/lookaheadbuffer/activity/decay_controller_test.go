@@ -21,6 +21,12 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	apiv1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	fakeclock "k8s.io/utils/clock/testing"
 )
@@ -430,7 +436,7 @@ func TestDecayControllerMultiplier(t *testing.T) {
 				latestEvents: map[workloadKey]WorkloadState{},
 			}
 			metricsMock := &fakeDecayMetrics{}
-			ctrl := NewDecayController(tracker, fakeClusterInfo{createTime: tc.clusterCreateTime}, metricsMock, fakeClock)
+			ctrl := NewDecayController(tracker, fakeClusterInfo{createTime: tc.clusterCreateTime}, metricsMock, nil, fakeClock)
 
 			for i, step := range tc.steps {
 				fakeClock.SetTime(step.at)
@@ -469,7 +475,7 @@ func TestDecayControllerMultiplierNilTracker(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	laStrategy := enabledActivityStrategy()
 	fakeClock := fakeclock.NewFakePassiveClock(t0)
-	ctrl := NewDecayController(nil, nil, nil, fakeClock)
+	ctrl := NewDecayController(nil, nil, nil, nil, fakeClock)
 
 	if got := ctrl.Multiplier(ekFamily, "", laStrategy); got != 1.0 {
 		t.Errorf("ctrl.Multiplier(%q, %q, ...) at t0 = %v, want 1.0", ekFamily, "", got)
@@ -526,12 +532,12 @@ func TestDecayControllerReconcile(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			ctrl := NewDecayController(&Tracker{}, nil, nil, fakeclock.NewFakePassiveClock(t0))
+			ctrl := NewDecayController(&Tracker{}, nil, nil, nil, fakeclock.NewFakePassiveClock(t0))
 			ctrl.Multiplier(ekFamily, "", laStrategy)
 			ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
 			ctrl.Multiplier(e4aFamily, "", laStrategy)
 
-			ctrl.Reconcile(tc.activeRequests, tc.enabledStrategies)
+			ctrl.Reconcile(t.Context(), tc.activeRequests, tc.activeRequests, tc.enabledStrategies)
 
 			gotKeys := make(map[workloadKey]bool, len(ctrl.states))
 			for k := range ctrl.states {
@@ -547,11 +553,11 @@ func TestDecayControllerReconcile(t *testing.T) {
 func TestDecayControllerReconcileResetsFirstSeenWhenWorkloadReappears(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	fakeClock := fakeclock.NewFakePassiveClock(t0)
-	ctrl := NewDecayController(&Tracker{}, nil, nil, fakeClock)
+	ctrl := NewDecayController(&Tracker{}, nil, nil, nil, fakeClock)
 	laStrategy := enabledActivityStrategy()
 
 	ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
-	ctrl.Reconcile(nil, nil)
+	ctrl.Reconcile(t.Context(), nil, nil, nil)
 
 	fakeClock.SetTime(t0.Add(30 * time.Hour))
 	if got := ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy); got != 1.0 {
@@ -561,7 +567,7 @@ func TestDecayControllerReconcileResetsFirstSeenWhenWorkloadReappears(t *testing
 
 func TestDecayControllerReconcileNilController(t *testing.T) {
 	var ctrl *DecayController
-	ctrl.Reconcile(nil, nil)
+	ctrl.Reconcile(t.Context(), nil, nil, nil)
 }
 
 func TestDecayControllerDecayStageMetrics(t *testing.T) {
@@ -792,7 +798,7 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 				latestEvents: map[workloadKey]WorkloadState{},
 			}
 			metricsMock := &fakeDecayMetrics{}
-			ctrl := NewDecayController(tracker, nil, metricsMock, fakeClock)
+			ctrl := NewDecayController(tracker, nil, metricsMock, nil, fakeClock)
 
 			for i, loop := range tc.loops {
 				fakeClock.SetTime(loop.at)
@@ -813,7 +819,7 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 						enabledStrategies[e.family] = e.laStrategy
 					}
 				}
-				ctrl.Reconcile(activeRequests, enabledStrategies)
+				ctrl.Reconcile(t.Context(), activeRequests, activeRequests, enabledStrategies)
 
 				if diff := cmp.Diff(loop.wantMetrics, metricsMock.stages, cmpopts.EquateEmpty()); diff != "" {
 					t.Errorf("loop %d: DecayController.Reconcile() for %q stage metrics diff (-want +got):\n%s", i, tc.desc, diff)
@@ -821,6 +827,496 @@ func TestDecayControllerDecayStageMetrics(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.wantTransitions, metricsMock.transitions, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("DecayController.Reconcile() for %q transition metrics diff (-want +got):\n%s", tc.desc, diff)
+			}
+		})
+	}
+}
+
+func TestDecayControllerPersistsState(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	strategyWith := func(heartbeatMinutes, inactivityHours int) strategy.LookaheadPodStrategy {
+		return strategy.LookaheadPodStrategy{
+			Status: strategy.Enabled,
+			ActivityAwareConfig: &strategy.ActivityAwareConfig{
+				Enabled:                  true,
+				HeartbeatIntervalMinutes: heartbeatMinutes,
+				DecayStages: []strategy.DecayStage{
+					{InactivityHours: inactivityHours, Multiplier: 0.5},
+				},
+			},
+		}
+	}
+	defaultStrategies := map[string]strategy.LookaheadPodStrategy{
+		ekFamily: strategyWith(15, 1),
+	}
+
+	const limitedWorkloadID = "NoSchedule:group:limited"
+	defaultKey := workloadKey{machineFamily: ekFamily}
+	limitedKey := workloadKey{machineFamily: ekFamily, workloadID: limitedWorkloadID}
+
+	type persistStep struct {
+		at                   time.Time
+		reconcileWorkloadIDs []string
+		events               map[workloadKey]WorkloadState
+		cpu                  map[workloadKey]int64
+		wantWorkloads        map[string]PersistedEntry
+		wantWriteTime        time.Time
+	}
+
+	for _, tc := range []struct {
+		desc              string
+		enabledStrategies map[string]strategy.LookaheadPodStrategy
+		steps             []persistStep
+	}{
+		{
+			desc: "initial workload and new activity in stage 0 write immediately",
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					events:               map[workloadKey]WorkloadState{defaultKey: {LastActivityTime: t0.Add(time.Minute), LastTrigger: TriggerPodScheduled}},
+					cpu:                  map[workloadKey]int64{defaultKey: 12000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastActivityTime: t0.Add(time.Minute), LastTrigger: TriggerPodScheduled, LastRecordedCPUMilli: 12000},
+					},
+					wantWriteTime: t0.Add(time.Minute),
+				},
+			},
+		},
+		{
+			desc: "adding and removing workload separation write immediately",
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(time.Minute),
+					reconcileWorkloadIDs: []string{"", testWorkloadID},
+					wantWorkloads: map[string]PersistedEntry{
+						"":             {FirstSeen: t0},
+						testWorkloadID: {FirstSeen: t0.Add(time.Minute)},
+					},
+					wantWriteTime: t0.Add(time.Minute),
+				},
+				{
+					at:                   t0.Add(2 * time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0},
+					},
+					wantWriteTime: t0.Add(2 * time.Minute),
+				},
+			},
+		},
+		{
+			desc: "workloads tracked only in tracker are not persisted",
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					events:               map[workloadKey]WorkloadState{limitedKey: {LastActivityTime: t0.Add(time.Minute), LastTrigger: TriggerCPUSpike}},
+					cpu:                  map[workloadKey]int64{limitedKey: 8000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0},
+					},
+					wantWriteTime: t0,
+				},
+			},
+		},
+		{
+			desc: "unchanged state skips writes until heartbeat (15 min) elapses",
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(14 * time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(15 * time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0.Add(15 * time.Minute),
+				},
+			},
+		},
+		{
+			desc: "stage transition writes immediately before next heartbeat",
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					events:               map[workloadKey]WorkloadState{defaultKey: {LastActivityTime: t0.Add(-55 * time.Minute), LastTrigger: TriggerPodScheduled}},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastActivityTime: t0.Add(-55 * time.Minute), LastTrigger: TriggerPodScheduled},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(6 * time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					events:               map[workloadKey]WorkloadState{defaultKey: {LastActivityTime: t0.Add(-55 * time.Minute), LastTrigger: TriggerPodScheduled}},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastActivityTime: t0.Add(-55 * time.Minute), LastTrigger: TriggerPodScheduled, Stage: 1},
+					},
+					wantWriteTime: t0.Add(6 * time.Minute),
+				},
+			},
+		},
+		{
+			desc: "removing last workload writes empty snapshot and skips subsequent heartbeats",
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					events:               map[workloadKey]WorkloadState{defaultKey: {LastActivityTime: t0, LastTrigger: TriggerPodScheduled}},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastActivityTime: t0, LastTrigger: TriggerPodScheduled},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:            t0.Add(time.Minute),
+					events:        map[workloadKey]WorkloadState{defaultKey: {LastActivityTime: t0, LastTrigger: TriggerPodScheduled}},
+					wantWriteTime: t0.Add(time.Minute),
+				},
+				{
+					at:            t0.Add(time.Hour),
+					events:        map[workloadKey]WorkloadState{defaultKey: {LastActivityTime: t0, LastTrigger: TriggerPodScheduled}},
+					wantWriteTime: t0.Add(time.Minute),
+				},
+			},
+		},
+		{
+			desc: "multiple families use shortest positive heartbeat interval",
+			enabledStrategies: map[string]strategy.LookaheadPodStrategy{
+				ekFamily:  strategyWith(15, 24),
+				e4aFamily: strategyWith(5, 24),
+			},
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(4 * time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(5 * time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0.Add(5 * time.Minute),
+				},
+			},
+		},
+		{
+			desc: "non-positive heartbeat interval skips steady-state heartbeats but persists state changes",
+			enabledStrategies: map[string]strategy.LookaheadPodStrategy{
+				ekFamily: strategyWith(0, 24),
+			},
+			steps: []persistStep{
+				{
+					at:                   t0,
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(2 * time.Hour),
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 4000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 4000},
+					},
+					wantWriteTime: t0,
+				},
+				{
+					at:                   t0.Add(2*time.Hour + time.Minute),
+					reconcileWorkloadIDs: []string{""},
+					cpu:                  map[workloadKey]int64{defaultKey: 8000},
+					wantWorkloads: map[string]PersistedEntry{
+						"": {FirstSeen: t0, LastRecordedCPUMilli: 8000},
+					},
+					wantWriteTime: t0.Add(2*time.Hour + time.Minute),
+				},
+			},
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			store := NewConfigMapStore(fake.NewSimpleClientset(), metav1.NamespaceSystem, DefaultStateConfigMapName)
+			tracker := &Tracker{}
+			ctrl := NewDecayController(tracker, nil, nil, store, fakeClock)
+			strategies := tc.enabledStrategies
+			if strategies == nil {
+				strategies = defaultStrategies
+			}
+
+			for i, step := range tc.steps {
+				fakeClock.SetTime(step.at)
+				tracker.latestEvents = map[workloadKey]WorkloadState{}
+				for k, ev := range step.events {
+					tracker.latestEvents[k] = ev
+				}
+				tracker.userPodsCPUBaselines = map[workloadKey]*cpuBaseline{}
+				for k, milliCPU := range step.cpu {
+					tracker.userPodsCPUBaselines[k] = &cpuBaseline{milliCPU: milliCPU}
+				}
+				var active map[string]map[string]apiv1.ResourceList
+				var enabledStrategies map[string]strategy.LookaheadPodStrategy
+				if len(step.reconcileWorkloadIDs) > 0 {
+					active = make(map[string]map[string]apiv1.ResourceList, len(strategies))
+					enabledStrategies = strategies
+					for family, laStrategy := range strategies {
+						active[family] = make(map[string]apiv1.ResourceList, len(step.reconcileWorkloadIDs))
+						for _, id := range step.reconcileWorkloadIDs {
+							ctrl.Multiplier(family, id, laStrategy)
+							active[family][id] = apiv1.ResourceList{}
+						}
+					}
+				}
+				ctrl.Reconcile(t.Context(), active, active, enabledStrategies)
+
+				got, err := store.load(t.Context())
+				if err != nil || got == nil {
+					t.Fatalf("step %d: DecayController.Reconcile() [%s]: store.load() = (%+v, %v), want non-nil state", i, tc.desc, got, err)
+				}
+				if diff := cmp.Diff(step.wantWorkloads, got.Workloads[ekFamily]); diff != "" {
+					t.Errorf("step %d: DecayController.Reconcile() [%s] workloads diff (-want +got):\n%s", i, tc.desc, diff)
+				}
+				if !got.LastHeartbeatTime.Equal(step.wantWriteTime) {
+					t.Errorf("step %d: DecayController.Reconcile() [%s] LastHeartbeatTime = %v, want %v", i, tc.desc, got.LastHeartbeatTime, step.wantWriteTime)
+				}
+			}
+		})
+	}
+}
+
+func TestDecayControllerPersistLimitedRequests(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	laStrategy := strategy.LookaheadPodStrategy{
+		Status: strategy.Enabled,
+		ActivityAwareConfig: &strategy.ActivityAwareConfig{
+			Enabled:                  true,
+			HeartbeatIntervalMinutes: 15,
+			DecayStages: []strategy.DecayStage{
+				{InactivityHours: 1, Multiplier: 0.5},
+			},
+		},
+	}
+	enabledStrategies := map[string]strategy.LookaheadPodStrategy{ekFamily: laStrategy}
+	toRequests := func(ids []string) map[string]map[string]apiv1.ResourceList {
+		byWorkload := make(map[string]apiv1.ResourceList, len(ids))
+		for _, id := range ids {
+			byWorkload[id] = apiv1.ResourceList{}
+		}
+		return map[string]map[string]apiv1.ResourceList{ekFamily: byWorkload}
+	}
+
+	for _, tc := range []struct {
+		desc                string
+		reconcileActiveIDs  []string
+		reconcileLimitedIDs []string
+		wantPersisted       map[string]PersistedEntry
+		wantMultipliersAt1h map[string]float64
+	}{
+		{
+			desc:                "workload dropped from limitedRequests is removed from ConfigMap while kept in memory",
+			reconcileActiveIDs:  []string{"", testWorkloadID},
+			reconcileLimitedIDs: []string{""},
+			wantPersisted: map[string]PersistedEntry{
+				"": {FirstSeen: t0},
+			},
+			wantMultipliersAt1h: map[string]float64{
+				"":             0.5,
+				testWorkloadID: 0.5,
+			},
+		},
+		{
+			desc:                "workload in both activeRequests and limitedRequests stays persisted and in memory",
+			reconcileActiveIDs:  []string{"", testWorkloadID},
+			reconcileLimitedIDs: []string{"", testWorkloadID},
+			wantPersisted: map[string]PersistedEntry{
+				"":             {FirstSeen: t0},
+				testWorkloadID: {FirstSeen: t0},
+			},
+			wantMultipliersAt1h: map[string]float64{
+				"":             0.5,
+				testWorkloadID: 0.5,
+			},
+		},
+		{
+			desc:                "workload removed from activeRequests is pruned from both ConfigMap and memory",
+			reconcileActiveIDs:  []string{""},
+			reconcileLimitedIDs: []string{""},
+			wantPersisted: map[string]PersistedEntry{
+				"": {FirstSeen: t0},
+			},
+			wantMultipliersAt1h: map[string]float64{
+				"":             0.5,
+				testWorkloadID: 1.0,
+			},
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			store := NewConfigMapStore(fake.NewSimpleClientset(), metav1.NamespaceSystem, DefaultStateConfigMapName)
+			ctrl := NewDecayController(&Tracker{}, nil, nil, store, fakeClock)
+
+			initial := toRequests([]string{"", testWorkloadID})
+			ctrl.Multiplier(ekFamily, "", laStrategy)
+			ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy)
+			ctrl.Reconcile(t.Context(), initial, initial, enabledStrategies)
+
+			fakeClock.SetTime(t0.Add(time.Minute))
+			ctrl.Reconcile(t.Context(), toRequests(tc.reconcileActiveIDs), toRequests(tc.reconcileLimitedIDs), enabledStrategies)
+
+			got, err := store.load(t.Context())
+			if err != nil || got == nil {
+				t.Fatalf("store.load() [%s] = (%+v, %v), want non-nil state", tc.desc, got, err)
+			}
+			if diff := cmp.Diff(tc.wantPersisted, got.Workloads[ekFamily]); diff != "" {
+				t.Errorf("DecayController.Reconcile() [%s] persisted workloads diff (-want +got):\n%s", tc.desc, diff)
+			}
+
+			fakeClock.SetTime(t0.Add(time.Hour))
+			gotMultipliers := map[string]float64{
+				"":             ctrl.Multiplier(ekFamily, "", laStrategy),
+				testWorkloadID: ctrl.Multiplier(ekFamily, testWorkloadID, laStrategy),
+			}
+			if diff := cmp.Diff(tc.wantMultipliersAt1h, gotMultipliers); diff != "" {
+				t.Errorf("ctrl.Multiplier() [%s] at t0+1h diff (-want +got):\n%s", tc.desc, diff)
+			}
+		})
+	}
+}
+
+func TestDecayControllerPersistEdgeCases(t *testing.T) {
+	t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	v3Strategy := strategy.LookaheadPodStrategy{
+		Status: strategy.Enabled,
+		ActivityAwareConfig: &strategy.ActivityAwareConfig{
+			Enabled:                  true,
+			HeartbeatIntervalMinutes: 60,
+			DecayStages: []strategy.DecayStage{
+				{InactivityHours: 24, Multiplier: 0.67},
+			},
+		},
+	}
+	activeRequests := map[string]map[string]apiv1.ResourceList{ekFamily: {"": {}}}
+
+	for _, tc := range []struct {
+		desc             string
+		laStrategy       strategy.LookaheadPodStrategy
+		failFirstNCreate int
+		loops            int
+		wantCreateCalls  int
+		wantPersisted    bool
+	}{
+		{
+			desc:       "V2 strategy makes zero ConfigMap writes",
+			laStrategy: strategy.LookaheadPodStrategy{Status: strategy.Enabled},
+			loops:      2,
+		},
+		{
+			desc:             "transient write error fails open and succeeds on next loop",
+			laStrategy:       v3Strategy,
+			failFirstNCreate: 1,
+			loops:            2,
+			wantCreateCalls:  2,
+			wantPersisted:    true,
+		},
+		{
+			desc:             "persistent write error fails open and retries each loop",
+			laStrategy:       v3Strategy,
+			failFirstNCreate: 2,
+			loops:            2,
+			wantCreateCalls:  2,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			createCalls := 0
+			client.PrependReactor("create", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+				createCalls++
+				if createCalls <= tc.failFirstNCreate {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, DefaultStateConfigMapName, nil)
+				}
+				return false, nil, nil
+			})
+			fakeClock := fakeclock.NewFakePassiveClock(t0)
+			store := NewConfigMapStore(client, metav1.NamespaceSystem, DefaultStateConfigMapName)
+			ctrl := NewDecayController(&Tracker{}, nil, nil, store, fakeClock)
+
+			for i := range tc.loops {
+				fakeClock.SetTime(t0.Add(time.Duration(i) * 10 * time.Second))
+				ctrl.Multiplier(ekFamily, "", tc.laStrategy)
+				ctrl.Reconcile(t.Context(), activeRequests, activeRequests, map[string]strategy.LookaheadPodStrategy{ekFamily: tc.laStrategy})
+			}
+
+			if createCalls != tc.wantCreateCalls {
+				t.Errorf("DecayController.Reconcile() [%s] create calls = %d, want %d", tc.desc, createCalls, tc.wantCreateCalls)
+			}
+			got, err := store.load(t.Context())
+			if err != nil {
+				t.Fatalf("store.load() [%s] failed: %v", tc.desc, err)
+			}
+			if (got != nil) != tc.wantPersisted {
+				t.Errorf("store.load() [%s] persisted = %v, want %v", tc.desc, got != nil, tc.wantPersisted)
 			}
 		})
 	}
