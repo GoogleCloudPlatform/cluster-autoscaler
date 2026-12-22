@@ -298,7 +298,8 @@ func DefaultAutoscalingBuilder(
 	selfService := selfservice.NewRegistry(fakeExperimentsManager)
 	gkeClient := autoscaler.MustCreateGKEClient(fakeGkeService, nil, config.ProjectID, config.Location, fakeOptions, provConfigInformer, machineConfigProvider, fakeExperimentsManager, selfService)
 
-	fakeUpdateInfosClient := updateinfosclient.NewSimpleClientset()
+	// Use the shared fake so that tests can create UpdateInfo objects.
+	fakeUpdateInfosClient := infra.Fakes.UpdateInfosClient
 	reactors.SimulateInitialListStreamForWatchCalls(&fakeUpdateInfosClient.Fake, fakeUpdateInfosClient.Tracker(), "*", &updateinfov1alpha1.UpdateInfo{})
 	updateInfosInformerFactory := updateinfosinformers.NewSharedInformerFactory(fakeUpdateInfosClient, 0)
 	updateInfoLister := updateInfosInformerFactory.Nodemanagement().V1alpha1().UpdateInfos().Lister()

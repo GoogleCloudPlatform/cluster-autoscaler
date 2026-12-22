@@ -110,6 +110,17 @@ func mustPoolSize(ctx context.Context, t *testing.T, infra *integration.TestInfr
 	return total, perZone
 }
 
+func mustMIG(t *testing.T, infra *integration.TestInfrastructure, zone string) gce.Mig {
+	t.Helper()
+	for _, mig := range infra.GkeCache.GetMigs() {
+		if mig.GceRef().Zone == zone {
+			return mig
+		}
+	}
+	t.Fatalf("no MIG in zone %s", zone)
+	return nil
+}
+
 func mustNodesByZone(t *testing.T, infra *integration.TestInfrastructure) map[string][]string {
 	t.Helper()
 	byZone := map[string][]string{}

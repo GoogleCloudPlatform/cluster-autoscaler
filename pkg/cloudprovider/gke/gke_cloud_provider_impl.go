@@ -1554,7 +1554,10 @@ func (mig *GkeMig) MinSize(ctx context.Context) int {
 		// Return max size to avoid scaling down.
 		return mig.maxSize
 	}
-	return max(0, mig.totalMinSize-otherMigsSize) + mig.gkeManager.GetNumberOfSurgeNodesInMig(mig)
+	// TotalMinSize counts the surge VMs of all MIGs, so the surge VMs of the
+	// other MIGs don't lower the minimum of this one.
+	surgeNodes := mig.gkeManager.GetNumberOfSurgeNodesInMig(mig)
+	return max(surgeNodes, mig.TotalMinSize()-otherMigsSize)
 }
 
 // TotalSizeLimitEnabled returns true if the size of the node group is limited
@@ -1568,7 +1571,8 @@ func (mig *GkeMig) TotalMaxSize() int {
 	return mig.totalMaxSize
 }
 
-// TotalMinSize returns total minimum size of the node pool.
+// TotalMinSize returns total minimum size of the node pool, plus its surge
+// upgrade VMs, which never count towards the minimum.
 func (mig *GkeMig) TotalMinSize() int {
 	bgInfo := mig.BlueGreenInfo()
 	if bgInfo != nil && bgInfo.IsAutoScaled && bgInfo.Color == BlueMig && bgInfo.Phase == gkeclient.PhaseWaitingToDrainBluePool {
@@ -1576,7 +1580,15 @@ func (mig *GkeMig) TotalMinSize() int {
 		// WAITING_TO_DRAIN_BLUE_POOL phase of Autoscaled blue-green upgrade.
 		return 0
 	}
-	return mig.totalMinSize
+	if !mig.TotalSizeLimitEnabled() {
+		// Per-zone limits have no pool minimum. MinSize accounts for surge per MIG.
+		return 0
+	}
+	size := mig.totalMinSize
+	for _, m := range mig.NodePoolMigs() {
+		size += mig.gkeManager.GetNumberOfSurgeNodesInMig(m)
+	}
+	return size
 }
 
 // LocationPolicy returns location policy used in a node group.
