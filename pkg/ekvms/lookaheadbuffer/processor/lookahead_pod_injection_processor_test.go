@@ -2176,8 +2176,13 @@ func TestFilterBackedOffWorkloads(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
+			requestsCopy := make(map[string]map[string]apiv1.ResourceList, len(tc.requests))
+			for family, byWorkload := range tc.requests {
+				requestsCopy[family] = maps.Clone(byWorkload)
+			}
 			p := &LookaheadPodInjectionProcessor{lookaheadChurnTracker: tc.lookaheadChurnTracker}
 			assert.Equal(t, tc.wantRequests, p.filterBackedOffWorkloads(tc.requests))
+			assert.Equal(t, requestsCopy, tc.requests, "filterBackedOffWorkloads must not mutate input map")
 		})
 	}
 }

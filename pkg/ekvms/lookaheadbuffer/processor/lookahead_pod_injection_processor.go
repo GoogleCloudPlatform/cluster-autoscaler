@@ -261,24 +261,29 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 	return slices.Concat(lookaheadPods, unschedulablePods), nil
 }
 
-// filterBackedOffWorkloads removes the requests of the workload separations whose lookahead is backed off because of
-// lookahead churn, and the machine families without any requests left.
+// filterBackedOffWorkloads filters out backed-off workload separations and any
+// resulting empty machine families without mutating the input maps. The returned
+// map shares inner apiv1.ResourceList values, and when lookaheadChurnTracker is
+// nil it returns the input map directly.
 func (p *LookaheadPodInjectionProcessor) filterBackedOffWorkloads(requestsPerMachineFamilyPerWorkloadID map[string]map[string]apiv1.ResourceList) map[string]map[string]apiv1.ResourceList {
 	if p.lookaheadChurnTracker == nil {
 		return requestsPerMachineFamilyPerWorkloadID
 	}
+	nonBackedOff := make(map[string]map[string]apiv1.ResourceList, len(requestsPerMachineFamilyPerWorkloadID))
 	for machineFamily, requestsPerWorkloadID := range requestsPerMachineFamilyPerWorkloadID {
-		for id := range requestsPerWorkloadID {
+		nonBackedOffWorkloads := make(map[string]apiv1.ResourceList, len(requestsPerWorkloadID))
+		for id, req := range requestsPerWorkloadID {
 			if p.lookaheadChurnTracker.IsBackedOff(machineFamily, id) {
 				klog.V(4).Infof("Skipping lookahead pods for workload ID %q and machine family %q: lookahead is backed off because of lookahead churn", id, machineFamily)
-				delete(requestsPerWorkloadID, id)
+				continue
 			}
+			nonBackedOffWorkloads[id] = req
 		}
-		if len(requestsPerWorkloadID) == 0 {
-			delete(requestsPerMachineFamilyPerWorkloadID, machineFamily)
+		if len(nonBackedOffWorkloads) > 0 {
+			nonBackedOff[machineFamily] = nonBackedOffWorkloads
 		}
 	}
-	return requestsPerMachineFamilyPerWorkloadID
+	return nonBackedOff
 }
 
 func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) map[string]map[string]apiv1.ResourceList {
