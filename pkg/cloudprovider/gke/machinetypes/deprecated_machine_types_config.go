@@ -2294,12 +2294,6 @@ var (
 			PreemptibleDiscount:     0.0073114 / 0.0182784,
 		},
 		autoprovisionedMachineTypes: onboardMachineType(
-			NewMachineTypeInfo("m4-hypermem-2", 2, 31),
-			NewMachineTypeInfo("m4-hypermem-4", 4, 62),
-			NewMachineTypeInfo("m4-hypermem-8", 8, 124),
-			NewMachineTypeInfo("m4-hypermem-16", 16, 248),
-			NewMachineTypeInfo("m4-hypermem-32", 32, 496),
-			NewMachineTypeInfo("m4-hypermem-64", 64, 992),
 			NewMachineTypeInfo("m4-ultramem-56", 56, 1488),
 			NewMachineTypeInfo("m4-ultramem-112", 112, 2976),
 			NewMachineTypeInfo("m4-ultramem-224", 224, 5952),
