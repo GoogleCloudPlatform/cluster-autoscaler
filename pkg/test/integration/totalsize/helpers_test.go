@@ -18,15 +18,19 @@ package totalsize_test
 
 import (
 	"context"
+	"sort"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"google.golang.org/api/container/v1beta1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
 	config "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	"sigs.k8s.io/cluster-autoscaler/pkg/core"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/test"
 )
 
 const (
@@ -104,4 +108,31 @@ func mustPoolSize(ctx context.Context, t *testing.T, infra *integration.TestInfr
 		total += int(size)
 	}
 	return total, perZone
+}
+
+func mustNodesByZone(t *testing.T, infra *integration.TestInfrastructure) map[string][]string {
+	t.Helper()
+	byZone := map[string][]string{}
+	for _, node := range infra.Fakes.K8s.Nodes().Items {
+		ref, err := gce.GceRefFromProviderId(node.Spec.ProviderID)
+		if err != nil {
+			t.Fatalf("GceRefFromProviderId(%q) failed: %v", node.Spec.ProviderID, err)
+		}
+		byZone[ref.Zone] = append(byZone[ref.Zone], node.Name)
+	}
+	for _, names := range byZone {
+		sort.Strings(names)
+	}
+	return byZone
+}
+
+// mustAddBlockingPod runs a pod without a controller on the node, which blocks the
+// scale-down of the node.
+func mustAddBlockingPod(ctx context.Context, t *testing.T, infra *integration.TestInfrastructure, name, node string) {
+	t.Helper()
+	pod := test.BuildTestPod(name, 1500, 0)
+	pod.Spec.NodeName = node
+	if _, err := infra.Fakes.KubeClient.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("Create(pod %s) failed: %v", name, err)
+	}
 }

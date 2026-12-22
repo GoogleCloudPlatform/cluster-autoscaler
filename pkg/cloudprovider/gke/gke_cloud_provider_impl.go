@@ -1864,8 +1864,23 @@ func (mig *GkeMig) NodePoolTargetSize() (int, error) {
 		return 0, nil
 	}
 	var migGceRefs []gce.GceRef
-	var candidateMigs []*GkeMig
+	for _, m := range mig.NodePoolMigs() {
+		migGceRefs = append(migGceRefs, m.GceRef())
+	}
 
+	migsTargetSize, err := mig.gkeManager.GetMigsTargetSize(migGceRefs)
+	if err != nil {
+		return 0, err
+	}
+	return int(migsTargetSize), nil
+}
+
+// NodePoolMigs returns the MIGs counted by NodePoolTargetSize.
+func (mig *GkeMig) NodePoolMigs() []*GkeMig {
+	if !mig.exist {
+		return nil
+	}
+	var candidateMigs []*GkeMig
 	if mig.nodePool != nil {
 		candidateMigs = mig.nodePool.Migs()
 	} else {
@@ -1877,19 +1892,18 @@ func (mig *GkeMig) NodePoolTargetSize() (int, error) {
 		}
 	}
 
+	var migs []*GkeMig
 	for _, m := range candidateMigs {
+		if !m.exist {
+			continue
+		}
 		if mig.BlueGreenInfo() != nil && m.BlueGreenInfo() != nil &&
 			mig.BlueGreenInfo().Color != m.BlueGreenInfo().Color {
 			continue
 		}
-		migGceRefs = append(migGceRefs, m.GceRef())
+		migs = append(migs, m)
 	}
-
-	migsTargetSize, err := mig.gkeManager.GetMigsTargetSize(migGceRefs)
-	if err != nil {
-		return 0, err
-	}
-	return int(migsTargetSize), nil
+	return migs
 }
 
 // TODO(b/517096955): Implement AtomicIncreaseSize
