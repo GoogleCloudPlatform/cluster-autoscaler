@@ -419,6 +419,7 @@ func TestParseActivityAwareConfig(t *testing.T) {
     "enabled": true,
     "activityThresholdMilliCpu": 3000,
     "cpuBaselineSmoothingMinutes": 30,
+    "heartbeatIntervalMinutes": 15,
     "decayStages": [
       {"inactivityHours": 24, "multiplier": 0.67},
       {"inactivityHours": 72, "multiplier": 0.33},
@@ -451,6 +452,7 @@ func TestParseActivityAwareConfig(t *testing.T) {
 					Enabled:                     true,
 					ActivityThresholdMilliCPU:   3000,
 					CPUBaselineSmoothingMinutes: 30,
+					HeartbeatIntervalMinutes:    15,
 					DecayStages: []DecayStage{
 						{InactivityHours: 24, Multiplier: 0.67},
 						{InactivityHours: 72, Multiplier: 0.33},
@@ -503,6 +505,7 @@ func TestParseActivityAwareConfig(t *testing.T) {
 					Enabled:                     true,
 					ActivityThresholdMilliCPU:   DefaultActivityThresholdMilliCPU,
 					CPUBaselineSmoothingMinutes: DefaultCPUBaselineSmoothingMinutes,
+					HeartbeatIntervalMinutes:    DefaultHeartbeatIntervalMinutes,
 					DecayStages: []DecayStage{
 						{InactivityHours: 1, Multiplier: 0.75},
 						{InactivityHours: 2, Multiplier: 0.5},
@@ -635,6 +638,7 @@ func TestParseActivityAwareConfig(t *testing.T) {
 					Enabled:                     true,
 					ActivityThresholdMilliCPU:   DefaultActivityThresholdMilliCPU,
 					CPUBaselineSmoothingMinutes: DefaultCPUBaselineSmoothingMinutes,
+					HeartbeatIntervalMinutes:    DefaultHeartbeatIntervalMinutes,
 					DecayStages: []DecayStage{
 						{InactivityHours: 24, Multiplier: 0.0},
 					},
@@ -643,6 +647,70 @@ func TestParseActivityAwareConfig(t *testing.T) {
 					Tiers: []Tier{baseTier},
 				},
 			},
+		},
+		{
+			desc: "invalid when enabled with negative heartbeatIntervalMinutes",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "heartbeatIntervalMinutes": -5,
+    "decayStages": [
+      {"inactivityHours": 24, "multiplier": 0.0}
+    ]
+  },
+  "tieredStrategy": {
+    "tiers": [
+      {"minTargetNodesCpu": 0, "numLookaheadPods": 1}
+    ]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid when first decayStage inactivityHours is less than heartbeatIntervalMinutes",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "heartbeatIntervalMinutes": 90,
+    "decayStages": [
+      {"inactivityHours": 1, "multiplier": 0.5}
+    ]
+  },
+  "tieredStrategy": {
+    "tiers": [
+      {"minTargetNodesCpu": 0, "numLookaheadPods": 1}
+    ]
+  }
+}
+`,
+			wantErr: true,
+		},
+		{
+			desc: "invalid when consecutive decayStages inactivityHours gap is less than heartbeatIntervalMinutes",
+			jsonStr: `
+{
+  "status": "STATUS_ENABLED",
+  "activityAwareConfig": {
+    "enabled": true,
+    "heartbeatIntervalMinutes": 90,
+    "decayStages": [
+      {"inactivityHours": 2, "multiplier": 0.67},
+      {"inactivityHours": 3, "multiplier": 0.33}
+    ]
+  },
+  "tieredStrategy": {
+    "tiers": [
+      {"minTargetNodesCpu": 0, "numLookaheadPods": 1}
+    ]
+  }
+}
+`,
+			wantErr: true,
 		},
 		{
 			desc: "invalid when enabled with negative newClusterMaxAgeHours",

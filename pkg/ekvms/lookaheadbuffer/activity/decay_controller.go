@@ -15,10 +15,13 @@
 package activity
 
 import (
+	"context"
+	"maps"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/util/flowcontrol"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/ekvms/lookaheadbuffer/strategy"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
@@ -30,6 +33,13 @@ const (
 	fullCapacityStage = 0
 	// fullCapacityMultiplier is the Stage 0 multiplier (100% of tier lookahead capacity).
 	fullCapacityMultiplier = 1.0
+
+	stateSyncOpRead  = "read"
+	stateSyncOpWrite = "write"
+
+	initialWriteBackoff  = time.Minute
+	maxWriteBackoff      = 30 * time.Minute
+	stateWriteBackoffKey = "state-write"
 )
 
 // DecayController evaluates the activity-aware lookahead decay stage and capacity multiplier per
@@ -39,14 +49,19 @@ type DecayController struct {
 	tracker             *Tracker
 	clusterInfoProvider clusterInfoProvider
 	metrics             decayMetrics
-	clock               clock.PassiveClock
+	store               *ConfigMapStore
+	clock               clock.Clock
 
 	states         map[workloadKey]*workloadDecayState
 	reportedStages sets.Set[decayStageKey]
+	loaded         bool
+	lastPersisted  *PersistedState
+	writeBackoff   *flowcontrol.Backoff
 }
 
 // NewDecayController returns a new initialized DecayController.
-func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metrics decayMetrics, c clock.PassiveClock) *DecayController {
+// store is optional; when nil, decay state is kept in memory only.
+func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metrics decayMetrics, store *ConfigMapStore, c clock.Clock) *DecayController {
 	if c == nil {
 		c = clock.RealClock{}
 	}
@@ -54,10 +69,45 @@ func NewDecayController(tracker *Tracker, clusterInfo clusterInfoProvider, metri
 		tracker:             tracker,
 		clusterInfoProvider: clusterInfo,
 		metrics:             metrics,
+		store:               store,
 		clock:               c,
 		states:              make(map[workloadKey]*workloadDecayState),
 		reportedStages:      sets.New[decayStageKey](),
+		writeBackoff:        newWriteBackoff(c),
 	}
+}
+
+// Load recovers decay and activity state once from the ConfigMap store when at least one family
+// in enabledStrategies has activity-aware lookahead enabled. It is a no-op after the first load
+// attempt or when store is nil, and fails open on read errors.
+func (c *DecayController) Load(ctx context.Context, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
+	if c == nil || c.store == nil || c.loaded || !hasActivityAwareStrategy(enabledStrategies) {
+		return
+	}
+
+	c.loaded = true
+	state, err := c.store.load(ctx)
+	if err != nil {
+		if c.metrics != nil {
+			c.metrics.RegisterLookaheadStateSyncError(stateSyncOpRead)
+		}
+		klog.Warningf("%s Failed to load persisted lookahead activity state, starting fresh: %v", decayLogPrefix, err)
+		return
+	}
+	if state == nil {
+		return
+	}
+
+	c.restoreStates(state.Workloads, enabledStrategies)
+	c.tracker.restoreSnapshot(state.Workloads, enabledStrategies)
+
+	if now := c.clock.Now(); state.LastHeartbeatTime.After(now) {
+		state.LastHeartbeatTime = now
+	}
+	c.lastPersisted = state
+
+	klog.Infof("%s Recovered %d workload separations from ConfigMap %s/%s (lastHeartbeat=%v)",
+		decayLogPrefix, len(c.states), c.store.namespace, c.store.name, state.LastHeartbeatTime)
 }
 
 // Multiplier evaluates the current decay stage for (machineFamily, workloadID) and returns its
@@ -114,18 +164,26 @@ func (c *DecayController) Multiplier(machineFamily, workloadID string, laStrateg
 }
 
 // Reconcile prunes tracked decay state for any (machineFamily, workloadID) not present in
-// activeRequests (e.g. workloads that scaled down or belong to a machine family with lookahead
-// disabled) and emits per-stage workload separation gauges.
-func (c *DecayController) Reconcile(activeRequests map[string]map[string]apiv1.ResourceList) {
+// activeRequests or belonging to a family without activity-aware lookahead enabled, emits
+// per-stage workload separation gauges, and periodically persists limitedRequests (the top-N
+// workload separations selected by the limiter, including churn-backed-off entries) to the
+// ConfigMap store.
+func (c *DecayController) Reconcile(ctx context.Context, activeRequests, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
 	if c == nil {
 		return
 	}
 	for key := range c.states {
+		laStrategy := enabledStrategies[key.machineFamily]
+		if !laStrategy.HasActivityAwareConfig() {
+			delete(c.states, key)
+			continue
+		}
 		if _, active := activeRequests[key.machineFamily][key.workloadID]; !active {
 			delete(c.states, key)
 		}
 	}
 	c.updateStageMetrics()
+	c.persistState(ctx, c.clock.Now(), limitedRequests, enabledStrategies)
 }
 
 func (c *DecayController) updateStageMetrics() {
@@ -156,6 +214,7 @@ type clusterInfoProvider interface {
 type decayMetrics interface {
 	UpdateLookaheadWorkloadSeparationsPerDecayStage(machineFamily string, stage, count int)
 	RegisterLookaheadDecayStageTransition(machineFamily string, fromStage, toStage int, trigger string)
+	RegisterLookaheadStateSyncError(operation string)
 }
 
 type decayStageKey struct {
@@ -195,6 +254,130 @@ func (c *DecayController) updateStage(key workloadKey, state *workloadDecayState
 	}
 	klog.V(4).Infof("%s Transitioned workload ID %q in machine family %q from stage %d to stage %d (multiplier=%.2f, trigger=%s)",
 		decayLogPrefix, key.workloadID, key.machineFamily, prevStage, targetStage, multiplier, trigger)
+}
+
+func (c *DecayController) restoreStates(workloads map[string]map[string]PersistedEntry, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
+	for family, byWorkload := range workloads {
+		laStrategy := enabledStrategies[family]
+		if !laStrategy.HasActivityAwareConfig() {
+			continue
+		}
+		for workloadID, entry := range byWorkload {
+			if entry.FirstSeen.IsZero() {
+				continue
+			}
+			key := workloadKey{machineFamily: family, workloadID: workloadID}
+			c.states[key] = &workloadDecayState{
+				stage:     max(entry.Stage, fullCapacityStage),
+				firstSeen: entry.FirstSeen,
+			}
+		}
+	}
+}
+
+func (c *DecayController) persistState(ctx context.Context, now time.Time, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]strategy.LookaheadPodStrategy) {
+	if c.store == nil || c.writeBackoff.IsInBackOffSinceUpdate(stateWriteBackoffKey, now) {
+		return
+	}
+	snapshot := c.buildSnapshot(now, limitedRequests)
+	if c.lastPersisted == nil {
+		if len(snapshot.Workloads) == 0 {
+			return
+		}
+	} else {
+		heartbeatInterval := minHeartbeatInterval(snapshot.Workloads, enabledStrategies)
+		heartbeatDue := len(snapshot.Workloads) > 0 && heartbeatInterval > 0 && now.Sub(c.lastPersisted.LastHeartbeatTime) >= heartbeatInterval
+		if !heartbeatDue && workloadsEqual(snapshot.Workloads, c.lastPersisted.Workloads) {
+			return
+		}
+	}
+	if err := c.store.save(ctx, snapshot); err != nil {
+		if c.metrics != nil {
+			c.metrics.RegisterLookaheadStateSyncError(stateSyncOpWrite)
+		}
+		c.writeBackoff.Next(stateWriteBackoffKey, now)
+		klog.Warningf("%s Failed to persist lookahead activity state to ConfigMap %s/%s (retrying after %v): %v",
+			decayLogPrefix, c.store.namespace, c.store.name, c.writeBackoff.Get(stateWriteBackoffKey), err)
+		return
+	}
+	c.lastPersisted = &snapshot
+	c.writeBackoff.Reset(stateWriteBackoffKey)
+}
+
+func (c *DecayController) buildSnapshot(now time.Time, limitedRequests map[string]map[string]apiv1.ResourceList) PersistedState {
+	workloads := make(map[string]map[string]PersistedEntry)
+	for key, state := range c.states {
+		if _, ok := limitedRequests[key.machineFamily][key.workloadID]; !ok {
+			continue
+		}
+		byWorkload := workloads[key.machineFamily]
+		if byWorkload == nil {
+			byWorkload = make(map[string]PersistedEntry)
+			workloads[key.machineFamily] = byWorkload
+		}
+		byWorkload[key.workloadID] = PersistedEntry{
+			Stage:     state.stage,
+			FirstSeen: state.firstSeen,
+		}
+	}
+	// Retrieve active decay-tracked workloads' latest activity and CPU baseline.
+	c.tracker.populateSnapshot(workloads)
+	return PersistedState{
+		Version:           stateSchemaVersion,
+		LastHeartbeatTime: now,
+		Workloads:         workloads,
+	}
+}
+
+func newWriteBackoff(c clock.Clock) *flowcontrol.Backoff {
+	backoff := flowcontrol.NewBackOff(initialWriteBackoff, maxWriteBackoff)
+	backoff.Clock = c
+	// Disable idle expiry so backoff resets only after a successful write.
+	backoff.HasExpiredFunc = func(_, _ time.Time, _ time.Duration) bool {
+		return false
+	}
+	return backoff
+}
+
+func minHeartbeatInterval(workloads map[string]map[string]PersistedEntry, enabledStrategies map[string]strategy.LookaheadPodStrategy) time.Duration {
+	var minInterval time.Duration
+	for family := range workloads {
+		laStrategy := enabledStrategies[family]
+		if !laStrategy.HasActivityAwareConfig() {
+			continue
+		}
+		interval := time.Duration(laStrategy.ActivityAwareConfig.HeartbeatIntervalMinutes) * time.Minute
+		if interval <= 0 {
+			continue
+		}
+		if minInterval == 0 || interval < minInterval {
+			minInterval = interval
+		}
+	}
+	return minInterval
+}
+
+func hasActivityAwareStrategy(enabledStrategies map[string]strategy.LookaheadPodStrategy) bool {
+	for _, laStrategy := range enabledStrategies {
+		if laStrategy.HasActivityAwareConfig() {
+			return true
+		}
+	}
+	return false
+}
+
+func workloadsEqual(a, b map[string]map[string]PersistedEntry) bool {
+	return maps.EqualFunc(a, b, func(x, y map[string]PersistedEntry) bool {
+		return maps.EqualFunc(x, y, entriesEqual)
+	})
+}
+
+func entriesEqual(a, b PersistedEntry) bool {
+	return a.Stage == b.Stage &&
+		a.LastTrigger == b.LastTrigger &&
+		a.LastRecordedCPUMilli == b.LastRecordedCPUMilli &&
+		a.FirstSeen.Equal(b.FirstSeen) &&
+		a.LastActivityTime.Equal(b.LastActivityTime)
 }
 
 // evaluateDecayStage returns the 1-indexed decay stage and multiplier for idleDuration.

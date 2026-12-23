@@ -104,6 +104,7 @@ func (n migTemplate) fillTemplate(gkeMock *gke.GkeManagerMock) *gke.GkeMig {
 	gkeMock.On("GetMigSize", val).Return(int64(n.sizes.currentSize), nil).Times(2)
 	gkeMock.On("CapacityCheckWaitTimeSeconds", val).Return(10*time.Minute, nil)
 	gkeMock.On("IsResizeRequestErrorHandlingEnabled").Return(false)
+	gkeMock.On("GetNumberOfSurgeNodesInMig", val).Return(0).Maybe()
 	return val
 }
 

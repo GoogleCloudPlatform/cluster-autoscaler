@@ -23,6 +23,7 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/lister"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag/observability"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	ca_context "sigs.k8s.io/cluster-autoscaler/pkg/context"
+	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown"
 	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/actuation"
 	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/eligibility"
 	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/pdb"
@@ -471,6 +473,10 @@ func (f *defragNodeFilter) filterNodesViolatingMinQuotas(ctx *ca_context.Autosca
 // removals within the list to ensure safety for multiple nodes in the same group.
 // filterNodesViolatingMinSize uses/updates the same nodeGroupSize within the same Defrag process.
 func (f *defragNodeFilter) filterNodesViolatingMinSize(ctx *ca_context.AutoscalingContext, nodes []string) []string {
+	if len(nodes) == 0 {
+		return nil
+	}
+	status := ctx.ScaleDownActuator.CheckStatus()
 	var result []string
 	for _, nodeName := range nodes {
 		node, nodeGroup := getNodeAndNodeGroup(ctx, nodeName)
@@ -485,16 +491,40 @@ func (f *defragNodeFilter) filterNodesViolatingMinSize(ctx *ca_context.Autoscali
 			continue
 		}
 		minSize := nodeGroup.MinSize(context.TODO())
-		deletionsInProgress := ctx.ScaleDownActuator.CheckStatus().DeletionsCount(nodeGroupId)
+		deletionsInProgress := status.DeletionsCount(nodeGroupId)
 		if size-deletionsInProgress <= minSize {
 			klog.V(1).Infof("Skipping %s - node group min size reached (current: %d, deletionsInProgress: %d, min: %d), accounting for previous nodes", node.Name, size, deletionsInProgress, minSize)
 			f.reasons.Record(node.Name, observability.MinCapacityReached)
 			continue
 		}
+		// TotalMinSizeProcessor doesn't run for defrag.
+		if mig, ok := nodeGroup.(*gke.GkeMig); ok && mig.TotalSizeLimitEnabled() {
+			totalMin := mig.TotalMinSize()
+			if nodePoolSize := f.nodePoolSize(mig, status); nodePoolSize <= totalMin {
+				klog.V(1).Infof("Skipping %s - node pool total min size reached (current: %d, min: %d), accounting for previous nodes", node.Name, nodePoolSize, totalMin)
+				f.reasons.Record(node.Name, observability.MinCapacityReached)
+				continue
+			}
+		}
 		result = append(result, node.Name)
 		f.nodeGroupSize[nodeGroupId]--
 	}
 	return result
+}
+
+// nodePoolSize returns the size of the node pool of mig after the deletions in
+// progress and the removals accepted so far, or 0 if a MIG size is unknown.
+func (f *defragNodeFilter) nodePoolSize(mig *gke.GkeMig, status scaledown.ActuationStatus) int {
+	size := 0
+	for _, m := range mig.NodePoolMigs() {
+		migSize, found := f.nodeGroupSize[m.Id()]
+		if !found {
+			klog.Errorf("Error while checking node pool size for %s: group size of %s not found", mig.Id(), m.Id())
+			return 0
+		}
+		size += migSize - status.DeletionsCount(m.Id())
+	}
+	return size
 }
 
 // filterNodesViolatingMaxDisruption filters scale-down candidates that would violate
