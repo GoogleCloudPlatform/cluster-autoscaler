@@ -1125,6 +1125,15 @@ var (
 		[]string{"machine_family", "from_stage", "to_stage", "trigger"},
 	)
 
+	lookaheadStateSyncErrors = k8smetrics.NewCounterVec(
+		&k8smetrics.CounterOpts{
+			Namespace: caNamespace,
+			Name:      "lookahead_state_sync_errors",
+			Help:      "Number of errors encountered while reading or writing lookahead activity state to the ConfigMap.",
+		},
+		[]string{"operation"},
+	)
+
 	// TODO(b/494558643): Move it to OSS.
 	capacityBuffersPodsMetric = k8smetrics.NewGaugeVec(
 		&k8smetrics.GaugeOpts{
@@ -1500,6 +1509,7 @@ var allMetrics = []k8smetrics.Registerable{
 	lookaheadBackedOffWorkloadSeparations,
 	lookaheadWorkloadSeparationsPerDecayStage,
 	lookaheadDecayStageTransitions,
+	lookaheadStateSyncErrors,
 	capacityBuffersPodsMetric,
 	capacityBuffersNumberMetric,
 	csnEnabled,
@@ -2235,6 +2245,12 @@ func (*prometheusMetrics) UpdateLookaheadWorkloadSeparationsPerDecayStage(machin
 // transition for machineFamily from fromStage to toStage caused by trigger.
 func (*prometheusMetrics) RegisterLookaheadDecayStageTransition(machineFamily string, fromStage, toStage int, trigger string) {
 	lookaheadDecayStageTransitions.WithLabelValues(machineFamily, strconv.Itoa(fromStage), strconv.Itoa(toStage), trigger).Inc()
+}
+
+// RegisterLookaheadStateSyncError increments the counter for a lookahead activity state ConfigMap
+// sync error for the given operation (e.g. "read" or "write").
+func (*prometheusMetrics) RegisterLookaheadStateSyncError(operation string) {
+	lookaheadStateSyncErrors.WithLabelValues(operation).Inc()
 }
 
 func (pm *prometheusMetrics) UpdateResizableVmTotalNodesLookaheadSpace(machineFamily string, val size.Allocatable) {

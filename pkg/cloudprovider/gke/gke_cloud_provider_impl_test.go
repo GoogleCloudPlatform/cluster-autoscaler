@@ -1366,9 +1366,9 @@ func TestTotalMigSize(t *testing.T) {
 
 	AddMigsToNodePool("default-pool", migs...)
 
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migs[0]).Return(0).Times(1)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migs[1]).Return(1).Times(1)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migs[2]).Return(0).Times(1)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migs[0]).Return(0)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migs[1]).Return(1)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migs[2]).Return(0)
 	gkeManagerMock.On("GetMigSize", migs[0]).Return(int64(4), nil).Times(3)
 	gkeManagerMock.On("GetMigSize", migs[1]).Return(int64(6), nil).Times(3)
 	gkeManagerMock.On("GetMigSize", migs[2]).Return(int64(2), nil).Times(3)
@@ -1390,9 +1390,10 @@ func TestTotalMigSize(t *testing.T) {
 	assert.Equal(t, 1000, migs[0].TotalMaxSize())
 	assert.Equal(t, 1000, migs[1].TotalMaxSize())
 	assert.Equal(t, 1000, migs[2].TotalMaxSize())
-	assert.Equal(t, 3, migs[0].TotalMinSize())
-	assert.Equal(t, 3, migs[1].TotalMinSize())
-	assert.Equal(t, 3, migs[2].TotalMinSize())
+	// Plus the surge node of migs[1].
+	assert.Equal(t, 4, migs[0].TotalMinSize())
+	assert.Equal(t, 4, migs[1].TotalMinSize())
+	assert.Equal(t, 4, migs[2].TotalMinSize())
 
 	assert.Equal(t, 0, migs[0].MinSize(context.TODO()))
 	assert.Equal(t, 1, migs[1].MinSize(context.TODO()))
@@ -1552,7 +1553,8 @@ func TestNodePoolTargetSizeSkipsBlockedMigs(t *testing.T) {
 	healthyRefs := []gce.GceRef{migB.GceRef(), migC.GceRef()}
 	gkeManagerMock.On("GetMigsTargetSize", healthyRefs).Return(int64(10), nil).Times(3)
 	gkeManagerMock.On("GetMigSize", migB).Return(int64(4), nil).Times(2)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migB).Return(0).Once()
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migB).Return(0)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", migC).Return(0)
 
 	npSize, err := migB.NodePoolTargetSize()
 	assert.NoError(t, err)
@@ -1645,13 +1647,13 @@ func TestTotalMigSizeRegularBlueGreen(t *testing.T) {
 		blueGreenMigs[3].GceRef(),
 	}
 
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[0]).Return(0).Times(1)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[1]).Return(1).Times(1)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[0]).Return(0)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[1]).Return(1)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[0]).Return(int64(4), nil).Times(3)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[1]).Return(int64(6), nil).Times(3)
 	gkeManagerMock.On("GetMigsTargetSize", blueMigsGceRefs).Return(int64(10), nil).Times(4)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[2]).Return(0).Times(1)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[3]).Return(0).Times(1)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[2]).Return(0)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[3]).Return(0)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[2]).Return(int64(3), nil).Times(3)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[3]).Return(int64(9), nil).Times(3)
 	gkeManagerMock.On("GetMigsTargetSize", greenMigsGceRefs).Return(int64(12), nil).Times(4)
@@ -1677,8 +1679,9 @@ func TestTotalMigSizeRegularBlueGreen(t *testing.T) {
 	assert.Equal(t, 1000, blueGreenMigs[1].TotalMaxSize())
 	assert.Equal(t, 1000, blueGreenMigs[2].TotalMaxSize())
 	assert.Equal(t, 1000, blueGreenMigs[3].TotalMaxSize())
-	assert.Equal(t, 3, blueGreenMigs[0].TotalMinSize())
-	assert.Equal(t, 3, blueGreenMigs[1].TotalMinSize())
+	// Plus the surge node of blueGreenMigs[1], for the blue MIGs only.
+	assert.Equal(t, 4, blueGreenMigs[0].TotalMinSize())
+	assert.Equal(t, 4, blueGreenMigs[1].TotalMinSize())
 	assert.Equal(t, 3, blueGreenMigs[2].TotalMinSize())
 	assert.Equal(t, 3, blueGreenMigs[3].TotalMinSize())
 
@@ -1775,12 +1778,13 @@ func TestTotalMigSizeAutoscaledBlueGreen(t *testing.T) {
 		blueGreenMigs[3].GceRef(),
 	}
 
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[1]).Return(1).Times(1)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[0]).Return(0)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[1]).Return(1)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[0]).Return(int64(4), nil).Times(2)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[1]).Return(int64(6), nil).Times(3)
 	gkeManagerMock.On("GetMigsTargetSize", blueMigsGceRefs).Return(int64(10), nil).Times(3)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[2]).Return(0).Times(1)
-	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[3]).Return(0).Times(1)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[2]).Return(0)
+	gkeManagerMock.On("GetNumberOfSurgeNodesInMig", blueGreenMigs[3]).Return(0)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[2]).Return(int64(3), nil).Times(3)
 	gkeManagerMock.On("GetMigSize", blueGreenMigs[3]).Return(int64(9), nil).Times(3)
 	gkeManagerMock.On("GetMigsTargetSize", greenMigsGceRefs).Return(int64(12), nil).Times(4)
@@ -1807,7 +1811,8 @@ func TestTotalMigSizeAutoscaledBlueGreen(t *testing.T) {
 	assert.Equal(t, 1000, blueGreenMigs[2].TotalMaxSize())
 	assert.Equal(t, 1000, blueGreenMigs[3].TotalMaxSize())
 	assert.Equal(t, 0, blueGreenMigs[0].TotalMinSize())
-	assert.Equal(t, 3, blueGreenMigs[1].TotalMinSize())
+	// Plus the surge node of blueGreenMigs[1].
+	assert.Equal(t, 4, blueGreenMigs[1].TotalMinSize())
 	assert.Equal(t, 3, blueGreenMigs[2].TotalMinSize())
 	assert.Equal(t, 3, blueGreenMigs[3].TotalMinSize())
 
@@ -1820,6 +1825,88 @@ func TestTotalMigSizeAutoscaledBlueGreen(t *testing.T) {
 	assert.Equal(t, 991, blueGreenMigs[2].MaxSize(context.TODO()))
 	assert.Equal(t, 997, blueGreenMigs[3].MaxSize(context.TODO()))
 	mock.AssertExpectationsForObjects(t, gkeManagerMock)
+}
+
+func TestTotalMinSizeWithSurgeNodes(t *testing.T) {
+	testCases := map[string]struct {
+		minSize       int
+		totalMinSize  int
+		totalMaxSize  int
+		blueGreenInfo *MigBlueGreenInfo
+		// Per MIG of the node pool, target sizes include the surge nodes.
+		targetSizes      []int64
+		surgeNodes       []int
+		wantTotalMinSize []int
+		wantMinSize      []int
+	}{
+		"PerZoneLimitsWithSurge": {
+			minSize:          2,
+			targetSizes:      []int64{3, 2},
+			surgeNodes:       []int{1, 0},
+			wantTotalMinSize: []int{0, 0},
+			wantMinSize:      []int{3, 2},
+		},
+		"NoSurgeNodes": {
+			totalMinSize:     4,
+			totalMaxSize:     100,
+			targetSizes:      []int64{2, 2},
+			surgeNodes:       []int{0, 0},
+			wantTotalMinSize: []int{4, 4},
+			wantMinSize:      []int{2, 2},
+		},
+		"SurgeNodeInOneMig": {
+			totalMinSize:     4,
+			totalMaxSize:     100,
+			targetSizes:      []int64{3, 2},
+			surgeNodes:       []int{1, 0},
+			wantTotalMinSize: []int{5, 5},
+			// The surge node of the first MIG doesn't lower the min of the second.
+			wantMinSize: []int{3, 2},
+		},
+		"SurgeNodesAboveTotalMin": {
+			totalMinSize:     2,
+			totalMaxSize:     100,
+			targetSizes:      []int64{4, 3},
+			surgeNodes:       []int{1, 1},
+			wantTotalMinSize: []int{4, 4},
+			wantMinSize:      []int{1, 1},
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			gkeManagerMock := &GkeManagerMock{}
+			var migs []*GkeMig
+			var nodePoolTargetSize int64
+			for i, targetSize := range tc.targetSizes {
+				mig := &GkeMig{
+					gceRef: gce.GceRef{
+						Project: "project1",
+						Zone:    fmt.Sprintf("us-central1-%c", 'a'+i),
+						Name:    "default-pool",
+					},
+					gkeManager:    gkeManagerMock,
+					minSize:       tc.minSize,
+					maxSize:       napMaxNodes,
+					totalMinSize:  tc.totalMinSize,
+					totalMaxSize:  tc.totalMaxSize,
+					blueGreenInfo: tc.blueGreenInfo,
+					exist:         true,
+				}
+				migs = append(migs, mig)
+				nodePoolTargetSize += targetSize
+				gkeManagerMock.On("GetMigSize", mig).Return(targetSize, nil)
+				gkeManagerMock.On("GetNumberOfSurgeNodesInMig", mig).Return(tc.surgeNodes[i])
+			}
+			gkeManagerMock.On("GetMigsTargetSize", mock.AnythingOfType("[]gce.GceRef")).Return(nodePoolTargetSize, nil)
+			AddMigsToNodePool("default-pool", migs...)
+
+			for i, mig := range migs {
+				assert.Equal(t, tc.wantTotalMinSize[i], mig.TotalMinSize(), "TotalMinSize of MIG %d", i)
+				assert.Equal(t, tc.wantMinSize[i], mig.MinSize(t.Context()), "MinSize of MIG %d", i)
+			}
+		})
+	}
 }
 
 type placementSetter struct {

@@ -700,3 +700,22 @@ func TestRegisterLookaheadDecayStageTransition(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, float64(1), rampUpCount)
 }
+
+func TestRegisterLookaheadStateSyncError(t *testing.T) {
+	registerOnce.Do(RegisterAll)
+	ResetAllForTest()
+
+	assert.Equal(t, "cluster_autoscaler_lookahead_state_sync_errors", lookaheadStateSyncErrors.FQName())
+
+	Metrics.RegisterLookaheadStateSyncError("read")
+	Metrics.RegisterLookaheadStateSyncError("write")
+	Metrics.RegisterLookaheadStateSyncError("write")
+
+	readErrors, err := testutil.GetCounterMetricValue(lookaheadStateSyncErrors.WithLabelValues("read"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(1), readErrors)
+
+	writeErrors, err := testutil.GetCounterMetricValue(lookaheadStateSyncErrors.WithLabelValues("write"))
+	assert.NoError(t, err)
+	assert.Equal(t, float64(2), writeErrors)
+}

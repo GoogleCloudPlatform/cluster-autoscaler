@@ -3162,10 +3162,6 @@ var (
 				withAutomaticEphemeralLocalSsdCount(2).
 				withInstancePriceOverride(2.172688).
 				withPreemptibleInstancePriceOverride(0.869075),
-			NewMachineTypeInfo("z4d-highmem-24-highlssd", 24, 189).
-				withAutomaticEphemeralLocalSsdCount(3).
-				withInstancePriceOverride(3.259032).
-				withPreemptibleInstancePriceOverride(1.303613),
 			NewMachineTypeInfo("z4d-highmem-32-highlssd", 32, 252).
 				withAutomaticEphemeralLocalSsdCount(4).
 				withInstancePriceOverride(4.345376).

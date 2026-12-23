@@ -101,8 +101,9 @@ type activityTracker interface {
 // decayController evaluates per-workload lookahead decay multipliers and prunes stale decay
 // state once per autoscaling loop.
 type decayController interface {
+	Load(ctx context.Context, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy)
 	Multiplier(machineFamily, workloadID string, laStrategy lookaheadbuffer_strategy.LookaheadPodStrategy) float64
-	Reconcile(activeRequests map[string]map[string]apiv1.ResourceList)
+	Reconcile(ctx context.Context, activeRequests, limitedRequests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy)
 }
 
 // LookaheadPodInjectionProcessor injects lookahead pods to unschedulable pods.
@@ -215,7 +216,7 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 			p.activityTracker.RecordRequestedCPU(nil)
 		}
 		if p.decayController != nil {
-			p.decayController.Reconcile(nil)
+			p.decayController.Reconcile(ctx, nil, nil, nil)
 		}
 		p.emitLookaheadPodsCountMetric(nil)
 		return unschedulablePods, nil
@@ -237,19 +238,23 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 			requests[machinetypes.EK.Name()] = map[string]apiv1.ResourceList{workloadID: {}}
 		}
 	}
+	if p.decayController != nil {
+		p.decayController.Load(ctx, enabledStrategies)
+	}
 	if p.activityTracker != nil {
 		p.activityTracker.RecordRequestedCPU(requests)
 	}
-	topRequests := p.limiter.Limit(requests)
+	limitedRequests := p.limiter.Limit(requests)
 	// Backed off workload separations are filtered out after the limit on purpose: to be sure that we have less LA pods in the churny situations
 	// and they are not backfilled by smaller requests.
-	topRequests = p.filterBackedOffWorkloads(topRequests)
+	topRequests := p.filterBackedOffWorkloads(limitedRequests)
 	lookaheadPods := p.createLookaheadPods(autoscalingCtx, topRequests, enabledStrategies)
-	// Reconcile against full requests for activity-aware families (not topRequests) so temporarily
-	// limited or churn-backed-off workload separations keep their decay state (firstSeen and stage)
-	// until they leave the cluster, while families without activityAwareConfig are pruned immediately.
+	// Reconcile in-memory decay state against full requests so temporarily limited or
+	// churn-backed-off workload separations keep their decay state while CA is running,
+	// while bounding ConfigMap persistence to limitedRequests (top-N, including backed-off
+	// entries).
 	if p.decayController != nil {
-		p.decayController.Reconcile(filterOutNonActivityAware(requests, enabledStrategies))
+		p.decayController.Reconcile(ctx, requests, limitedRequests, enabledStrategies)
 	}
 
 	p.emitLookaheadPodsCountMetric(lookaheadPods)
@@ -261,39 +266,29 @@ func (p *LookaheadPodInjectionProcessor) Process(ctx context.Context, autoscalin
 	return slices.Concat(lookaheadPods, unschedulablePods), nil
 }
 
-// filterBackedOffWorkloads removes the requests of the workload separations whose lookahead is backed off because of
-// lookahead churn, and the machine families without any requests left.
+// filterBackedOffWorkloads filters out backed-off workload separations and any
+// resulting empty machine families without mutating the input maps. The returned
+// map shares inner apiv1.ResourceList values, and when lookaheadChurnTracker is
+// nil it returns the input map directly.
 func (p *LookaheadPodInjectionProcessor) filterBackedOffWorkloads(requestsPerMachineFamilyPerWorkloadID map[string]map[string]apiv1.ResourceList) map[string]map[string]apiv1.ResourceList {
 	if p.lookaheadChurnTracker == nil {
 		return requestsPerMachineFamilyPerWorkloadID
 	}
+	nonBackedOff := make(map[string]map[string]apiv1.ResourceList, len(requestsPerMachineFamilyPerWorkloadID))
 	for machineFamily, requestsPerWorkloadID := range requestsPerMachineFamilyPerWorkloadID {
-		for id := range requestsPerWorkloadID {
+		nonBackedOffWorkloads := make(map[string]apiv1.ResourceList, len(requestsPerWorkloadID))
+		for id, req := range requestsPerWorkloadID {
 			if p.lookaheadChurnTracker.IsBackedOff(machineFamily, id) {
 				klog.V(4).Infof("Skipping lookahead pods for workload ID %q and machine family %q: lookahead is backed off because of lookahead churn", id, machineFamily)
-				delete(requestsPerWorkloadID, id)
+				continue
 			}
+			nonBackedOffWorkloads[id] = req
 		}
-		if len(requestsPerWorkloadID) == 0 {
-			delete(requestsPerMachineFamilyPerWorkloadID, machineFamily)
+		if len(nonBackedOffWorkloads) > 0 {
+			nonBackedOff[machineFamily] = nonBackedOffWorkloads
 		}
 	}
-	return requestsPerMachineFamilyPerWorkloadID
-}
-
-func filterOutNonActivityAware(requests map[string]map[string]apiv1.ResourceList, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) map[string]map[string]apiv1.ResourceList {
-	var filtered map[string]map[string]apiv1.ResourceList
-	for family, byWorkload := range requests {
-		laStrategy := enabledStrategies[family]
-		if !laStrategy.HasActivityAwareConfig() {
-			continue
-		}
-		if filtered == nil {
-			filtered = make(map[string]map[string]apiv1.ResourceList)
-		}
-		filtered[family] = byWorkload
-	}
-	return filtered
+	return nonBackedOff
 }
 
 func (p *LookaheadPodInjectionProcessor) podRequestsPerMachineFamilyPerWorkloadID(nodeInfos []*framework.NodeInfo, taintConfig *taintutils.TaintConfig, enabledStrategies map[string]lookaheadbuffer_strategy.LookaheadPodStrategy) map[string]map[string]apiv1.ResourceList {

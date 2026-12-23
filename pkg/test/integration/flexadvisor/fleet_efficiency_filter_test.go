@@ -293,8 +293,8 @@ func TestFleetEfficiency(t *testing.T) {
 		},
 		"ANY_RESERVATION affinity without matching reservations - use fleet efficiency": {
 			nodePools: []*gke_api_beta.NodePool{
-				integration.EmptyNodePool("pool-low-preference").WithMachineType("e2-standard-4").WithCCCLabel("test-ccc").WithOptions(withReservationAffinity(gkeclient.ReservationAffinityAny)).Build(),
-				integration.EmptyNodePool("pool-high-preference").WithMachineType("e2-standard-8").WithCCCLabel("test-ccc").WithOptions(withReservationAffinity(gkeclient.ReservationAffinityAny)).Build(),
+				integration.EmptyNodePool("pool-low-preference").WithMachineType("e2-standard-4").WithCCCLabel("test-ccc").WithOptions(integration.WithReservationAffinity(gkeclient.ReservationAffinityAny)).Build(),
+				integration.EmptyNodePool("pool-high-preference").WithMachineType("e2-standard-8").WithCCCLabel("test-ccc").WithOptions(integration.WithReservationAffinity(gkeclient.ReservationAffinityAny)).Build(),
 			},
 			fakeGuidances: []fake.CapacityGuidance{
 				fake.NewGuidance("e2-standard-4").WithScore(0.2),
@@ -782,17 +782,6 @@ func TestFleetEfficiency_NapCandidateWithExplicitCccLocations(t *testing.T) {
 		assert.NotEmpty(t, updatedPod.Spec.NodeName, "Expected fe-pod to be scheduled")
 		assert.Contains(t, updatedPod.Spec.NodeName, "n2-standard-4", "Expected NAP candidate n2-standard-4 (avg 0.7 across [ZoneA, ZoneB]) to beat pool-existing (0.65), but got %s", updatedPod.Spec.NodeName)
 	})
-}
-
-// withReservationAffinity sets the node pool's reservation affinity consume type.
-func withReservationAffinity(consumeReservationType string) integration.Option[*gke_api_beta.NodePool] {
-	return func(np *gke_api_beta.NodePool) *gke_api_beta.NodePool {
-		if np.Config == nil {
-			np.Config = &gke_api_beta.NodeConfig{}
-		}
-		np.Config.ReservationAffinity = &gke_api_beta.ReservationAffinity{ConsumeReservationType: consumeReservationType}
-		return np
-	}
 }
 
 func withNodeAffinityNotIn(key string, values ...string) func(p *apiv1.Pod) {
