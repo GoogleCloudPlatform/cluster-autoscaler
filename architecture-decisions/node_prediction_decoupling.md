@@ -6,9 +6,9 @@ Date: 2026-05-06
 
 ## Decision
 
-1. All node prediction logic should be grouped in a single package `pkg/nodeprediction`.
+1. All node prediction logic should be grouped under `pkg/cloudprovider/gke/nodeprediction`.
 
-   pkg/nodeprediction will:
+   `pkg/cloudprovider/gke/nodeprediction` will:
    1. **Not** be tested with Big Unit Tests (correctness of node prediction can be only verified against real GKE).
    2. Document the contract between CA and GCE\&GKE, or at least how CA views it
    3. In addition to Big Unit Tests, can be re-used for "Fake GCE" tests.
