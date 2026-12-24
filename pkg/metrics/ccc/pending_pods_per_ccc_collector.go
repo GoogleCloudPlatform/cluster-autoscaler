@@ -16,6 +16,7 @@ package ccc
 
 import (
 	"strconv"
+	"sync"
 
 	"github.com/blang/semver/v4"
 	"github.com/prometheus/client_golang/prometheus"
@@ -41,6 +42,7 @@ var (
 		[]string{entityTypeLabel, entityNameLabel, "reason", "type"},
 		nil,
 	)
+	registerPendingPodsCollectorOnce sync.Once
 )
 
 // PendingPodsPerCccCalculationFunc is a function that calculates and returns a slice of pending pod metrics.
@@ -121,7 +123,11 @@ func (c *pendingPodsPerCccCollector) FQName() string {
 	return metricFQName
 }
 
+// RegisterPendingPodsPerCccCollector registers a collector for pending_pods_per_ccc metrics.
+// Only the first call registers; subsequent calls are no-ops to prevent duplicate MustRegister panics.
 func RegisterPendingPodsPerCccCollector(metricsCalculationFunc PendingPodsPerCccCalculationFunc) {
-	collector := NewPendingPodsPerCccCollector(metricsCalculationFunc)
-	registry.MustRegister(collector)
+	registerPendingPodsCollectorOnce.Do(func() {
+		collector := NewPendingPodsPerCccCollector(metricsCalculationFunc)
+		registry.MustRegister(collector)
+	})
 }

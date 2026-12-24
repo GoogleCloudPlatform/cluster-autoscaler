@@ -39,6 +39,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/status/validator/conditions"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/ccc"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/reactors"
 	integration_synctest "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/test/integration/synctest"
 	"k8s.io/utils/ptr"
 )
@@ -224,6 +225,7 @@ func TestCCCStatusValidationConditions(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			infra := integration.SetupInfrastructure(ctx, t)
+			reactors.PrependComputeClassUpdate(infra.Fakes.CccClient)
 
 			autoscaler, err := integration.SetupAutoscaler(ctx, t, testConfig, infra)
 			assert.NoError(t, err)

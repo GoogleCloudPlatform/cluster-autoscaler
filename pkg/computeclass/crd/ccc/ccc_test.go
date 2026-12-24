@@ -22,6 +22,7 @@ import (
 	_ "embed"
 
 	v1 "github.com/googlecloudplatform/compute-class-api/api/cloud.google.com/v1"
+	fakecccclientset "github.com/googlecloudplatform/compute-class-api/client/clientset/versioned/fake"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/proto"
 	apiv1 "k8s.io/api/core/v1"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/util/version"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/client"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/crd"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/computeclass/rules"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
@@ -4058,4 +4060,40 @@ func TestAllocationStrategyDefaultsDefensiveCopy(t *testing.T) {
 
 	*got.OnDemand = v1.AllocationStrategyLowestCost
 	assert.Equal(t, v1.AllocationStrategyFleetEfficiency, *c.AllocationStrategyDefaults().OnDemand)
+}
+
+func TestUpdateConditionsDoesNotMutateCachedObject(t *testing.T) {
+	tests := map[string]struct {
+		existing []metav1.Condition
+		updated  []metav1.Condition
+	}{
+		"NoExistingConditions": {
+			updated: []metav1.Condition{{Type: "Health", Status: metav1.ConditionTrue}},
+		},
+		"ReplacesExistingConditions": {
+			existing: []metav1.Condition{{Type: "Health", Status: metav1.ConditionFalse}},
+			updated:  []metav1.Condition{{Type: "Health", Status: metav1.ConditionTrue}},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cached := &v1.ComputeClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-ccc"},
+				Status:     v1.ComputeClassStatus{Conditions: tc.existing},
+			}
+			clientset := fakecccclientset.NewSimpleClientset(cached.DeepCopy())
+			c := NewCccCrd(cached, "", false, nil, nil)
+
+			if err := c.UpdateConditions(client.NewClientFromClientsets(clientset), tc.updated); err != nil {
+				t.Fatalf("UpdateConditions(%+v) returned error: %v", tc.updated, err)
+			}
+
+			assert.Equal(t, tc.existing, cached.Status.Conditions, "cached object was mutated")
+			got, err := clientset.CloudV1().ComputeClasses().Get(t.Context(), "test-ccc", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("Get(%q) returned error: %v", "test-ccc", err)
+			}
+			assert.Equal(t, tc.updated, got.Status.Conditions)
+		})
+	}
 }

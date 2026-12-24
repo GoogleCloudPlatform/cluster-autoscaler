@@ -171,7 +171,7 @@ func (p *ResourcePredictor) checkComputeDomainClasses() (channelClassFound, daem
 // PredictResourceSlices predicts the DRA resource slices that would be created for a node with the given hardware.
 // It's deliberately separated from the ResourcePredictor struct to be re-usable for node simulations in GKE Fakes.
 // TODO(b/517092928): - per architecture-decisions/node_prediction_decoupling.md we will extract this part of logic into
-// the `pkg/nodeprediction` package.
+// the `pkg/cloudprovider/gke/nodeprediction` package.
 func PredictResourceSlices(
 	mcp *mt.MachineConfigProvider,
 	dranetProvider mt.DranetConfigProvider,

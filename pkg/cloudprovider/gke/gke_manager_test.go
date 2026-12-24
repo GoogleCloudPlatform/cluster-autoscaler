@@ -6518,6 +6518,12 @@ func TestDropInstanceTemplatesForUnregisteredMigs(t *testing.T) {
 }
 
 func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
+	capacityCheckWaitTimeLabels := func(d time.Duration) map[string]string {
+		return map[string]string{
+			gkelabels.CapacityCheckWaitTimeSecondsLabel: fmt.Sprintf("%d", int64(d/time.Second)),
+		}
+	}
+
 	testCases := []struct {
 		name                                    string
 		mig                                     *GkeMig
@@ -6562,6 +6568,66 @@ func TestEvaluateCapacityCheckWaitTimeSeconds(t *testing.T) {
 					TpuTopology:  "1x1",
 					TpuMultiHost: false,
 					MachineType:  "ct6e-standard-1t",
+				},
+			},
+			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
+		},
+		{
+			name:                                 "no flex start, single-host TPU, label valid, flex start exp disabled, custom value",
+			capCheckWaitTimeFlexStartExpDisabled: true,
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					FlexStart:    false,
+					TpuType:      "tpu-v6e-slice",
+					TpuTopology:  "1x1",
+					TpuMultiHost: false,
+					MachineType:  "ct6e-standard-1t",
+					Labels:       capacityCheckWaitTimeLabels(12 * time.Hour),
+				},
+			},
+			wantCapacityCheckWaitTime: 12 * time.Hour,
+		},
+		{
+			name:                                    "no flex start, single-host TPU, label valid, multi-host TPU exp disabled - use default",
+			capCheckWaitTimeMultiHostTpuExpDisabled: true,
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					FlexStart:    false,
+					TpuType:      "tpu-v6e-slice",
+					TpuTopology:  "1x1",
+					TpuMultiHost: false,
+					MachineType:  "ct6e-standard-1t",
+					Labels:       capacityCheckWaitTimeLabels(12 * time.Hour),
+				},
+			},
+			wantCapacityCheckWaitTime: tpuMigMaxNodeProvisionTime - maxNodeProvisionTimeOffset,
+		},
+		{
+			name:                                    "flex start, single-host TPU, label valid, multi-host TPU exp disabled, custom value",
+			capCheckWaitTimeMultiHostTpuExpDisabled: true,
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					FlexStart:    true,
+					TpuType:      "tpu-v6e-slice",
+					TpuTopology:  "1x1",
+					TpuMultiHost: false,
+					MachineType:  "ct6e-standard-1t",
+					Labels:       capacityCheckWaitTimeLabels(1 * time.Hour),
+				},
+			},
+			wantCapacityCheckWaitTime: 1 * time.Hour,
+		},
+		{
+			name:                                 "flex start, single-host TPU, label valid, flex start exp disabled - use default",
+			capCheckWaitTimeFlexStartExpDisabled: true,
+			mig: &GkeMig{
+				spec: &gkeclient.NodePoolSpec{
+					FlexStart:    true,
+					TpuType:      "tpu-v6e-slice",
+					TpuTopology:  "1x1",
+					TpuMultiHost: false,
+					MachineType:  "ct6e-standard-1t",
+					Labels:       capacityCheckWaitTimeLabels(1 * time.Hour),
 				},
 			},
 			wantCapacityCheckWaitTime: DefaultFlexStartCapacityCheckWaitTime,
