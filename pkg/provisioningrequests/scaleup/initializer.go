@@ -130,40 +130,7 @@ func (s *AsyncDWSNodeGroupInitializer) InitializeNodeGroup(result nodegroups.Asy
 		nodeInfo = s.nodeInfo
 	}
 
-	nodeInfos := make(map[string]*framework.NodeInfo)
-	var scaleUpInfos []nodegroupset.ScaleUpInfo
-	var perGroupPlan = map[string][]ngScaleUp{}
-
-	s.mutex.Lock()
-	for _, nodeGroup := range result.CreationResult.AllCreatedNodeGroups() {
-		upcomingId, ok := result.CreatedToUpcomingMapping[nodeGroup.Id()]
-		if !ok {
-			klog.Errorf("Couldn't retrieve initialization data for new node group %v. It won't get initialized. Available created to upcoming node group mapping: %v", nodeGroup.Id(), result.CreatedToUpcomingMapping)
-			continue
-		}
-		klog.Infof("Mapping upcoming node group %v to the actually created one %v", upcomingId, nodeGroup.Id())
-		var currentTargetSize = 0
-		nodeInfos[nodeGroup.Id()] = nodeInfo
-		for _, plannedPR := range s.provisioningRequests[upcomingId] {
-			scaleUp := ngScaleUp{
-				prScaleUp: plannedPR,
-				scaleUpInfo: nodegroupset.ScaleUpInfo{
-					Group:       nodeGroup,
-					CurrentSize: currentTargetSize,
-					NewSize:     currentTargetSize + int(plannedPR.resize),
-					MaxSize:     nodeGroup.MaxSize(context.TODO()),
-				},
-			}
-			perGroupPlan[nodeGroup.Id()] = append(perGroupPlan[nodeGroup.Id()], scaleUp)
-			scaleUpInfos = append(scaleUpInfos, scaleUp.scaleUpInfo)
-			currentTargetSize += int(plannedPR.resize)
-		}
-		wantTargetSize := int(s.allTargetSizes[upcomingId])
-		if currentTargetSize != wantTargetSize {
-			klog.Errorf("Error initializing DWS node group %v: want target size %d, but the ProvisioningRequests sum up to %d", nodeGroup.Id(), wantTargetSize, currentTargetSize)
-		}
-	}
-	s.mutex.Unlock()
+	perGroupPlan, scaleUpInfos := s.buildInitializationPlans(result)
 	klog.Infof("[DWS] Starting initial scale-up for async created node groups. Scale ups: %v", scaleUpInfos)
 	err, failedNodeGroups := s.executeInitializationPlans(perGroupPlan, nodeInfo, time.Now())
 	if err != nil {
@@ -187,6 +154,42 @@ func (s *AsyncDWSNodeGroupInitializer) InitializeNodeGroup(result nodegroups.Asy
 		PodsTriggeredScaleUp:   s.triggeringPods,
 	}
 	s.scaleUpStatusProcessor.Process(context.TODO(), s.context, scaleUpStatus)
+}
+
+func (s *AsyncDWSNodeGroupInitializer) buildInitializationPlans(result nodegroups.AsyncNodeGroupCreationResult) (map[string][]ngScaleUp, []nodegroupset.ScaleUpInfo) {
+	var scaleUpInfos []nodegroupset.ScaleUpInfo
+	var perGroupPlan = map[string][]ngScaleUp{}
+
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	for _, nodeGroup := range result.CreationResult.AllCreatedNodeGroups() {
+		upcomingId, ok := result.CreatedToUpcomingMapping[nodeGroup.Id()]
+		if !ok {
+			klog.Errorf("Couldn't retrieve initialization data for new node group %v. It won't get initialized. Available created to upcoming node group mapping: %v", nodeGroup.Id(), result.CreatedToUpcomingMapping)
+			continue
+		}
+		klog.Infof("Mapping upcoming node group %v to the actually created one %v", upcomingId, nodeGroup.Id())
+		var currentTargetSize = 0
+		for _, plannedPR := range s.provisioningRequests[upcomingId] {
+			scaleUp := ngScaleUp{
+				prScaleUp: plannedPR,
+				scaleUpInfo: nodegroupset.ScaleUpInfo{
+					Group:       nodeGroup,
+					CurrentSize: currentTargetSize,
+					NewSize:     currentTargetSize + int(plannedPR.resize),
+					MaxSize:     nodeGroup.MaxSize(context.TODO()),
+				},
+			}
+			perGroupPlan[nodeGroup.Id()] = append(perGroupPlan[nodeGroup.Id()], scaleUp)
+			scaleUpInfos = append(scaleUpInfos, scaleUp.scaleUpInfo)
+			currentTargetSize += int(plannedPR.resize)
+		}
+		wantTargetSize := int(s.allTargetSizes[upcomingId])
+		if currentTargetSize != wantTargetSize {
+			klog.Errorf("Error initializing DWS node group %v: want target size %d, but the ProvisioningRequests sum up to %d", nodeGroup.Id(), wantTargetSize, currentTargetSize)
+		}
+	}
+	return perGroupPlan, scaleUpInfos
 }
 
 func (s *AsyncDWSNodeGroupInitializer) executeInitializationPlans(plans map[string][]ngScaleUp, nodeInfo *framework.NodeInfo, now time.Time) (errors.AutoscalerError, []cloudprovider.NodeGroup) {
