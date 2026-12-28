@@ -25,6 +25,7 @@ import (
 	gkelabels "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/labels"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/defrag/plugins/config"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/experiments"
 	"k8s.io/klog/v2"
 	podutil "k8s.io/kubernetes/pkg/api/v1/pod"
 	"k8s.io/utils/clock"
@@ -42,8 +43,9 @@ const (
 )
 
 const (
-	PluginName         = "daemonset"
-	defaultGracePeriod = 3 * time.Minute
+	PluginName             = "daemonset"
+	resizableGracePeriod   = 3 * time.Minute
+	unresizableGracePeriod = 1 * time.Minute
 )
 
 type plugin struct {
@@ -51,7 +53,6 @@ type plugin struct {
 	latestUnfitNodesCount int
 	pendingUnfitNodes     map[string]time.Time
 	clock                 clock.PassiveClock
-	gracePeriod           time.Duration
 }
 
 func NewPlugin(config config.PluginsConfig) defrag.Plugin {
@@ -59,7 +60,6 @@ func NewPlugin(config config.PluginsConfig) defrag.Plugin {
 		config:            config,
 		pendingUnfitNodes: make(map[string]time.Time),
 		clock:             clock.RealClock{},
-		gracePeriod:       defaultGracePeriod,
 	}
 }
 
@@ -88,7 +88,7 @@ func (p *plugin) NewCandidate(ctx *ca_context.AutoscalingContext, nodeNames []st
 			continue
 		}
 
-		status := p.checkNodeStatus(ctx, nodeInfo, targetNodes.Has(nodeName))
+		status, gracePeriod := p.checkNodeStatus(ctx, nodeInfo, targetNodes.Has(nodeName))
 		switch status {
 		case NodeUnfit:
 			unfitNodes = append(unfitNodes, nodeName)
@@ -97,13 +97,13 @@ func (p *plugin) NewCandidate(ctx *ca_context.AutoscalingContext, nodeNames []st
 			discoveryTime, pending := p.pendingUnfitNodes[nodeName]
 			switch {
 			case !pending:
-				klog.V(5).Infof("Defrag/daemonset: Resizable node %s (machine family %s) newly unfit — starting grace period.", nodeName, machineFamily)
+				klog.V(5).Infof("Defrag/daemonset: Node %s (machine family %s) newly unfit — starting %v grace period.", nodeName, machineFamily, gracePeriod)
 				newPending[nodeName] = now
-			case p.clock.Since(discoveryTime) >= p.gracePeriod:
-				klog.V(5).Infof("Defrag/daemonset: Resizable node %s (machine family %s) grace period expired — marking candidate.", nodeName, machineFamily)
+			case p.clock.Since(discoveryTime) >= gracePeriod:
+				klog.V(5).Infof("Defrag/daemonset: Node %s (machine family %s) grace period (%v) expired — marking candidate.", nodeName, machineFamily, gracePeriod)
 				unfitNodes = append(unfitNodes, nodeName)
 			default:
-				klog.V(5).Infof("Defrag/daemonset: Resizable node %s (machine family %s) still within grace period.", nodeName, machineFamily)
+				klog.V(5).Infof("Defrag/daemonset: Node %s (machine family %s) still within %v grace period.", nodeName, machineFamily, gracePeriod)
 				newPending[nodeName] = discoveryTime
 			}
 		}
@@ -143,13 +143,13 @@ func (p *plugin) Type() defrag.PluginType {
 	return defrag.StandardPluginType
 }
 
-// checkNodeStatus checks a single node and returns its status.
-// It determines if the node is unfit and if it's subject to the grace period.
+// checkNodeStatus checks a single node and returns its status and grace period.
+// It determines if the node is unfit and if it's subject to a grace period.
 func (p *plugin) checkNodeStatus(
 	ctx *ca_context.AutoscalingContext,
 	nodeInfo *framework.NodeInfo,
 	hasUnschedulableDSPod bool,
-) nodeStatus {
+) (nodeStatus, time.Duration) {
 	node := nodeInfo.Node()
 	if !p.config.Autopilot {
 		enabled, err := p.enabledViaCCC(ctx, node)
@@ -157,25 +157,32 @@ func (p *plugin) checkNodeStatus(
 			klog.Error(err)
 		}
 		if !enabled {
-			return NodeHealthy
+			return NodeHealthy, 0
 		}
 	}
 
 	if !hasUnschedulableDSPod {
-		return NodeHealthy
+		return NodeHealthy, 0
 	}
 	machineFamily, hasLabel := node.Labels[gkelabels.MachineFamilyLabel]
 	if !hasLabel {
 		klog.Errorf("Defrag/daemonset: node %q missing machine family label", node.Name)
-		return NodeUnfit
 	}
 
-	// Resizable nodes require grace period to give them a chance to be upsized; others are immediately unfit.
-	if p.config.ResizableVmManager != nil && p.config.ResizableVmManager.IsResizingEnabled(machineFamily) {
-		return NodeNeedsGrace
+	// Grace period is applied to resizable machines to give them a chance to be
+	// upsized. If DaemonSetDefragGracePeriodForAllNodes is enabled, unresizable
+	// machines get a grace period as well to accommodate DaemonSet scheduling
+	// delays during provisioning.
+	if hasLabel && p.config.ResizableVmManager != nil && p.config.ResizableVmManager.IsResizingEnabled(machineFamily) {
+		return NodeNeedsGrace, resizableGracePeriod
+	}
+	if p.config.ExperimentsManager != nil &&
+		p.config.ExperimentsManager.EvaluateBoolFlagOrFailsafe(experiments.DaemonSetDefragGracePeriodForAllNodesEnabledFlag, true) &&
+		p.config.ExperimentsManager.EvaluateMinimumVersionFlagOrFailsafe(experiments.DaemonSetDefragGracePeriodForAllNodesMinCAVersionFlag, true) {
+		return NodeNeedsGrace, unresizableGracePeriod
 	}
 	klog.V(5).Infof("Defrag/daemonset: Non-resizable node %s unfit, marking candidate immediately", node.Name)
-	return NodeUnfit
+	return NodeUnfit, 0
 }
 
 func unschedulableDSPodsTargetNodes(autoscalingCtx *ca_context.AutoscalingContext) sets.Set[string] {

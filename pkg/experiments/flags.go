@@ -466,3 +466,6 @@ const ResizableVmUpsizeBeforeIpprPreemptionMinCAVersionFlag = "ResizableVmUpsize
 
 // IncreaseSizeWithInstances is a direct launch Giraffe switch which controls if instance names are also returned from scaleup.
 const IncreaseSizeWithInstances = "IncreaseSizeWithInstances::Enabled" // Direct launch.
+
+const DaemonSetDefragGracePeriodForAllNodesEnabledFlag = "DaemonSetDefragGracePeriodForAllNodes::Enabled"
+const DaemonSetDefragGracePeriodForAllNodesMinCAVersionFlag = "DaemonSetDefragGracePeriodForAllNodes::MinCAVersion"
