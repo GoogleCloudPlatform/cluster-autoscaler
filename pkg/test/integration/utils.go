@@ -253,7 +253,7 @@ func DefaultAutoscalingBuilder(
 	kubeConfig := &rest.Config{}
 	fakeKubeClient := infra.Fakes.KubeClient
 	reactors.SimulateInitialListStreamForWatchCalls(&fakeKubeClient.Fake, fakeKubeClient.Tracker(), "deviceclasses", &resourceapi.DeviceClass{})
-	fakeInformerFactory := informers.NewSharedInformerFactory(fakeKubeClient, 0)
+	fakeInformerFactory := autoscaler.NewSharedInformerFactory(tracker.Options(), fakeKubeClient, 0)
 
 	mccClient := infra.Fakes.MccClient
 	machineConfigProvider := autoscaler.CreateMachineConfigProvider(ctx, fakeOptions, mccClient, fakeExperimentsManager)
