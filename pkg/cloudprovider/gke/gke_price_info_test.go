@@ -15,11 +15,17 @@
 package gke
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	apiv1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce"
+	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gce/localssdsize"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/cloudprovider/gke/machinetypes"
 )
 
@@ -104,6 +110,10 @@ func TestPriceMappingsCompatabilityWithGCE(t *testing.T) {
 			for name, price := range gcePrices {
 				// TODO(b/409956456): match OSS z3 machine family prices with internal
 				if strings.HasPrefix(name, "z3") {
+					continue
+				}
+				// TODO(b/601243697): remove once OSS kubernetes/autoscaler updates c3d preemptible discount and Copybara imports it.
+				if fn == "PredefinedPreemptibleDiscount" && name == "c3d" {
 					continue
 				}
 
@@ -261,5 +271,110 @@ func checkEqualInstancePricing(t *testing.T, prices map[string]float64, family, 
 				assert.Equalf(t, prices[machineType.Name], prices[otherMachineType.Name], "Price diverge between %q and %q", machineType.Name, otherMachineType.Name)
 			}
 		}
+	}
+}
+
+func TestLocalSsdMachineTypeNotCheaperThanNonLocalSsd(t *testing.T) {
+	type shapeKey struct {
+		cpu       int64
+		memory    int64
+		gpuType   string
+		gpuCount  machinetypes.PhysicalGpuCount
+		tpuType   string
+		tpuChips  int64
+		bareMetal bool
+	}
+	type lssdShape struct {
+		mt       machinetypes.MachineType
+		ssdCount int64
+	}
+
+	makeShapeKey := func(mt machinetypes.MachineType) shapeKey {
+		tpuType, tpuChips := mt.TpuConfig()
+		return shapeKey{
+			cpu:       mt.CPU,
+			memory:    mt.Memory,
+			gpuType:   mt.GpuType(),
+			gpuCount:  mt.FixedGpuCount(),
+			tpuType:   tpuType,
+			tpuChips:  tpuChips,
+			bareMetal: strings.Contains(mt.Name, "-metal"),
+		}
+	}
+
+	buildSyntheticNode := func(mtName string, ssdCount int64, spot bool) *apiv1.Node {
+		labels := map[string]string{
+			apiv1.LabelInstanceTypeStable: mtName,
+		}
+		annotations := map[string]string{}
+		if spot {
+			labels["cloud.google.com/gke-spot"] = "true"
+		}
+		if ssdCount > 0 {
+			labels["cloud.google.com/gke-ephemeral-storage-local-ssd"] = "true"
+			annotations[gce.EphemeralStorageLocalSsdAnnotation] = "true"
+			annotations[gce.LocalSsdCountAnnotation] = strconv.FormatInt(ssdCount, 10)
+		}
+		return &apiv1.Node{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        mtName,
+				Labels:      labels,
+				Annotations: annotations,
+			},
+		}
+	}
+
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	provider := machinetypes.NewMachineConfigProvider(nil)
+	ssdSizeProvider := localssdsize.NewSimpleLocalSSDProvider()
+
+	tests := []struct {
+		name             string
+		autopilotEnabled bool
+	}{
+		{name: "standard", autopilotEnabled: false},
+		{name: "autopilot", autopilotEnabled: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			priceInfo := NewGkePriceInfo(provider, tc.autopilotEnabled)
+			priceModel := gce.NewGcePriceModel(priceInfo, ssdSizeProvider)
+			instancePrices := priceInfo.InstancePrices()
+			spotPrices := priceInfo.PreemptibleInstancePrices()
+
+			for _, family := range provider.AllMachinePricingFamilies() {
+				nonLssdByShape := map[shapeKey][]machinetypes.MachineType{}
+				var lssdShapes []lssdShape
+
+				for _, mt := range family.AllMachineTypes(machinetypes.NoConstraints) {
+					if ssdCount, found := mt.AutomaticEphemeralLocalSsdCount(); found && ssdCount > 0 {
+						lssdShapes = append(lssdShapes, lssdShape{mt: mt, ssdCount: ssdCount})
+					} else {
+						nonLssdByShape[makeShapeKey(mt)] = append(nonLssdByShape[makeShapeKey(mt)], mt)
+					}
+				}
+
+				for _, lssd := range lssdShapes {
+					key := makeShapeKey(lssd.mt)
+					for _, baseMT := range nonLssdByShape[key] {
+						assert.GreaterOrEqualf(t, instancePrices[lssd.mt.Name], instancePrices[baseMT.Name],
+							"on-demand instance LSSD shape %s should not be cheaper than %s", lssd.mt.Name, baseMT.Name)
+						assert.GreaterOrEqualf(t, spotPrices[lssd.mt.Name], spotPrices[baseMT.Name],
+							"spot instance LSSD shape %s should not be cheaper than %s", lssd.mt.Name, baseMT.Name)
+
+						for _, spot := range []bool{false, true} {
+							lssdNodePrice, err := priceModel.NodePrice(t.Context(), buildSyntheticNode(lssd.mt.Name, lssd.ssdCount, spot), start, end)
+							require.NoError(t, err)
+							baseNodePrice, err := priceModel.NodePrice(t.Context(), buildSyntheticNode(baseMT.Name, 0, spot), start, end)
+							require.NoError(t, err)
+							assert.GreaterOrEqualf(t, lssdNodePrice, baseNodePrice,
+								"NodePrice (spot=%t) LSSD shape %s should not be cheaper than %s", spot, lssd.mt.Name, baseMT.Name)
+						}
+					}
+				}
+			}
+		})
 	}
 }

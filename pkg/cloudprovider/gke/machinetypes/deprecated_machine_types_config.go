@@ -583,7 +583,7 @@ var (
 		pricingInfo: MachineFamilyPricingInfo{
 			CpuPricePerHour:         0.02956,
 			MemoryPricePerHourPerGb: 0.003956,
-			PreemptibleDiscount:     0.011825 / 0.02956,
+			PreemptibleDiscount:     0.00569 / 0.02956,
 		},
 		autoprovisionedMachineTypes: onboardMachineType(
 			NewMachineTypeInfo("c3d-standard-4", 4, 16),
