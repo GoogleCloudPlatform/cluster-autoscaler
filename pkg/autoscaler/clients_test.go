@@ -24,10 +24,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 	"google.golang.org/grpc"
+	apiv1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	internalopts "k8s.io/gke-autoscaling/cluster-autoscaler/pkg/config/options"
+	"k8s.io/klog/v2"
+	"k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumebinding"
 	ossconfig "sigs.k8s.io/cluster-autoscaler/pkg/config"
 )
 
@@ -314,4 +318,90 @@ func TestNewResourceManagerTagClient(t *testing.T) {
 		client := newResourceManagerTagClient(t.Context(), opts, tokenSource, "https://container.example.test", failingFactory)
 		assert.Nil(t, client)
 	})
+}
+
+func newPV(name, sc string, phase apiv1.PersistentVolumePhase, mutate func(*apiv1.PersistentVolume)) *apiv1.PersistentVolume {
+	pv := &apiv1.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec:       apiv1.PersistentVolumeSpec{StorageClassName: sc},
+		Status:     apiv1.PersistentVolumeStatus{Phase: phase},
+	}
+	if mutate != nil {
+		mutate(pv)
+	}
+	return pv
+}
+
+func mustListNames(t *testing.T, pvCache volumebinding.PVAssumeCache, sc string) []string {
+	t.Helper()
+	got, err := pvCache.ListPVs(sc)
+	require.NoError(t, err)
+	names := make([]string, 0, len(got))
+	for _, pv := range got {
+		names = append(names, pv.Name)
+	}
+	return names
+}
+
+func TestFilteredPVStorageClassIndex_Enabled(t *testing.T) {
+	now := metav1.Now()
+	pvs := []*apiv1.PersistentVolume{
+		newPV("pv-available", "standard-rwo", apiv1.VolumeAvailable, nil),
+		newPV("pv-prebound", "standard-rwo", apiv1.VolumeAvailable, func(pv *apiv1.PersistentVolume) {
+			pv.Spec.ClaimRef = &apiv1.ObjectReference{Namespace: "default", Name: "pvc-1"}
+		}),
+		newPV("pv-pending", "standard-rwo", apiv1.VolumePending, nil),
+		newPV("pv-unset-phase", "standard-rwo", "", nil),
+		newPV("pv-beta-sc", "", apiv1.VolumeAvailable, func(pv *apiv1.PersistentVolume) {
+			pv.Annotations = map[string]string{apiv1.BetaStorageClassAnnotation: "standard-rwo"}
+		}),
+		newPV("pv-empty-sc", "", apiv1.VolumeAvailable, nil),
+		newPV("pv-bound", "standard-rwo", apiv1.VolumeBound, nil),
+		newPV("pv-released", "standard-rwo", apiv1.VolumeReleased, nil),
+		newPV("pv-failed", "standard-rwo", apiv1.VolumeFailed, nil),
+		newPV("pv-deleting", "standard-rwo", apiv1.VolumeAvailable, func(pv *apiv1.PersistentVolume) {
+			pv.DeletionTimestamp = &now
+		}),
+	}
+
+	opts := internalopts.AutoscalingOptions{
+		InternalOptions: internalopts.InternalOptions{FilterPVStorageClassIndex: true},
+	}
+	factory := NewSharedInformerFactory(opts, fake.NewSimpleClientset(), 0)
+	pvInformer := factory.Core().V1().PersistentVolumes()
+
+	// NewPVAssumeCache must reuse the pre-registered index without error.
+	pvCache, err := volumebinding.NewPVAssumeCache(klog.Background(), pvInformer.Informer())
+	require.NoError(t, err)
+	for _, pv := range pvs {
+		require.NoError(t, pvInformer.Informer().GetIndexer().Add(pv))
+	}
+
+	assert.ElementsMatch(t, []string{"pv-available", "pv-prebound", "pv-pending", "pv-unset-phase", "pv-beta-sc"}, mustListNames(t, pvCache, "standard-rwo"))
+	assert.ElementsMatch(t, []string{"pv-empty-sc"}, mustListNames(t, pvCache, ""))
+
+	// Primary store lookups still return all PVs, including excluded ones.
+	for _, pv := range pvs {
+		_, err := pvInformer.Lister().Get(pv.Name)
+		assert.NoError(t, err, "expected primary lister to retain %s", pv.Name)
+	}
+
+	// Transitioning Available -> Bound removes the PV; Released -> Available adds it back.
+	boundCopy := newPV("pv-available", "standard-rwo", apiv1.VolumeBound, nil)
+	require.NoError(t, pvInformer.Informer().GetIndexer().Update(boundCopy))
+	recycledCopy := newPV("pv-released", "standard-rwo", apiv1.VolumeAvailable, nil)
+	require.NoError(t, pvInformer.Informer().GetIndexer().Update(recycledCopy))
+
+	assert.ElementsMatch(t, []string{"pv-released", "pv-prebound", "pv-pending", "pv-unset-phase", "pv-beta-sc"}, mustListNames(t, pvCache, "standard-rwo"))
+}
+
+func TestFilteredPVStorageClassIndex_Disabled(t *testing.T) {
+	factory := NewSharedInformerFactory(internalopts.AutoscalingOptions{}, fake.NewSimpleClientset(), 0)
+	pvInformer := factory.Core().V1().PersistentVolumes()
+
+	pvCache, err := volumebinding.NewPVAssumeCache(klog.Background(), pvInformer.Informer())
+	require.NoError(t, err)
+	require.NoError(t, pvInformer.Informer().GetIndexer().Add(newPV("pv-bound", "standard-rwo", apiv1.VolumeBound, nil)))
+
+	assert.ElementsMatch(t, []string{"pv-bound"}, mustListNames(t, pvCache, "standard-rwo"))
 }

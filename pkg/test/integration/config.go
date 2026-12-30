@@ -1665,3 +1665,12 @@ func WithProvisioningRequestEnabled(enabled bool) Option[*config.AutoscalingOpti
 		return o
 	}
 }
+
+// WithFilterPVStorageClassIndex enables or disables the filtered PV
+// "storageclass" informer index in CA.
+func WithFilterPVStorageClassIndex(enabled bool) Option[*config.AutoscalingOptions] {
+	return func(o *config.AutoscalingOptions) *config.AutoscalingOptions {
+		o.FilterPVStorageClassIndex = enabled
+		return o
+	}
+}

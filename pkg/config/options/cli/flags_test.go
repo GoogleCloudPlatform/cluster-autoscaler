@@ -118,3 +118,13 @@ func TestInternalOptsFromFlags_NodeTemplateCacheMaxSize(t *testing.T) {
 		})
 	}
 }
+
+func TestInternalOptsFromFlags_FilterPVStorageClassIndex(t *testing.T) {
+	if got := InternalOptsFromFlags(internalopts.FlagOverrideResult{}).FilterPVStorageClassIndex; got {
+		t.Errorf("InternalOptsFromFlags(FlagOverrideResult{}).FilterPVStorageClassIndex = %t, want false", got)
+	}
+	setFlag(t, "filter-pv-storage-class-index", "true")
+	if got := InternalOptsFromFlags(internalopts.FlagOverrideResult{}).FilterPVStorageClassIndex; !got {
+		t.Errorf("InternalOptsFromFlags(FlagOverrideResult{}) with --filter-pv-storage-class-index=true: FilterPVStorageClassIndex = %t, want true", got)
+	}
+}

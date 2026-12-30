@@ -180,6 +180,7 @@ type InternalOptions struct {
 	ResizableVmEdpEnabled                        bool
 	AuthoritativeMachinesCacheEnabled            bool
 	LockWaitWatchdogEnabled                      bool
+	FilterPVStorageClassIndex                    bool
 	NodeTemplateCacheMaxSize                     int
 	FlagOverrideResult                           FlagOverrideResult
 }

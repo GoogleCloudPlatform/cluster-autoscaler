@@ -40,6 +40,7 @@ import (
 	kube_client "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/component-helpers/storage/volume"
 	mccclient "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/client/clientset/versioned"
 	mccinformers "k8s.io/gke-autoscaling/cluster-autoscaler/apis/machineconfig/client/informers/externalversions"
 	"k8s.io/gke-autoscaling/cluster-autoscaler/pkg/autoprovisioning/selfservice"
@@ -101,8 +102,67 @@ func NewSharedInformerFactory(options internalopts.AutoscalingOptions, kubeClien
 	factory := informers.NewSharedInformerFactoryWithOptions(kubeClient, defaultResync, informers.WithTransform(trim))
 	overridePodInformer(factory, options)
 	overrideNodeInformer(factory, options)
+	if options.FilterPVStorageClassIndex {
+		registerFilteredPVStorageClassIndexer(factory)
+	}
 
 	return factory
+}
+
+// pvStorageClassIndex matches the unexported storageClassIndex constant in
+// k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumebinding/assume_cache.go.
+const pvStorageClassIndex = "storageclass"
+
+// Pre-registers a filtered "storageclass" PV secondary index before
+// VolumeBinding initializes. NewPVAssumeCache ignores AddIndexers conflicts
+// when the index already exists, so PVAssumeCache.ListPVs only scans candidate
+// PVs while primary pvLister.Get lookups keep seeing all PVs.
+// TODO(b/601751955): Remove this workaround once the upstream VolumeBinding PV
+// index fix lands and is vendored into GKE CA.
+func registerFilteredPVStorageClassIndexer(factory informers.SharedInformerFactory) {
+	if err := factory.Core().V1().PersistentVolumes().Informer().AddIndexers(cache.Indexers{
+		pvStorageClassIndex: filteredPVStorageClassIndexFunc,
+	}); err != nil {
+		klog.Fatalf("Registering filtered PV %q indexer: %v", pvStorageClassIndex, err)
+	}
+}
+
+// filteredPVStorageClassIndexFunc omits deleting PVs and PVs in Bound,
+// Released, or Failed phase from the "storageclass" secondary index.
+//
+// Why this is safe in Cluster Autoscaler:
+//   - Only VolumeBinding's PVAssumeCache.ListPVs queries the "storageclass"
+//     secondary index; all other PV consumers (VolumeZone, CSILimits,
+//     VolumeBinding.checkBoundClaims, StorageNodeAffinityPodListProcessor) look
+//     up PVs by name via the primary store (pvLister.Get / pvCache.Get), which
+//     is unaffected.
+//   - ListPVs is only called by VolumeBinding.GetPodVolumeClaims for unbound
+//     WaitForFirstConsumer PVCs (pvc.Spec.VolumeName == "") and fed into
+//     volume.FindMatchingVolume, which unconditionally skips deleting PVs and
+//     never binds an unbound PVC to a Released, Failed, or already-Bound PV
+//     belonging to another claim. Statically prebound PVs (ClaimRef != nil) in
+//     Available, Pending, or unset phase remain indexed.
+//   - Unlike kube-scheduler, CA never calls VolumeBinding.AssumePodVolumes, so
+//     PVAssumeCache never holds in-memory assumed PVs that depend on staying
+//     indexed across scheduling cycles.
+//   - Transient edge case: if the PV controller sets pv.Status.Phase = Bound
+//     slightly before updating pvc.Spec.VolumeName, a static PV on a
+//     kubernetes.io/no-provisioner StorageClass is omitted during that brief
+//     window and waits for the next autoscaler loop; dynamically provisioned
+//     StorageClasses still succeed via checkVolumeProvisions.
+func filteredPVStorageClassIndexFunc(obj any) ([]string, error) {
+	pv, ok := obj.(*apiv1.PersistentVolume)
+	if !ok {
+		return nil, fmt.Errorf("object is not a v1.PersistentVolume: %T", obj)
+	}
+	if pv.DeletionTimestamp != nil {
+		return nil, nil
+	}
+	switch pv.Status.Phase {
+	case apiv1.VolumeBound, apiv1.VolumeReleased, apiv1.VolumeFailed:
+		return nil, nil
+	}
+	return []string{volume.GetPersistentVolumeClass(pv)}, nil
 }
 
 // Overrides factory's standard Pod informer with an implementation that only watches Pods
